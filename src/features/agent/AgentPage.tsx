@@ -22,6 +22,7 @@ import {
   type ResultDraft,
 } from './draftStorage'
 import { BindingStatusCard } from './BindingStatusCard'
+import { CollaborationCard } from './CollaborationCard'
 import { FailureReportCard } from './FailureReportCard'
 import { RepeatInstructionCard } from './RepeatInstructionCard'
 import {
@@ -1574,31 +1575,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       ) : null}
 
       <div className="grid grid-2">
-        <section className="card" aria-labelledby="request-title">
-          <h2 className="card-title" id="request-title">
-            추가 요청
-          </h2>
-          <div className="field">
-            <label className="label" htmlFor="agent-request">
-              기획·관리자에게 보낼 요청
-            </label>
-            <textarea
-              id="agent-request"
-              name="requestText"
-              className="textarea"
-              aria-describedby="agent-request-help"
-            />
-            <p className="help" id="agent-request-help">
-              업무 분할, 권한, 확인이 필요한 부분을 적습니다. 전송은 이후 단계의 v1_send_message에서
-              열립니다.
-            </p>
-          </div>
-          <div className="btn-row">
-            <button type="button" className="btn" disabled aria-describedby="agent-request-help">
-              요청 보내기 (미연결)
-            </button>
-          </div>
-        </section>
+        <CollaborationCard client={client} session={session} task={selectedTask} />
 
         <section className="card" aria-labelledby="end-title">
           <h2 className="card-title" id="end-title">

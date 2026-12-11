@@ -11,10 +11,16 @@ PR #3(P2)은 마이그레이션 1개, RPC 6개 추가·2개 확장, 상태 전�
 `main`에 머지되었습니다. 위 배경에 따라 **P1·P2 마이그레이션은 운영 프로젝트에 적용 완료**입니다
 (사용자 확인).
 
-이번 P3 PR(#4)은 **마이그레이션 1개(실패/부분결과 RPC·임대 토큰·`failed` 상태·바인딩 4개 RPC·가용성
-게이트), `/agent` 고도화(반복 지침·일반 필드/JSON 모드·실패 보고·임대 자동 복원·로그아웃), `/apps`
-바인딩 관제, 시드 예시 1개, INTEGRATION 21건 추가(총 70건)·UNIT/MOCK 49건 추가(총 99건)**를
-올립니다. **P3 마이그레이션은 아직 운영 프로젝트에 적용하지 않았으므로** P3 동작은 PGlite
+PR #4(P3)는 마이그레이션 1개(실패/부분결과 RPC·임대 토큰·`failed` 상태·바인딩 4개 RPC·가용성
+게이트), `/agent` 고도화, `/apps` 바인딩 관제, 시드 예시 1개, INTEGRATION 21건(총 70건)·UNIT/MOCK
+49건(총 99건)을 올려 `main`에 머지되었습니다.
+
+이번 P4 PR(#5)은 **마이그레이션 1개(자유 텍스트→PLAN, PLAN DAG 원자 등록·순환/깊이/총량/예산,
+`waiting_dependency`·`waiting_approval` 상태와 자동 개방/차단 트리거, 협업 메시지·정정 연결, 독립
+검증·라운드·승인 게이트, 긴급 정지·effect_key 장부, `events.severity`, `/planning`·협업 카드용 조회
+RPC 3개), `/planning` 화면, `/agent` 협업 카드 연결, 상태 미러 동기화 테스트, INTEGRATION 25건
+추가(총 95건)·UNIT/MOCK 15건 추가(총 114건, 합계 209건)**를 올립니다. **P3·P4 마이그레이션은 아직
+운영 프로젝트에 적용하지 않았고, P4는 P3 위에서만 동작합니다.** 따라서 P3·P4 동작은 PGlite
 INTEGRATION까지만 검증된 상태입니다. 실제 외부 AI 앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에
 포함되어 `main` push 실행 `48747884471`이 성공했습니다(D-024).
 
@@ -52,6 +58,15 @@ INTEGRATION까지만 검증된 상태입니다. 실제 외부 AI 앱 왕복(REAL
 | 가용성 게이트 | `app_private.binding_claim_guard` + `v1_claim_task` | quota 소진·연결 오류·비활성/EOS에서 claim 거절, 바인딩 없는 계정은 기존 동작 유지 | INTEGRATION_PASS |
 | `/agent` P3 UI | `src/features/agent/AgentPage.tsx`, `instructions.ts`, `failureDraft.ts`, `BindingStatusCard.tsx`, `FailureReportCard.tsx`, `RepeatInstructionCard.tsx` | MOCK 7건 + 헬퍼 UNIT 10건 | UNIT_PASS (MOCK) |
 | `/apps` 바인딩 관제 | `src/features/apps/AppsPage.tsx`, `capabilityMatrix.ts` | MOCK 4건 | UNIT_PASS (MOCK) |
+| P4 마이그레이션 | `supabase/migrations/20261211210000_p4_planning_collab_verification.sql` (PLAN DAG·대기 상태·협업 메시지·독립 검증·승인·긴급 정지·effect_key·조회 RPC) | 같은 파일 INTEGRATION 25건 | INTEGRATION_PASS · **호스팅 프로젝트 미적용** |
+| 자유 텍스트·PLAN | `v1_submit_user_input`, `entities(kind=thread)`, `reports(kind=message)` | thread·message·PLAN 생성, 비관리자 거절, 멱등 | INTEGRATION_PASS |
+| PLAN DAG | `v1_submit_plan`, `app_private.tasks_release_dependents` | 4노드 DAG·깊이·자동 개방, 순환/깊이/12개/root 40 원자 거절 | INTEGRATION_PASS |
+| 협업 메시지 | `v1_send_message`·`v1_list_thread_messages`·`reports.revision_of` | 원본 불변·정정 연결·가시성 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
+| 독립 검증·승인 | `v1_submit_verification`·`v1_decide_approval`·`approval.*` 정책 | 자체 검증 거절·라운드 제한·payload 결속·만료·반려 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
+| 긴급 정지·effect_key | `v1_emergency_stop`·`v1_clear_emergency_stop`·`v1_prepare_effect`·`v1_commit_effect_receipt`·`app_private.effect_keys` | claim/승인/효과 준비 차단, 중복·충돌·영수증 | INTEGRATION_PASS |
+| `/planning` 화면 | `src/features/planning/PlanningPage.tsx`, `src/app/App.tsx`, `AppShell.tsx` | MOCK 5건(목록·DAG·접수·승인·거절) | UNIT_PASS (MOCK) |
+| `/agent` 협업 카드 | `src/features/agent/CollaborationCard.tsx` | MOCK 5건(전송·검증·자체검증 거절·승인 대기·미선택) | UNIT_PASS (MOCK) |
+| 상태 그래프 미러 | `src/domain/taskStatus.ts` (`OPERATIONAL_*`) | INTEGRATION에서 서버 `v1_task_state_machine`과 상태·간선 비교 | INTEGRATION_PASS |
 | 바인딩 등록 시드 | `supabase/seed/0002_app_bindings.sql.example` | 템플릿(수동 1회) | IMPLEMENTED_UNTESTED |
 | 관리자 부트스트랩 | `supabase/seed/0001_admin_entity.sql.example` | 수동 1회 SQL(템플릿) | IMPLEMENTED_UNTESTED |
 | CI | `.github/workflows/ci.yml` (사용자 추가, `main`) | 실행 `48747884471` 성공 (2026-12-11 08:46Z) | 검증됨 |
@@ -69,10 +84,10 @@ INTEGRATION까지만 검증된 상태입니다. 실제 외부 AI 앱 왕복(REAL
 | D05 | 다중 연결 + 대체 경로 | P3 | `entities.meta.mode`, 가용성 게이트 | T21·T22 | PARTIAL (mode·lifecycle·availability, 대체 경로 실측 없음) |
 | D06 | 계층형 기억(user/global/workspace/project/agent/task) | P1·P5 | `app_private.knowledge` | T13 | IMPLEMENTED_UNTESTED (테이블·제약만, 조회 RPC 없음) |
 | D07 | 무료 최대 활용 + 지능형 대기열 | P2·P3 | `v1_claim_task`, quota 한도, `availability=quota_exhausted_confirmed` | T07 | PARTIAL (확인된 소진은 배정 차단·관측 기록, 리셋 시각은 미확인 유지) |
-| D08 | 계층형 자율 기획(목표→계획→하위) | P4 | `v1_submit_plan` | T09·T10 | NOT_STARTED |
-| D09 | 위험도 기반 승인·외부 행동 통제 | P2·P4 | `policies`(limit), 관리자 검수, `APPROVAL_REQUIRED` | T06·T24 | PARTIAL (승인 필요 실패 코드는 차단으로 기록, 승인/EFFECT 키 없음) |
-| D10 | 적응형 교차검증(규칙/자체/독립/반론/승인) | P4 | `reports`, verification RPC | T12 | NOT_STARTED |
-| D11 | 비동기 병렬 실행(의존성만 대기) | P2 | `tasks.depends_on` | T01·T18 | NOT_STARTED |
+| D08 | 계층형 자율 기획(목표→계획→하위) | P4 | `v1_submit_user_input`·`v1_submit_plan`·DAG 트리거 | T09·T10 | PARTIAL (자유 텍스트→PLAN→DAG·예산·자동 개방 INTEGRATION_PASS, 실제 기획 AI 왕복·운영 DB 미적용) |
+| D09 | 위험도 기반 승인·외부 행동 통제 | P2·P4 | `v1_decide_approval`·`waiting_approval`·payload 해시/만료, `v1_prepare_effect`·`effect_keys`, `v1_emergency_stop` | T06·T24 | PARTIAL (승인 결속·정지·effect 키 INTEGRATION_PASS, 실제 외부 실행 연결·운영 DB 미적용) |
+| D10 | 적응형 교차검증(규칙/자체/독립/반론/승인) | P4 | `v1_submit_verification`, `reports(kind=verification/rebuttal/correction)` | T12 | PARTIAL (레벨·독립성·라운드·승인 INTEGRATION_PASS, 다른 모델/제공사 강제는 미구현) |
+| D11 | 비동기 병렬 실행(의존성만 대기) | P2·P4 | `tasks.depends_on` + `tasks_release_dependents` | T01·T18 | PARTIAL (선행 충족 시 자동 open·실패 시 blocked INTEGRATION_PASS, 실제 병렬 실행자 부하 시험 없음) |
 | D12 | 분산 실행(앱 자체 + 무료 클라우드) | P3 | `/agent`, 반복 지침, worker 후보 | T21·T22 | PARTIAL (화면·지침·RPC 경로만, 실제 예약 실행 없음) |
 | D13 | 조직 집단학습(지침 버전·검증·원복) | P5 | `knowledge`/proposal | T28 | NOT_STARTED |
 | D14 | 핵심 테이블 6개 + JSONB | P1 | `supabase/migrations` | DB 테스트 | INTEGRATION_PASS (PGlite) · 프로젝트 미적용 |
@@ -85,13 +100,13 @@ INTEGRATION까지만 검증된 상태입니다. 실제 외부 AI 앱 왕복(REAL
 | D21 | 웹 자율 접속 + 다중 인증(API 없이) | P0·P3 | `/agent`, `/login`, 반복 지침·짧은 지침 | T21·T22 | PARTIAL (실제 호출 코드·모의 테스트, 실제 앱·실제 로그인 미검증) |
 | D22 | 관리자 UI + AI UI + 표준 인터페이스 | P6 | `src/app`, `src/features` | T23 | PARTIAL (라우트 3개 + v1 RPC 실연결) |
 | D23 | 적응형 분산 접속·연속 처리 | P2·P3 | 하트비트·최대 임대·회수·다음 업무·임대 자동 복원 | T22 | PARTIAL (임대 수명·재배정·새로고침 복원, 실제 앱 연속 실행 미실측) |
-| D24 | 다단계 업무 전달(의존성·인수인계) | P4 | `tasks`/`reports` | T09·T10 | NOT_STARTED |
+| D24 | 다단계 업무 전달(의존성·인수인계) | P4 | `tasks.parent/root/thread`, `v1_send_message`, 정정·반론 | T09·T10 | PARTIAL (전달·대화·정정 INTEGRATION_PASS, 자동 인수인계 배정 없음) |
 | D25 | 원인 기반 자율 복구 | P2·P3 | §10.2 실패 코드 분류·차단/재시도/종료·부분 결과 보존 | T04·T17 | PARTIAL (코드 분류·재시도 예산·체크포인트 보존 완료, 대체 실행자 자동 재배정은 P4) |
 | D26 | 적응형 통합 관제 | P2·P3·P6 | `/agent` 임대·하트비트, `/apps` 바인딩·관측 시각 | T27 | PARTIAL (임대·바인딩 관측 표시, `/ops`·알림 없음) |
 | D27 | 다차원 성과 최적화 | P5 | 평가 테이블/지표 | T28 | NOT_STARTED |
 | D28 | 자율 개발 + 검증 + 안전 배포 | P0·P7 | 브랜치·PR·CI·배포 게이트 | T25 | PARTIAL (PR·CI 동작, 배포·원복 없음) |
 | D29 | 적응형 통합 워크스페이스 UI | P6 | 반응형 레이아웃 | T23 | PARTIAL (기본 셸·모바일) |
-| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 99 · INTEGRATION 70 · REAL-APP 0) |
+| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 114 · INTEGRATION 95 · REAL-APP 0) |
 
 ## 갱신 규칙
 

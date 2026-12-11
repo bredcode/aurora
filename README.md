@@ -3,10 +3,10 @@
 > Intelligence in motion.
 
 사람이 목표를 입력하면 가용한 AI 에이전트가 정해진 실행 기회에 업무를 **가져가(pull)** 분해·수행·검증·보고하는 운영센터입니다.
-이 저장소는 그 운영센터의 **P3 AI 워커(실패/부분 결과 보고·바인딩 상태)** 단계입니다. P1·P2
-마이그레이션은 운영 프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), P3 코드와
-`/agent`·`/apps` 호출은 구현·검증(UNIT·MOCK·INTEGRATION) 완료했지만 **P3 마이그레이션의 운영 적용과
-실제 외부 AI 앱 왕복은 아직 전입니다**.
+이 저장소는 그 운영센터의 **P4 기획·협업·검증 엔진** 단계입니다. P1·P2 마이그레이션은 운영
+프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), P3·P4 코드와
+`/agent`·`/apps`·`/planning` 호출은 구현·검증(UNIT·MOCK·INTEGRATION) 완료했지만 **P3·P4
+마이그레이션의 운영 적용과 실제 외부 AI 앱 왕복은 아직 전입니다**.
 
 | 항목 | 값 |
 |---|---|
@@ -24,27 +24,30 @@
 
 **되는 것**
 
-- `npm run dev` / `build`로 정적 SPA 빌드, 라우트 `/` · `/login` · `/agent` · `/apps`
+- `npm run dev` / `build`로 정적 SPA 빌드, 라우트 `/` · `/login` · `/agent` · `/apps` · `/planning`
 - Supabase Auth 실제 로그인·로그아웃·세션 구독과 `v1_whoami` 엔티티·역할 표시
 - `/agent`에서 `v1_list_agent_tasks` 목록 → `v1_claim_task` 가져오기(임대 토큰 포함) → `v1_heartbeat_lease` 임대 연장·체크포인트 → `v1_submit_task_result` 제출 / `v1_report_task_failure` 실패·부분 결과 보고
 - `/agent` P3: 새로고침 시 임대 자동 복원, §9.4 반복 지침 표준·짧은 버전 복사, 일반 필드 ↔ JSON/요약 전환과 Markdown 복사, 세션 종료(로그아웃)
 - `/apps`: 내 바인딩(및 admin 전체)의 lifecycle·availability·관측 시각, admin 상태 변경, 실측 체크리스트
 - 관리자 검수: `v1_review_task`(완료/재작업/차단/재개) · `v1_cancel_task` · `v1_reclaim_expired_leases`
-- 상태 전이 그래프를 트리거로 강제(`v1_task_state_machine`으로 조회, `failed` 종결 포함), `request_id` 멱등, 동시 실행·quota group 한도, 바인딩 가용성 게이트
-- P1·P2·P3 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 70건
+- `/planning`(admin): 자유 텍스트 → `v1_submit_user_input`(thread+PLAN) · PLAN 목록 · `v1_get_plan_graph`(DAG·깊이·검증/승인) · `v1_decide_approval`(승인/반려) · 대화
+- `/agent` 협업 카드: 선택 업무의 thread 읽기·`v1_send_message` 전송, VERIFY 업무 claim 시 `v1_submit_verification` 판정 제출
+- P4 엔진: `v1_submit_plan`(순환·깊이 3·하위 12·root 40·예산 원자 검증), 선행 완료 시 자동 open/실패 시 blocked, `waiting_dependency`·`waiting_approval`, 원본 불변 정정(`revision_of`), 독립 검증(레벨 2+ 작성자 거절)·라운드 3, payload 해시·만료 결속 승인, `v1_emergency_stop`, `effect_key` 중복 방지
+- 상태 전이 그래프를 트리거로 강제(`v1_task_state_machine`으로 조회, `failed` 종결 포함), UI 미러(`OPERATIONAL_*`)와 서버 간선을 INTEGRATION에서 비교, `request_id` 멱등, 동시 실행·quota group 한도, 바인딩 가용성 게이트
+- P1·P2·P3·P4 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 95건
 - 환경변수 미설정·미로그인·마이그레이션 미적용 시 흰 화면 대신 사유 표시 + 버튼 비활성
 - CI가 저장소 포함되어 PR·main push에서 lint → typecheck → test → build → 비밀 스캔 실행(`main` run `48747884471` 성공)
-- 로컬에서 lint → typecheck → test(UNIT·MOCK 99 + INTEGRATION 70) → build (Node 24.24.0)
+- 로컬에서 lint → typecheck → test(UNIT·MOCK 114 + INTEGRATION 95 = 209) → build (Node 24.24.0)
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **P3 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql`은 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b)
+- **P3·P4 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql` → `20261211210000_p4_planning_collab_verification.sql` 순서로 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b·2-2c). P4는 P3에 의존합니다
 - 앱·계정·바인딩 실제 등록·앱별 실측 미착수 — `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL), 판정은 전부 `not_tested`
 - 만료 임대 회수 Cron 미등록 (RUNBOOK 2-3)
 - 실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복 (P0 게이트, 미완료)
-- 에이전트 전용 Auth 계정·실행 바인딩 분리, EFFECT 키·긴급 정지 (P4)
+- 에이전트 전용 Auth 계정·실행 바인딩 분리, effect_key를 실제 외부 실행·영수증 대조에 연결하는 경로, workspace 범위 긴급 정지(멤버십 레지스트리 필요)
 - 운영 배포·백업·복원 (P7)
-- E2E 자동화 (`npm run test:e2e`는 현재 의도적으로 실패합니다 — P3)
+- E2E 자동화 (`npm run test:e2e`는 현재 의도적으로 실패합니다 — P4)
 
 ## 시작하기
 
@@ -82,7 +85,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_<publishable-key>
 | `npm run build` | typecheck 후 `dist/` 생성 (빌드 전 공개 env 비밀키 검사 포함) |
 | `npm run scan:dist` | `dist/`에 비밀키 패턴이 없는지 검사 (CI와 같은 스크립트) |
 | `npm run preview` | 빌드 결과 미리보기 |
-| `npm run test:e2e` | 아직 없음(P3) — 현재 실패가 정상 |
+| `npm run test:e2e` | 아직 없음(P4) — 현재 실패가 정상 |
 
 ## 구조
 
@@ -97,13 +100,13 @@ docs/
   RELEASE_CHECKLIST.md    P0~P8 및 출시 게이트
 src/
   app/                    라우트·셸
-  features/               home · auth · agent
+  features/               home · auth · agent · apps · planning
   components/             공통 UI
   lib/                    env · supabase client · auroraApi(v1 RPC 계층)
   domain/                 상태 머신 등 공통 규칙(UI 미러)
   styles/                 디자인 토큰·전역 스타일
 supabase/
-  migrations/             P1 6개 테이블·RLS·RPC (아직 프로젝트 미적용)
+  migrations/             P1~P4 테이블·RLS·RPC (P1·P2 적용, P3·P4 미적용)
   seed/                   관리자 엔티티 1회 부트스트랩 템플릿
   README.md               적용 순서·보안 경계
 tests/unit/               페이지·API 단위 테스트 (MOCK/UNIT)

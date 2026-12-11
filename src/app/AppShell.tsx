@@ -7,6 +7,7 @@ const NAV_ITEMS = [
   { to: '/login', label: '로그인', hint: 'Supabase Auth' },
   { to: '/agent', label: 'AI 워커', hint: 'Pull · Claim · Submit' },
   { to: '/apps', label: '앱·바인딩', hint: '연결·가용 상태' },
+  { to: '/planning', label: '기획·검증', hint: 'PLAN·승인' },
 ] as const
 
 /**
@@ -55,7 +56,7 @@ export function AppShell() {
       <div className="main">
         <header className="topbar">
           <p className="topbar-title">
-            운영센터 <span aria-hidden="true">·</span> P3 AI 워커
+            운영센터 <span aria-hidden="true">·</span> P4 기획·검증
           </p>
           <span
             className={`badge ${env.configured ? 'badge--ok' : 'badge--muted'}`}

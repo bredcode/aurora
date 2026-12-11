@@ -287,6 +287,54 @@
 - **검증**: INTEGRATION — 3번째 실패에서 `failed`·`finished_at`, 정책 기본 2, EOS lifecycle/availability·부활 거절, QUOTA/AUTH에서 lifecycle 불변.
 - **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
 
+## D-036 자유 텍스트 접수와 PLAN 라우팅
+
+- **결정**: 관리자의 자유 텍스트는 `v1_submit_user_input`으로 받아 `entities(kind='thread')` 대화와 `reports(kind='message')` 한 건을 만들고, 의미 해석이 필요한 요청은 `kind='PLAN'` 업무로 만든다. 입력 문법을 강제하지 않으며, 텍스트 안에 등록된 workspace 이름이 있으면 `workspaceCandidate`로만 제안하고 자동 배정하지 않는다. 별도 명령어 문법(예: “재실행: …”)은 P4에서 만들지 않았고, 기존의 명시적 버튼 RPC(`v1_cancel_task`, `v1_review_task`)가 규칙 실행의 자리다.
+- **이유**: §7.1 “입력 문법을 강제하지 않는다”, “키워드만으로 승인·투자·개인정보 공유를 결정하지 않는다”. PLAN 업무는 기획 에이전트가 없으면 `open`으로 대기하므로(T11) 기획자 부재가 요청 유실로 이어지지 않는다.
+- **영향**: 6개 업무 테이블을 유지하기 위해 대화는 `entities`, 메시지는 `reports`를 쓴다(일곱 번째 업무 테이블 없음). `tasks.thread_id`가 대화와 업무를 잇는다. 텍스트는 4000자, PLAN objective는 2000자로 자른다.
+- **검증**: INTEGRATION — thread/message/PLAN 생성, root_task_id 자기 참조, 비관리자 거절, request_id 재전송 시 업무 1건.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
+## D-037 PLAN DAG 등록과 예산
+
+- **결정**: `v1_submit_plan`이 `task_graph.nodes`(key·title·kind·objective·depends_on·risk·verification_level·required_capabilities·verify_target)를 받아 한 트랜잭션에서 하위 업무를 만든다. 서버가 ① key 형식·중복, ② 존재하지 않는 선행, ③ 자기/순환 의존, ④ 그래프 깊이(기본 3), ⑤ 한 계획 하위 업무(기본 12), ⑥ root workflow 총량(기본 40)을 검증하고, root 행을 잠근 뒤 예산을 센다. AI가 제출한 `risk`·`verification_level`은 제안이며 `risk_map.verification` 정책(없으면 LOW 1 / MEDIUM 2 / HIGH·BLOCKED 4)과 비교해 더 높은 쪽을 최종값으로 쓰고 `policyAdjustments`에 남긴다. `kind='VERIFY'` 노드는 `verify_target`이 반드시 선행이어야 하고, 그 대상의 검증 레벨을 최소 2로 올린다.
+- **이유**: §4.3·§7.1·T10 “원자적 등록 실패 및 이유 표시”, “AI 제출 위험도는 제안”. DAG의 깊이는 `parent_task_id` 사슬이 아니라 선행 관계의 최장 경로로 센다(병렬 조사 2건 + 통합 + 검증 = 깊이 3).
+- **영향**: 검증 업무가 대상의 결과를 판단해야 하므로, `VERIFY` 업무의 선행 대상은 `submitted`(검증 대기)만 되어도 열린다. 일반 하위 업무는 선행이 `done`이 되어야 열린다. 선행이 `failed`/`cancelled`이면 대기 중이던 후속 업무를 `blocked`로 바꾸고 `task.dependency_blocked` event를 남긴다(무한 대기 금지).
+- **검증**: INTEGRATION — 4노드 DAG의 상태·깊이·검증 대상, 두 선행 중 하나만 완료 시 대기 유지, 둘 다 완료 시 자동 open, 순환/깊이/12개/root 40 예산 거절과 미삽입(원자성), 알 수 없는 선행·잘못된 key·검증 대상 불일치 거절.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
+## D-038 비동기 협업 메시지와 원본 불변
+
+- **결정**: `v1_send_message`는 `reports`에 `kind='message'|'rebuttal'|'correction'`을 남기고 `thread_id`·`parent_task_id`로 연결한다. `rebuttal`·`correction`은 `revision_of`가 필수이며 같은 대화(또는 같은 업무)의 보고서만 가리킬 수 있다. 원본 보고서는 UPDATE하지 않고, 정정은 새 행이다. `/agent`의 죽어 있던 “추가 요청(미연결)” 블록을 이 RPC와 `v1_list_thread_messages`에 연결했다.
+- **이유**: §4.5 “원본은 제출 후 불변, 정정은 새 버전/새 행과 revision_of”, §7.2 “실시간 채팅을 흉내 내지 않고 비동기 수신함”. 제출된 결과를 덮어쓰면 검증·승인이 무엇을 승인했는지 잃는다.
+- **영향**: 대화 가시성은 admin, 그 대화에 글을 쓴 사람, 그 대화에 연결된 업무를 볼 수 있는 실행자(open·본인 claim/assign·본인 작성)로 제한한다. 메시지는 업무 결과를 대체하지 않는다.
+- **검증**: INTEGRATION — 메시지 전송·목록, 정정의 revision_of 연결과 원본 불변, 정정 대상 없는 correction 거절, 다른 대화 보고서 정정 거절, 볼 수 없는 대화 FORBIDDEN. UNIT(MOCK) — 카드에서 전송 인자·거절 표시.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · UNIT_PASS(MOCK)
+
+## D-039 독립 검증·라운드·승인 게이트
+
+- **결정**: `v1_submit_verification`이 판정(`pass`·`pass_with_caveat`·`needs_revision`·`disputed`·`unverifiable`)과 주장별 claims·evidence를 `reports(kind='verification')`에 남긴다. 검증 레벨 2 이상이면 `author_agent_id`(제출자)와 같은 에이전트는 독립 검증으로 인정하지 않고 `FORBIDDEN`+`verification.denied`로 거절한다. 바인딩을 함께 제출하면 작성자 바인딩과 달라야 한다(제출하지 않으면 `independentBinding=false`로 기록). 라운드 상한은 `limit.verification_rounds`(기본 3)이며, 초과하면 `needs_revision`/`disputed`는 강제 합의 대신 `blocked`로 사람에게 넘긴다. `unverifiable`은 절대 성공으로 바꾸지 않는다. `pass`일 때 레벨 4 또는 HIGH 위험 업무는 `waiting_approval`로 가고, 그 외는 `done`이 된다. `v1_review_task(done)`은 레벨 2 이상의 독립 pass 없이는, 레벨 4/HIGH는 `v1_decide_approval` 없이는 완료를 거절한다.
+- **이유**: §7.2·§7.3, T12 “작성자 자체 검증을 독립 검증으로 표시하지 않음”, “라운드 제한이 끝나면 강제 합의하지 않는다”, “AI끼리 의견 일치만으로 사실 확정 금지”. 같은 모델의 두 인격이 서로를 검증하는 것을 막는 것은 바인딩 수준에서만 가능하므로, 바인딩 미제출 시 한계를 보고서에 남긴다.
+- **영향**: 검증 결과는 대상 업무의 상태만 바꾸고, 검증 업무 자신은 `submitted`로 남아 관리자 검수를 거친다. 검증 라운드·판정·독립 여부는 보고서 body에 남아 나중에 승인 근거가 된다.
+- **검증**: INTEGRATION — 자체 검증 거절과 event, 다른 에이전트 pass 시 done, 레벨 2 완료 전 관리자 done 거절, 라운드 소진 시 blocked·event, unverifiable→blocked, HIGH→waiting_approval→approve→done, payload 변경·만료·비관리자 거절, 반려→open.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
+## D-040 긴급 정지 범위와 effect_key 기초
+
+- **결정**: `v1_emergency_stop`은 `global`과 `binding` 범위만 지원하고 `workspace`는 `VALIDATION_ERROR`로 거절한다. `workspace` 범위를 저장만 하고 아무것도 막지 않는 거짓 안전장치를 만들지 않기 위해서다(멤버십 레지스트리는 P5 이후). 정지 중에는 새 claim(살아 있는 임대의 재접속은 허용), 승인(approve), 외부 효과 준비가 차단되고, 반려는 허용한다(실행을 앞으로 밀지 않으므로). 해제는 `v1_clear_emergency_stop`(admin)이 최신 정책 행을 `revoked`로 바꾼다. `v1_prepare_effect`/`v1_commit_effect_receipt`는 `effect_key` 하나에 외부 행동 하나를 묶어, 같은 키·같은 내용은 재생(replayed), 같은 키·다른 내용은 `EFFECT_KEY_CONFLICT`, 다른 업무가 선점한 키는 `EFFECT_KEY_TAKEN`으로 거절한다. `app_private.effect_keys`는 `idempotency_keys`처럼 RPC 장부이며 사용자 업무 테이블이 아니다. `events`에 §4.6의 `severity` 컬럼을 추가했다.
+- **이유**: §5.5 “중앙 DB의 단일 선점은 외부 사이트에서 정확히 한 번 실행됨을 보장하지 않는다”, T06·T24. P4는 effect_key 기초까지만 담당하고, 실제 외부 실행과 영수증 대조는 P7/P8 실행 경로에서 붙인다.
+- **영향**: `tasks.effect_key` 부분 unique + `effect_keys` PK로 이중 중복 방지. 승인 레코드는 `policies(kind='approval', policy_key='approval.<task_id>')`에 결정·payload 해시와 함께 남는다. 승인은 요청 시점의 payload+최신 결과 해시에 묶여, 그 뒤 정정·payload 변경이 있으면 `APPROVAL_PAYLOAD_CHANGED`로 거절되고 `approval.denied`(warning)가 남는다.
+- **검증**: INTEGRATION — 전역 정지 중 claim·승인 차단과 해제 후 claim, workspace 범위 거절, 같은 키 재생/내용 충돌/다른 업무 선점, 영수증 커밋과 저장, 비소유자 거절.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
+## D-041 `/planning` 최소 UI와 상태 미러 동기화
+
+- **결정**: `/planning`(admin)에서 자유 텍스트 접수, PLAN 목록, DAG(깊이·위험·검증 레벨·선행), 승인 대기 approve/reject, 대화 메시지를 한 화면에서 다룬다. `/agent`의 협업 카드는 선택한 업무의 thread를 읽고 메시지를 보내며, VERIFY 업무를 claim한 상태면 판정을 제출한다. `src/domain/taskStatus.ts`에 서버가 실제로 쓰는 소문자 상태 그래프 `OPERATIONAL_TASK_STATUSES`/`OPERATIONAL_TASK_TRANSITIONS`를 추가하고, INTEGRATION 테스트가 `v1_task_state_machine()`의 상태·간선과 정확히 같은지 비교한다(대문자 §5.1 목록은 명세 어휘로 유지).
+- **이유**: §12.1 관리자 화면·§12.2 AI 전용 페이지, 그리고 “UI 상태 머신과 서버 그래프의 완전 동기화”. 두 목록이 따로 놀면 화면이 서버가 허용하지 않는 상태를 보여 주게 된다.
+- **영향**: 화면은 상태를 직접 쓰지 않고 서버 응답만 표시한다. 승인 결정은 `/planning`에서만 가능하고, `/agent`는 승인 대기 사유·만료만 보여 준다. 검증 제출은 임대 토큰이 있으면 함께 보내 소유권을 서버가 확인한다.
+- **검증**: UNIT(MOCK) — 목록·DAG 대기 상태·승인 RPC 인자·payload 변경 거절 표시·세션 없음 비활성, 협업 카드 전송·검증 제출·자체 검증 거절·승인 대기 안내. INTEGRATION — 상태·간선 미러 일치.
+- **상태**: 구현 결정(위임 범위) · UNIT_PASS(MOCK) · INTEGRATION_PASS · 운영 DB 미적용
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
@@ -299,7 +347,7 @@
 | 실제 앱 실측 일정 | 앱별 예약 확인·로그인 협조 | P0 게이트(1개 앱 왕복) |
 | 기획 담당 | 이명박 외 대체 기획 AI 지정 여부 | 부재 시 PLAN 대기 |
 | `event-entries` 이관 착수 | P8 일정과 방식 | 기존 운영 중단 금지 |
-| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql`은 승인 후 적용 | P3 적용 전에는 실패 보고·바인딩 RPC가 실제 서버에 없고 `/agent`가 SCHEMA_NOT_DEPLOYED를 표시한다. 절차는 RUNBOOK 2-2b |
+| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` 순서로 승인 후 적용 | P3·P4 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`이 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3 컬럼·함수에 의존한다. 절차는 RUNBOOK 2-2b·2-2c |
 | 앱·계정·바인딩 등록 | 실제 앱/계정 label·quota group·capability 확정 후 `0002_app_bindings.sql.example` 실행 | 등록은 관리자 SQL 1회. 이후 `/apps`에서 상태만 변경 |
 | P3 재시도 예산 | 기본 2회 유지 vs 정책으로 증설 | `limit.task_retry_attempts`. 변경은 사용자 |
 | 만료 임대 회수 Cron | Supabase Cron 등록 승인(5분 간격) | `v1_reclaim_expired_leases_scheduler`는 service_role 전용. RUNBOOK 2-3 |

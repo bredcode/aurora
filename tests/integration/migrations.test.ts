@@ -120,6 +120,7 @@ afterAll(async () => {
 })
 
 const TABLES = [
+  'effect_keys',
   'entities',
   'events',
   'idempotency_keys',
@@ -612,11 +613,13 @@ describe('P2 state machine', () => {
 
     expect(graph.ok).toBe(true)
     expect(graph.data.statuses).toEqual([
+      'waiting_dependency',
+      'waiting_approval',
       'open',
       'claimed',
       'submitted',
-      'blocked',
       'done',
+      'blocked',
       'cancelled',
       'failed',
     ])
@@ -628,9 +631,13 @@ describe('P2 state machine', () => {
     expect(edges).toContain('submitted->done')
     expect(edges).toContain('submitted->open')
     expect(edges).toContain('blocked->open')
+    expect(edges).toContain('waiting_dependency->open')
+    expect(edges).toContain('submitted->waiting_approval')
+    expect(edges).toContain('waiting_approval->done')
     expect(edges).not.toContain('done->open')
     expect(edges).not.toContain('open->done')
     expect(edges).not.toContain('cancelled->open')
+    expect(edges).not.toContain('waiting_dependency->claimed')
   })
 })
 
@@ -1897,5 +1904,875 @@ describe('P3 security boundary', () => {
     )
     expect(failure.ok).toBe(false)
     expect(failure.code).toBe('UNAUTHENTICATED')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P4 — free text intake, PLAN DAG, async messages, independent verification,
+// approval binding, emergency stop and effect keys.
+// Same environment: real PostgreSQL (PGlite), stubbed Supabase auth.
+// INTEGRATION, not REAL-APP.
+// ---------------------------------------------------------------------------
+
+const REQ_P4_1 = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1'
+const REQ_P4_2 = 'b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2'
+
+interface PlanNodeInput {
+  key: string
+  title: string
+  kind: string
+  objective?: string
+  risk?: string
+  verification_level?: number
+  depends_on?: string[]
+  verify_target?: string
+  required_capabilities?: string[]
+}
+
+function planNode(key: string, over: Partial<PlanNodeInput> = {}): PlanNodeInput {
+  return {
+    key,
+    title: over.title ?? `업무 ${key}`,
+    kind: over.kind ?? 'EXECUTE',
+    objective: over.objective ?? `${key} 목표`,
+    risk: over.risk ?? 'LOW',
+    verification_level: over.verification_level ?? 0,
+    depends_on: over.depends_on ?? [],
+    ...(over.verify_target ? { verify_target: over.verify_target } : {}),
+    ...(over.required_capabilities ? { required_capabilities: over.required_capabilities } : {}),
+  }
+}
+
+interface IntakeData {
+  thread: { id: string; title: string }
+  message: { id: string; kind: string; text: string; threadId: string }
+  task: { id: string; kind: string; status: string; threadId: string; rootTaskId: string; verificationLevel: number }
+  classification: string
+}
+
+async function submitUserInput(
+  text: string,
+  actor: Actor = 'admin',
+  requestId?: string,
+): Promise<Envelope<IntakeData>> {
+  const safe = text.replace(/'/g, "''")
+  const args = requestId ? `'${safe}', null, null, '${requestId}'::uuid` : `'${safe}'`
+  return call<IntakeData>(actor, 'public.v1_submit_user_input', args)
+}
+
+async function newPlanTask(text = '새 주제 조사'): Promise<{ taskId: string; threadId: string }> {
+  const intake = await submitUserInput(text)
+  expect(intake.ok).toBe(true)
+  expect(intake.data.task.kind).toBe('PLAN')
+  return { taskId: intake.data.task.id, threadId: intake.data.thread.id }
+}
+
+async function submitPlan(
+  taskId: string,
+  graph: Record<string, unknown>,
+  actor: Actor = 'agent',
+  requestId?: string,
+): Promise<Envelope<Record<string, unknown>>> {
+  const args =
+    `'${taskId}', $json$${JSON.stringify(graph)}$json$::jsonb` +
+    (requestId ? `, '${requestId}'::uuid` : '')
+  return call<Record<string, unknown>>(actor, 'public.v1_submit_plan', args)
+}
+
+interface GraphNode {
+  id: string
+  title: string
+  kind: string
+  status: string
+  depth: number
+  verificationLevel: number
+  risk: string
+  dependsOn: string[]
+  verificationTargetTaskId: string | null
+  rootTaskId: string
+}
+
+async function submitAs(taskId: string, actor: Actor = 'agent'): Promise<void> {
+  const claimed = await claimTask(taskId, actor)
+  expect(claimed.ok).toBe(true)
+  const submitted = await submitWithRequest(taskId, null, actor)
+  expect(submitted.ok).toBe(true)
+}
+
+async function submitVerification(
+  verifyTaskId: string,
+  verdict: string,
+  actor: Actor = 'agent2',
+  options: { summary?: string; claims?: unknown[]; targetId?: string; bindingId?: string } = {},
+): Promise<Envelope<Record<string, unknown>>> {
+  const parts = [
+    `'${verifyTaskId}'`,
+    `'${verdict}'`,
+    `'${options.summary ?? '검증 요약'}'`,
+    `$json$${JSON.stringify(options.claims ?? [])}$json$::jsonb`,
+    `'[]'::jsonb`,
+    options.targetId ? `'${options.targetId}'::uuid` : 'null',
+    options.bindingId ? `'${options.bindingId}'::uuid` : 'null',
+  ]
+  return call<Record<string, unknown>>(actor, 'public.v1_submit_verification', parts.join(', '))
+}
+
+describe('P4 user input and collaboration', () => {
+  it('records free text as a thread message and opens a PLAN task', async () => {
+    const intake = await submitUserInput('새로운 무료 웹서비스로 수익 기회를 알아봐')
+
+    expect(intake.ok).toBe(true)
+    expect(intake.data.classification).toBe('PLAN')
+    expect(intake.data.thread.title).toContain('새로운 무료 웹서비스')
+    expect(intake.data.message.kind).toBe('message')
+    expect(intake.data.message.threadId).toBe(intake.data.thread.id)
+    expect(intake.data.task.status).toBe('open')
+    expect(intake.data.task.threadId).toBe(intake.data.thread.id)
+    expect(intake.data.task.rootTaskId).toBe(intake.data.task.id)
+    expect(intake.data.task.verificationLevel).toBe(1)
+
+    const messages = await call<{ messages: { text: string }[]; count: number }>(
+      'admin',
+      'public.v1_list_thread_messages',
+      `'${intake.data.thread.id}'`,
+    )
+    expect(messages.ok).toBe(true)
+    expect(messages.data.count).toBe(1)
+    expect(messages.data.messages[0].text).toContain('무료 웹서비스')
+
+    expect(await eventTypesFor(intake.data.task.id)).toContain('user.input_received')
+  })
+
+  it('refuses free text from a non-admin and replays the same request id', async () => {
+    const agent = await submitUserInput('에이전트가 보낸 요청', 'agent')
+    expect(agent.ok).toBe(false)
+    expect(agent.code).toBe('FORBIDDEN')
+
+    const first = await submitUserInput('같은 요청', 'admin', REQ_P4_1)
+    expect(first.ok).toBe(true)
+
+    const again = await submitUserInput('같은 요청', 'admin', REQ_P4_1)
+    expect(again.ok).toBe(true)
+    expect(again.replayed).toBe(true)
+    expect(again.data!.task.id).toBe(first.data!.task.id)
+
+    const tasks = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.tasks where kind = 'PLAN'`,
+    )
+    expect(tasks[0].count).toBe(1)
+  })
+
+  it('delivers an agent message to the plan thread and keeps the original on correction', async () => {
+    const { taskId, threadId } = await newPlanTask('협업 메시지 테스트')
+    await claimTask(taskId, 'agent')
+
+    const sent = await call<{ message: { id: string; text: string }; threadId: string }>(
+      'agent',
+      'public.v1_send_message',
+      `'${threadId}', '업무 분할이 필요합니다. 검증 담당을 지정해 주세요.', '${taskId}'`,
+    )
+    expect(sent.ok).toBe(true)
+    expect(sent.data.threadId).toBe(threadId)
+
+    const original = await call<{ message: { id: string } }>(
+      'agent',
+      'public.v1_send_message',
+      `'${threadId}', '1차 정리입니다.', '${taskId}'`,
+    )
+    expect(original.ok).toBe(true)
+
+    const correction = await call<{ message: { revisionOf: string } }>(
+      'agent',
+      'public.v1_send_message',
+      `'${threadId}', '정정: 2건이 아니라 3건입니다.', '${taskId}', 'correction', '${original.data.message.id}'::uuid`,
+    )
+    expect(correction.ok).toBe(true)
+    expect(correction.data.message.revisionOf).toBe(original.data.message.id)
+
+    const rows = await query<{ summary: string; revision_of: string | null }>(
+      `select summary, revision_of from app_private.reports where id = '${original.data.message.id}'`,
+    )
+    expect(rows[0].summary).toBe('1차 정리입니다.')
+    expect(rows[0].revision_of).toBeNull()
+
+    const messages = await call<{ messages: { kind: string }[]; count: number }>(
+      'admin',
+      'public.v1_list_thread_messages',
+      `'${threadId}'`,
+    )
+    expect(messages.data.count).toBe(4)
+    expect(messages.data.messages.map((m) => m.kind)).toContain('correction')
+  })
+
+  it('refuses a correction without a target and a revision across threads', async () => {
+    const a = await newPlanTask('스레드 A')
+    const b = await newPlanTask('스레드 B')
+    await claimTask(a.taskId, 'agent')
+    await claimTask(b.taskId, 'agent')
+
+    const noTarget = await call(
+      'agent',
+      'public.v1_send_message',
+      `'${a.threadId}', '정정합니다.', '${a.taskId}', 'correction'`,
+    )
+    expect(noTarget.ok).toBe(false)
+    expect(noTarget.code).toBe('VALIDATION_ERROR')
+
+    const foreign = await call<{ message: { id: string } }>(
+      'admin',
+      'public.v1_send_message',
+      `'${a.threadId}', 'A 대화의 원본', '${a.taskId}'`,
+    )
+    expect(foreign.ok).toBe(true)
+
+    const cross = await call(
+      'agent',
+      'public.v1_send_message',
+      `'${b.threadId}', '다른 대화 정정', '${b.taskId}', 'correction', '${foreign.data.message.id}'::uuid`,
+    )
+    expect(cross.ok).toBe(false)
+    expect(cross.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('hides a thread whose task the agent cannot see', async () => {
+    const { taskId, threadId } = await newPlanTask('비공개 대화')
+    await claimTask(taskId, 'agent')
+
+    const hidden = await call('agent2', 'public.v1_list_thread_messages', `'${threadId}'`)
+    expect(hidden.ok).toBe(false)
+    expect(hidden.code).toBe('FORBIDDEN')
+
+    const visible = await call('agent', 'public.v1_list_thread_messages', `'${threadId}'`)
+    expect(visible.ok).toBe(true)
+  })
+})
+
+describe('P4 PLAN DAG registration', () => {
+  it('registers a DAG atomically and releases the next task when dependencies complete', async () => {
+    const { taskId: planTaskId } = await newPlanTask('신규 주제 E2E')
+    await claimTask(planTaskId, 'agent')
+
+    const plan = await submitPlan(
+      planTaskId,
+      {
+        intent: '무료 웹서비스 수익 기회 조사',
+        goal: '후보 5개와 무료 정책 확인',
+        nodes: [
+          planNode('market', { title: '시장 조사' }),
+          planNode('tech', { title: '기술 조사' }),
+          planNode('synth', { title: '통합 사업 검토', kind: 'SYNTHESIZE', depends_on: ['market', 'tech'] }),
+          planNode('check', {
+            title: '독립 검증',
+            kind: 'VERIFY',
+            depends_on: ['synth'],
+            verify_target: 'synth',
+          }),
+        ],
+      },
+      'agent',
+      REQ_P4_2,
+    )
+
+    expect(plan.ok).toBe(true)
+    const nodes = plan.data!.nodes as unknown as GraphNode[]
+    expect(plan.data!.createdCount).toBe(4)
+    expect(plan.data!.rootWorkflowTaskCount).toBe(5)
+
+    const byTitle = new Map(nodes.map((n) => [n.title, n]))
+    expect(byTitle.get('시장 조사')!.status).toBe('open')
+    expect(byTitle.get('기술 조사')!.status).toBe('open')
+    expect(byTitle.get('통합 사업 검토')!.status).toBe('waiting_dependency')
+    expect(byTitle.get('통합 사업 검토')!.depth).toBe(2)
+    expect(byTitle.get('독립 검증')!.status).toBe('waiting_dependency')
+    expect(byTitle.get('독립 검증')!.depth).toBe(3)
+    expect(byTitle.get('독립 검증')!.verificationTargetTaskId).toBe(byTitle.get('통합 사업 검토')!.id)
+    // An explicit verifier raises the target to independent verification.
+    expect(byTitle.get('통합 사업 검토')!.verificationLevel).toBe(2)
+    expect(byTitle.get('독립 검증')!.verificationLevel).toBe(0)
+
+    const planRow = await query<{ status: string }>(
+      `select status from app_private.tasks where id = '${planTaskId}'`,
+    )
+    expect(planRow[0].status).toBe('submitted')
+    expect(await eventTypesFor(planTaskId)).toContain('task.plan_registered')
+
+    const marketId = byTitle.get('시장 조사')!.id
+    const techId = byTitle.get('기술 조사')!.id
+    const synthId = byTitle.get('통합 사업 검토')!.id
+
+    // One of two dependencies done: still waiting.
+    await submitAs(marketId, 'agent')
+    const stillWaiting = await query<{ status: string }>(
+      `select status from app_private.tasks where id = '${synthId}'`,
+    )
+    expect(stillWaiting[0].status).toBe('waiting_dependency')
+
+    await call('admin', 'public.v1_review_task', `'${marketId}', 'done'`)
+    await submitAs(techId, 'agent')
+    await call('admin', 'public.v1_review_task', `'${techId}', 'done'`)
+
+    const released = await query<{ status: string }>(
+      `select status from app_private.tasks where id = '${synthId}'`,
+    )
+    expect(released[0].status).toBe('open')
+    expect(await eventTypesFor(synthId)).toContain('task.dependencies_met')
+  })
+
+  it('refuses a cycle, an over-deep chain, too many children and a root budget overrun', async () => {
+    const { taskId: planTaskId } = await newPlanTask('잘못된 계획')
+    await claimTask(planTaskId, 'agent')
+
+    const cycle = await submitPlan(
+      planTaskId,
+      {
+        nodes: [
+          planNode('a', { depends_on: ['b'] }),
+          planNode('b', { depends_on: ['a'] }),
+        ],
+      },
+      'agent',
+    )
+    expect(cycle.ok).toBe(false)
+    expect(cycle.code).toBe('VALIDATION_ERROR')
+    expect((cycle.data as { reason?: string }).reason).toBe('CYCLE')
+
+    const deep = await submitPlan(
+      planTaskId,
+      {
+        nodes: [
+          planNode('l1'),
+          planNode('l2', { depends_on: ['l1'] }),
+          planNode('l3', { depends_on: ['l2'] }),
+          planNode('l4', { depends_on: ['l3'] }),
+        ],
+      },
+      'agent',
+    )
+    expect(deep.ok).toBe(false)
+    expect((deep.data as { reason?: string }).reason).toBe('DEPTH_EXCEEDED')
+
+    const tooMany = await submitPlan(
+      planTaskId,
+      {
+        nodes: Array.from({ length: 13 }, (_, i) => planNode(`n${i}`)),
+      },
+      'agent',
+    )
+    expect(tooMany.ok).toBe(false)
+    expect((tooMany.data as { reason?: string }).reason).toBe('CHILD_LIMIT')
+
+    const noChildren = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.tasks where parent_task_id = '${planTaskId}'`,
+    )
+    expect(noChildren[0].count).toBe(0)
+
+    const planRow = await query<{ status: string }>(
+      `select status from app_private.tasks where id = '${planTaskId}'`,
+    )
+    expect(planRow[0].status).toBe('claimed')
+
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data)
+       values ('limit.root_workflow_tasks', 'limit', 'active', 1, '{"max":5}'::jsonb)`,
+    )
+
+    const overBudget = await submitPlan(planTaskId, { nodes: Array.from({ length: 5 }, (_, i) => planNode(`b${i}`)) }, 'agent')
+    expect(overBudget.ok).toBe(false)
+    expect((overBudget.data as { reason?: string }).reason).toBe('ROOT_BUDGET')
+  })
+
+  it('refuses an unknown dependency, a bad key and a verify target that is not a dependency', async () => {
+    const { taskId: planTaskId } = await newPlanTask('그래프 형식 오류')
+    await claimTask(planTaskId, 'agent')
+
+    const unknown = await submitPlan(
+      planTaskId,
+      { nodes: [planNode('a', { depends_on: ['ghost'] })] },
+      'agent',
+    )
+    expect(unknown.ok).toBe(false)
+    expect((unknown.data as { reason?: string }).reason).toBe('UNKNOWN_DEPENDENCY')
+
+    const badKey = await submitPlan(planTaskId, { nodes: [{ ...planNode('a'), key: 'BAD KEY' }] }, 'agent')
+    expect(badKey.ok).toBe(false)
+    expect((badKey.data as { reason?: string }).reason).toBe('BAD_NODE')
+
+    const badVerify = await submitPlan(
+      planTaskId,
+      {
+        nodes: [
+          planNode('a'),
+          planNode('check', { kind: 'VERIFY', verify_target: 'a' }),
+        ],
+      },
+      'agent',
+    )
+    expect(badVerify.ok).toBe(false)
+    expect((badVerify.data as { reason?: string }).reason).toBe('VERIFY_TARGET')
+  })
+
+  it('lets only the plan owner or an admin register the plan', async () => {
+    const { taskId: planTaskId } = await newPlanTask('권한 확인')
+    await claimTask(planTaskId, 'agent')
+
+    const other = await submitPlan(planTaskId, { nodes: [planNode('a')] }, 'agent2')
+    expect(other.ok).toBe(false)
+    expect(other.code).toBe('FORBIDDEN')
+
+    const viewer = await submitPlan(planTaskId, { nodes: [planNode('a')] }, 'viewer')
+    expect(viewer.ok).toBe(false)
+    expect(viewer.code).toBe('FORBIDDEN')
+
+    const admin = await submitPlan(planTaskId, { nodes: [planNode('a')] }, 'admin')
+    expect(admin.ok).toBe(true)
+  })
+})
+
+describe('P4 independent verification', () => {
+  async function planWithWork(options: { risk?: string; withVerify?: boolean } = {}) {
+    const { taskId: planTaskId, threadId } = await newPlanTask(`검증 계획 ${options.risk ?? 'LOW'}`)
+    await claimTask(planTaskId, 'agent')
+
+    const nodes: PlanNodeInput[] = [
+      planNode('work', { title: '조사 수행', risk: options.risk ?? 'LOW' }),
+    ]
+
+    if (options.withVerify !== false) {
+      nodes.push(planNode('check', { title: '독립 검증', kind: 'VERIFY', depends_on: ['work'], verify_target: 'work' }))
+    }
+
+    const plan = await submitPlan(planTaskId, { nodes }, 'agent')
+    expect(plan.ok).toBe(true)
+    const created = plan.data!.nodes as unknown as GraphNode[]
+    const work = created.find((n) => n.title === '조사 수행')!
+    const verify = created.find((n) => n.title === '독립 검증') ?? null
+
+    return { planTaskId, threadId, workId: work.id, work, verifyId: verify?.id ?? null }
+  }
+
+  it('refuses self-verification, accepts a different agent and keeps the reported verdict', async () => {
+    const { workId, verifyId } = await planWithWork({ risk: 'MEDIUM' })
+    expect(verifyId).toBeTruthy()
+
+    await submitAs(workId, 'agent')
+
+    const verifyRow = await query<{ status: string; verification_target_task_id: string }>(
+      `select status, verification_target_task_id from app_private.tasks where id = '${verifyId}'`,
+    )
+    expect(verifyRow[0].status).toBe('open')
+    expect(verifyRow[0].verification_target_task_id).toBe(workId)
+
+    const claimed = await claimTask(verifyId as string, 'agent')
+    expect(claimed.ok).toBe(true)
+
+    const self = await submitVerification(verifyId as string, 'pass', 'agent')
+    expect(self.ok).toBe(false)
+    expect(self.code).toBe('FORBIDDEN')
+    expect((self.data as { reason?: string }).reason).toBe('SELF_VERIFICATION_NOT_INDEPENDENT')
+
+    await query(
+      `update app_private.tasks
+          set status = 'open', claimed_by = null, assigned_to = null, locked_until = null
+        where id = '${verifyId}'`,
+    )
+
+    const other = await submitVerification(verifyId as string, 'pass', 'agent2', {
+      summary: '원문 대조 완료',
+      claims: [{ id: 'C1', claim: '무료 정책 확인', verdict: 'pass' }],
+    })
+    // agent2 has not claimed the verify task yet.
+    expect(other.ok).toBe(false)
+    expect(other.code).toBe('FORBIDDEN')
+
+    await claimTask(verifyId as string, 'agent2')
+    const passed = await submitVerification(verifyId as string, 'pass', 'agent2', {
+      summary: '원문 대조 완료',
+      claims: [{ id: 'C1', claim: '무료 정책 확인', verdict: 'pass' }],
+    })
+    expect(passed.ok).toBe(true)
+    expect(passed.data!.independent).toBe(true)
+    expect(passed.data!.targetStatus).toBe('done')
+
+    const target = await query<{ status: string; author_agent_id: string }>(
+      `select status, author_agent_id from app_private.tasks where id = '${workId}'`,
+    )
+    expect(target[0].status).toBe('done')
+    expect(target[0].author_agent_id).toBeTruthy()
+
+    const reports = await query<{ body: { verdict: string; independent: boolean; round: number } }>(
+      `select body from app_private.reports where kind = 'verification' and task_id = '${verifyId}'`,
+    )
+    expect(reports).toHaveLength(1)
+    expect(reports[0].body.verdict).toBe('pass')
+    expect(reports[0].body.independent).toBe(true)
+    expect(reports[0].body.round).toBe(1)
+
+    const verifyTask = await query<{ status: string; claimed_by: string | null }>(
+      `select status, claimed_by from app_private.tasks where id = '${verifyId}'`,
+    )
+    expect(verifyTask[0].status).toBe('submitted')
+  })
+
+  it('requires an independent pass before an admin can complete a level 2 task', async () => {
+    const { workId } = await planWithWork({ risk: 'MEDIUM' })
+    await submitAs(workId, 'agent')
+
+    const early = await call('admin', 'public.v1_review_task', `'${workId}', 'done'`)
+    expect(early.ok).toBe(false)
+    expect((early.data as { reason?: string }).reason).toBe('INDEPENDENT_VERIFICATION_REQUIRED')
+  })
+
+  it('sends work back and blocks it once the verification round limit is spent', async () => {
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data)
+       values ('limit.verification_rounds', 'limit', 'active', 1, '{"max":1}'::jsonb)`,
+    )
+
+    const { workId, verifyId } = await planWithWork({ risk: 'MEDIUM' })
+    await submitAs(workId, 'agent')
+    await claimTask(verifyId as string, 'agent2')
+
+    const first = await submitVerification(verifyId as string, 'needs_revision', 'agent2', {
+      summary: '1라운드: 출처 부족',
+    })
+    expect(first.ok).toBe(true)
+    expect(first.data!.targetStatus).toBe('open')
+
+    const reopened = await query<{ status: string; verification_round: number }>(
+      `select status, verification_round from app_private.tasks where id = '${workId}'`,
+    )
+    expect(reopened[0].status).toBe('open')
+    expect(reopened[0].verification_round).toBe(1)
+
+    await submitAs(workId, 'agent')
+
+    // The verify task was submitted; the admin returns it for another round.
+    await call('admin', 'public.v1_review_task', `'${verifyId}', 'rework'`)
+    await claimTask(verifyId as string, 'agent2')
+
+    const second = await submitVerification(verifyId as string, 'needs_revision', 'agent2', {
+      summary: '2라운드: 여전히 부족',
+    })
+    expect(second.ok).toBe(true)
+    expect(second.data!.targetStatus).toBe('blocked')
+
+    expect(await eventTypesFor(workId)).toContain('verification.rounds_exhausted')
+  })
+
+  it('never turns unverifiable into success', async () => {
+    const { workId, verifyId } = await planWithWork({ risk: 'MEDIUM' })
+    await submitAs(workId, 'agent')
+    await claimTask(verifyId as string, 'agent2')
+
+    const result = await submitVerification(verifyId as string, 'unverifiable', 'agent2', {
+      summary: '원문 페이지 접근 불가',
+    })
+    expect(result.ok).toBe(true)
+    expect(result.data!.targetStatus).toBe('blocked')
+
+    const row = await query<{ status: string }>(`select status from app_private.tasks where id = '${workId}'`)
+    expect(row[0].status).toBe('blocked')
+  })
+})
+
+describe('P4 approval and emergency stop', () => {
+  async function highRiskWaitingApproval() {
+    const { taskId: planTaskId, threadId } = await newPlanTask('고위험 계획')
+    await claimTask(planTaskId, 'agent')
+    const plan = await submitPlan(
+      planTaskId,
+      {
+        nodes: [
+          planNode('work', { title: '고위험 실행', risk: 'HIGH' }),
+          planNode('check', { title: '독립 검증', kind: 'VERIFY', depends_on: ['work'], verify_target: 'work' }),
+        ],
+      },
+      'agent',
+    )
+    expect(plan.ok).toBe(true)
+    const nodes = plan.data!.nodes as unknown as GraphNode[]
+    const work = nodes.find((n) => n.title === '고위험 실행')!
+    const verify = nodes.find((n) => n.title === '독립 검증')!
+
+    await submitAs(work.id, 'agent')
+    await claimTask(verify.id, 'agent2')
+    const verified = await submitVerification(verify.id, 'pass', 'agent2', { summary: '위험 항목 확인' })
+    expect(verified.ok).toBe(true)
+    expect(verified.data!.targetStatus).toBe('waiting_approval')
+
+    return { planTaskId, threadId, workId: work.id, verifyId: verify.id }
+  }
+
+  it('opens the approval gate for HIGH risk and completes on approve', async () => {
+    const { workId } = await highRiskWaitingApproval()
+
+    const before = await query<{ approval_payload_hash: string; approval_expires_at: string }>(
+      `select approval_payload_hash, approval_expires_at from app_private.tasks where id = '${workId}'`,
+    )
+    expect(before[0].approval_payload_hash).toMatch(/^[0-9a-f]{32}$/)
+    expect(before[0].approval_expires_at).toBeTruthy()
+
+    const reviewDone = await call('admin', 'public.v1_review_task', `'${workId}', 'done'`)
+    expect(reviewDone.ok).toBe(false)
+    expect(reviewDone.code).toBe('APPROVAL_REQUIRED')
+
+    const approved = await call<{ toStatus: string }>('admin', 'public.v1_decide_approval', `'${workId}', 'approve', '확인함'`)
+    expect(approved.ok).toBe(true)
+    expect(approved.data!.toStatus).toBe('done')
+
+    const row = await query<{ status: string; approval_decision: string }>(
+      `select status, approval_decision from app_private.tasks where id = '${workId}'`,
+    )
+    expect(row[0].status).toBe('done')
+    expect(row[0].approval_decision).toBe('approve')
+
+    const policies = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.policies where policy_key = 'approval.${workId}'`,
+    )
+    expect(policies[0].count).toBe(1)
+    expect(await eventTypesFor(workId)).toContain('approval.granted')
+  })
+
+  it('refuses approval after the payload changed and records the denial', async () => {
+    const { workId } = await highRiskWaitingApproval()
+
+    const result = await query<{ id: string }>(
+      `select id from app_private.reports where task_id = '${workId}' and kind = 'result' order by created_at desc limit 1`,
+    )
+    expect(result[0].id).toBeTruthy()
+
+    const corrected = await call(
+      'agent',
+      'public.v1_send_message',
+      `null, '정정: 수치가 바뀌었습니다.', '${workId}', 'correction', '${result[0].id}'::uuid`,
+    )
+    expect(corrected.ok).toBe(true)
+
+    const denied = await call<{ reason?: string }>('admin', 'public.v1_decide_approval', `'${workId}', 'approve'`)
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('CONFLICT')
+    expect(denied.data!.reason).toBe('APPROVAL_PAYLOAD_CHANGED')
+    expect(await eventTypesFor(workId)).toContain('approval.denied')
+  })
+
+  it('refuses an expired approval and a non-admin decision', async () => {
+    const { workId } = await highRiskWaitingApproval()
+
+    const agentTry = await call('agent', 'public.v1_decide_approval', `'${workId}', 'approve'`)
+    expect(agentTry.ok).toBe(false)
+    expect(agentTry.code).toBe('FORBIDDEN')
+
+    await query(`update app_private.tasks set approval_expires_at = now() - interval '1 minute' where id = '${workId}'`)
+    const expired = await call<{ reason?: string }>('admin', 'public.v1_decide_approval', `'${workId}', 'approve'`)
+    expect(expired.ok).toBe(false)
+    expect(expired.data!.reason).toBe('APPROVAL_EXPIRED')
+  })
+
+  it('rejects an approval back to rework', async () => {
+    const { workId } = await highRiskWaitingApproval()
+
+    const rejected = await call<{ toStatus: string }>('admin', 'public.v1_decide_approval', `'${workId}', 'reject', '근거 부족'`)
+    expect(rejected.ok).toBe(true)
+    expect(rejected.data!.toStatus).toBe('open')
+
+    const row = await query<{ status: string; claimed_by: string | null }>(
+      `select status, claimed_by from app_private.tasks where id = '${workId}'`,
+    )
+    expect(row[0].status).toBe('open')
+    expect(row[0].claimed_by).toBeNull()
+    expect(await eventTypesFor(workId)).toContain('approval.rejected')
+  })
+
+  it('blocks claims, approvals and effect preparation while the emergency stop is on', async () => {
+    const { workId } = await highRiskWaitingApproval()
+
+    const stop = await call<{ stop: { scope: string } }>('admin', 'public.v1_emergency_stop', `'global', null, '테스트 정지'`)
+    expect(stop.ok).toBe(true)
+    expect(stop.data!.stop.scope).toBe('global')
+
+    const taskId = await createTask('정지 중 신규 업무')
+    const blockedClaim = await call<{ reason?: string }>('agent', 'public.v1_claim_task', `'${taskId}'`)
+    expect(blockedClaim.ok).toBe(false)
+    expect(blockedClaim.code).toBe('BLOCKED')
+    expect(blockedClaim.data!.reason).toBe('EMERGENCY_STOP_ACTIVE')
+
+    const blockedApprove = await call('admin', 'public.v1_decide_approval', `'${workId}', 'approve'`)
+    expect(blockedApprove.ok).toBe(false)
+    expect(blockedApprove.code).toBe('BLOCKED')
+
+    const claimed = await call<{ task: { leaseToken: string } }>('agent', 'public.v1_claim_task', `'${taskId}'`)
+    // Everything new is blocked, including a fresh claim.
+    expect(claimed.ok).toBe(false)
+
+    const cleared = await call('admin', 'public.v1_clear_emergency_stop', `'확인 완료'`)
+    expect(cleared.ok).toBe(true)
+
+    const after = await call('agent', 'public.v1_claim_task', `'${taskId}'`)
+    expect(after.ok).toBe(true)
+    expect(await eventTypesFor(taskId)).toContain('task.claimed')
+  })
+
+  it('refuses workspace-scoped stop instead of pretending to enforce it', async () => {
+    const result = await call('admin', 'public.v1_emergency_stop', `'workspace', null, '범위 미지원'`)
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('VALIDATION_ERROR')
+  })
+})
+
+describe('P4 effect keys', () => {
+  async function claimedWork(actor: Actor = 'agent'): Promise<string> {
+    const { taskId: planTaskId } = await newPlanTask('외부 효과 계획')
+    await claimTask(planTaskId, actor)
+    const plan = await submitPlan(planTaskId, { nodes: [planNode('work', { title: '게시 실행' })] }, actor)
+    expect(plan.ok).toBe(true)
+    const work = (plan.data!.nodes as unknown as GraphNode[])[0]
+    const claimed = await claimTask(work.id, actor)
+    expect(claimed.ok).toBe(true)
+    return work.id
+  }
+
+  it('deduplicates one external action by effect_key and stores the receipt', async () => {
+    const workId = await claimedWork()
+
+    const first = await call<{ state: string; taskId: string }>(
+      'agent',
+      'public.v1_prepare_effect',
+      `'${workId}', 'acct1:post:abc', '{"target":"board","body":"hello"}'::jsonb`,
+    )
+    expect(first.ok).toBe(true)
+    expect(first.data!.state).toBe('prepared')
+
+    const same = await call<{ replayed?: boolean }>(
+      'agent',
+      'public.v1_prepare_effect',
+      `'${workId}', 'acct1:post:abc', '{"target":"board","body":"hello"}'::jsonb`,
+    )
+    expect(same.ok).toBe(true)
+    expect(same.data!.replayed).toBe(true)
+
+    const changed = await call<{ reason?: string }>(
+      'agent',
+      'public.v1_prepare_effect',
+      `'${workId}', 'acct1:post:abc', '{"target":"board","body":"different"}'::jsonb`,
+    )
+    expect(changed.ok).toBe(false)
+    expect(changed.code).toBe('CONFLICT')
+    expect(changed.data!.reason).toBe('EFFECT_KEY_CONFLICT')
+
+    const receipt = await call<{ state: string }>(
+      'agent',
+      'public.v1_commit_effect_receipt',
+      `'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/1","at":"2026-12-11T12:00:00Z"}'::jsonb`,
+    )
+    expect(receipt.ok).toBe(true)
+    expect(receipt.data!.state).toBe('committed')
+
+    const rows = await query<{ effect_key: string }>(
+      `select effect_key from app_private.tasks where id = '${workId}'`,
+    )
+    expect(rows[0].effect_key).toBe('acct1:post:abc')
+
+    const stored = await query<{ state: string; receipt: Record<string, unknown> }>(
+      `select state, receipt from app_private.effect_keys where effect_key = 'acct1:post:abc'`,
+    )
+    expect(stored[0].state).toBe('committed')
+    expect(stored[0].receipt.url).toBe('https://example.org/p/1')
+  })
+
+  it('refuses a key already used by another task and a non-claimant prepare', async () => {
+    const workId = await claimedWork()
+    expect(
+      (
+        await call(
+          'agent',
+          'public.v1_prepare_effect',
+          `'${workId}', 'acct1:post:shared', '{"n":1}'::jsonb`,
+        )
+      ).ok,
+    ).toBe(true)
+
+    const other = await claimedWork('agent2')
+    const stolen = await call<{ reason?: string }>(
+      'agent2',
+      'public.v1_prepare_effect',
+      `'${other}', 'acct1:post:shared', '{"n":1}'::jsonb`,
+    )
+    expect(stolen.ok).toBe(false)
+    expect(stolen.data!.reason).toBe('EFFECT_KEY_TAKEN')
+
+    const notMine = await call('agent', 'public.v1_prepare_effect', `'${other}', 'acct1:post:x', '{"n":2}'::jsonb`)
+    expect(notMine.ok).toBe(false)
+    expect(notMine.code).toBe('FORBIDDEN')
+  })
+})
+
+describe('P4 state machine sync with the UI mirror', () => {
+  it('matches src/domain/taskStatus.ts exactly', async () => {
+    const { OPERATIONAL_TASK_STATUSES, OPERATIONAL_TASK_TRANSITIONS } = await import(
+      '../../src/domain/taskStatus'
+    )
+
+    const graph = await call<{
+      statuses: string[]
+      terminal: string[]
+      transitions: { from: string; to: string }[]
+    }>('agent', 'public.v1_task_state_machine')
+
+    expect([...graph.data.statuses].sort()).toEqual([...OPERATIONAL_TASK_STATUSES].sort())
+
+    const serverEdges = graph.data.transitions.map((t) => `${t.from}->${t.to}`).sort()
+    const mirrorEdges = Object.entries(OPERATIONAL_TASK_TRANSITIONS)
+      .flatMap(([from, targets]) => targets.map((to) => `${from}->${to}`))
+      .sort()
+
+    expect(mirrorEdges).toEqual(serverEdges)
+  })
+})
+
+describe('P4 security boundary', () => {
+  it('does not expose the new RPCs to anon', async () => {
+    const calls: [string, string][] = [
+      ['public.v1_submit_user_input', `'hello'`],
+      ['public.v1_send_message', `null, 'hi'`],
+      ['public.v1_list_thread_messages', `null`],
+      ['public.v1_submit_plan', `null, '{}'::jsonb`],
+      ['public.v1_submit_verification', `null, 'pass', 'ok'`],
+      ['public.v1_decide_approval', `null, 'approve'`],
+      ['public.v1_list_plan_tasks', `25`],
+      ['public.v1_get_plan_graph', `null`],
+      ['public.v1_list_approvals', `25`],
+      ['public.v1_emergency_stop', `'global'`],
+      ['public.v1_clear_emergency_stop', `null`],
+      ['public.v1_prepare_effect', `null, 'k', '{}'::jsonb`],
+      ['public.v1_commit_effect_receipt', `null, 'k', '{}'::jsonb`],
+    ]
+
+    for (const [fn, args] of calls) {
+      await expect(as('anon', '', () => rpc(fn, args))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('keeps the P4 helpers unreachable for authenticated', async () => {
+    await expect(
+      asAgent(() => query(`select app_private.thread_visible(e, null) from app_private.entities e limit 1`)),
+    ).rejects.toMatchObject({ code: '42501' })
+    await expect(asAgent(() => query(`select * from app_private.effect_keys`))).rejects.toMatchObject({ code: '42501' })
+    await expect(
+      asAgent(() => query(`select app_private.effective_verification_level('HIGH', 0, 'EXECUTE')`)),
+    ).rejects.toMatchObject({ code: '42501' })
+  })
+
+  it('requires a linked entity for every new RPC', async () => {
+    const unlinked = await as('authenticated', UNLINKED_UID, () =>
+      rpc<Envelope>('public.v1_submit_user_input', `'hello'`),
+    )
+    expect(unlinked.ok).toBe(false)
+    expect(unlinked.code).toBe('UNAUTHENTICATED')
+
+    const messages = await as('authenticated', UNLINKED_UID, () =>
+      rpc<Envelope>('public.v1_list_thread_messages', `null`),
+    )
+    expect(messages.ok).toBe(false)
+    expect(messages.code).toBe('UNAUTHENTICATED')
   })
 })
