@@ -1363,6 +1363,85 @@ export const auroraApi = {
         p_channels: input.channels ?? null,
       },
     ),
+
+  // --- P7 free-quota budget, backups, retention and release gates -----------
+  getResourceBudget: (client: RpcClient) =>
+    callAurora<ResourceBudgetData>(client, 'v1_get_resource_budget'),
+
+  setProtectMode: (client: RpcClient, input: { active: boolean; reason?: string | null }) =>
+    callAurora<{ protectMode: ProtectModeState }>(client, 'v1_set_protect_mode', {
+      p_active: input.active,
+      p_reason: input.reason ?? null,
+    }),
+
+  listBackupManifests: (client: RpcClient, limit = 25) =>
+    callAurora<BackupManifestListData>(client, 'v1_list_backup_manifests', { p_limit: limit }),
+
+  recordBackupManifest: (client: RpcClient, input: BackupManifestInput) =>
+    callAurora<{ manifest: BackupManifest; backup: BackupStatus; note: string }>(
+      client,
+      'v1_record_backup_manifest',
+      {
+        p_file_name: input.fileName,
+        p_schema_version: input.schemaVersion,
+        p_export_at: input.exportAt,
+        p_checksum_sha256: input.checksumSha256,
+        p_size_bytes: input.sizeBytes,
+        p_backup_kind: input.backupKind ?? 'incremental',
+        p_storage: input.storage ?? 'user_pc',
+        p_key_reference: input.keyReference ?? null,
+        p_table_counts: input.tableCounts ?? {},
+        p_note: input.note ?? null,
+        p_restore_tested: input.restoreTested ?? false,
+      },
+    ),
+
+  verifyBackupManifest: (
+    client: RpcClient,
+    input: {
+      manifestId: string
+      verified: boolean
+      checksumSha256?: string | null
+      restoreTested?: boolean
+      note?: string | null
+    },
+  ) =>
+    callAurora<{ manifest: BackupManifest; backup: BackupStatus }>(
+      client,
+      'v1_verify_backup_manifest',
+      {
+        p_manifest_id: input.manifestId,
+        p_verified: input.verified,
+        p_checksum_sha256: input.checksumSha256 ?? null,
+        p_restore_tested: input.restoreTested ?? false,
+        p_note: input.note ?? null,
+      },
+    ),
+
+  applyRetentionPolicy: (client: RpcClient, input: { apply?: boolean; limit?: number } = {}) =>
+    callAurora<RetentionData>(client, 'v1_apply_retention_policy', {
+      p_limit: input.limit ?? 100,
+      p_apply: input.apply ?? false,
+    }),
+
+  recordReleaseGate: (client: RpcClient, input: ReleaseGateInput) =>
+    callAurora<{ gate: ReleaseGate }>(client, 'v1_record_release_gate', {
+      p_gate_type: input.gateType,
+      p_status: input.status,
+      p_summary: input.summary,
+      p_pr_number: input.prNumber ?? null,
+      p_commit_sha: input.commitSha ?? null,
+      p_branch: input.branch ?? null,
+      p_environment: input.environment ?? null,
+      p_evidence: input.evidence ?? [],
+      p_note: input.note ?? null,
+    }),
+
+  listReleaseGates: (client: RpcClient, input: { limit?: number; gateType?: string | null } = {}) =>
+    callAurora<ReleaseGateListData>(client, 'v1_list_release_gates', {
+      p_limit: input.limit ?? 25,
+      p_gate_type: input.gateType ?? null,
+    }),
 }
 
 // ---------------------------------------------------------------------------
@@ -1581,6 +1660,8 @@ export interface OpsSummaryData {
       thresholds: Record<string, number>
     }
     providerQuota: { state: string; note: string }
+    /** P7: present from the P7 migration on; older servers simply omit it. */
+    protectMode?: ProtectModeState
     note: string
   }
   incidents: OpsIncident[]
@@ -1861,6 +1942,8 @@ export interface SettingsData {
     percent: number | null
     band: DbUsageBand | (string & {})
   }
+  /** P7: present from the P7 migration on; older servers simply omit it. */
+  protectMode?: ProtectModeState
   securityNotes: string[]
 }
 
@@ -1908,4 +1991,193 @@ export interface GoalCreateInput {
   periodEnd?: string | null
   ownerEntityId?: string | null
   evidence?: unknown[]
+}
+
+// ---------------------------------------------------------------------------
+// P7 — free-quota budget, protect mode, encrypted backups and release gates
+// (§13.1~§13.3, T19·T20·T25)
+// ---------------------------------------------------------------------------
+
+export type ResourceStage =
+  | 'normal'
+  | 'review_cleanup'
+  | 'archive_start'
+  | 'backup_cleanup'
+  | 'protect_mode'
+  | 'over_limit'
+  | 'unobserved'
+
+export interface ProtectModeState {
+  active: boolean
+  source: 'none' | 'manual' | 'auto_db_ratio' | 'auto_and_manual' | (string & {})
+  stage: ResourceStage | (string & {})
+  observed: boolean
+  ratio: number | null
+  percent: number | null
+  manual: {
+    active: boolean
+    reason: string | null
+    actorName: string | null
+    updatedAt: string | null
+    version: number
+  }
+  gated: string[]
+  note: string
+}
+
+export interface ResourceGate {
+  category: string
+  label: string
+  state: 'open' | 'closed' | (string & {})
+  allowed: boolean
+  enforcedBy: string
+  note: string
+}
+
+export interface ProviderQuota {
+  name: string
+  state: string
+  note?: string
+  observedBytes?: number | null
+  limitBytes?: number
+}
+
+export interface BackupStatus {
+  total: number
+  unverified: number
+  failed: number
+  restoreTested: number
+  latestManifestId: string | null
+  latestExportAt: string | null
+  latestState: string
+  verifiedManifestId: string | null
+  verifiedExportAt: string | null
+  verifiedAt: string | null
+  verifiedRestoreTested: boolean
+  nextDailyDueAt: string | null
+  state: 'missing' | 'failed_present' | 'unverified_present' | 'verified_present' | (string & {})
+  note: string
+}
+
+export interface BackupManifest {
+  id: string
+  backupKind: 'full' | 'incremental' | (string & {})
+  storage: string
+  fileName: string
+  sizeBytes: number
+  schemaVersion: string
+  exportAt: string
+  checksumSha256: string
+  encryption: string
+  keyReference: string | null
+  tableCounts: Record<string, number>
+  verificationState: 'unverified' | 'verified' | 'failed' | (string & {})
+  verifiedAt: string | null
+  verifiedBy: string | null
+  restoreTested: boolean
+  restoreTestedAt: string | null
+  note: string | null
+  createdAt: string
+}
+
+export interface BackupManifestListData {
+  manifests: BackupManifest[]
+  count: number
+  total: number
+  limit: number
+  status: BackupStatus
+  note: string
+}
+
+export interface BackupManifestInput {
+  fileName: string
+  schemaVersion: string
+  exportAt: string
+  checksumSha256: string
+  sizeBytes: number
+  backupKind?: 'full' | 'incremental'
+  storage?: 'user_pc' | 'user_drive' | 'local_dev' | 'other'
+  keyReference?: string | null
+  tableCounts?: Record<string, number>
+  note?: string | null
+  restoreTested?: boolean
+}
+
+export interface ResourceBudgetData {
+  observedAt: string
+  db: {
+    observed: boolean
+    observedBytes: number | null
+    limitBytes: number
+    limitSource: string
+    ratio: number | null
+    percent: number | null
+    stage: ResourceStage | (string & {})
+    stages: string[]
+    thresholds: Record<string, number>
+  }
+  protectMode: ProtectModeState
+  gates: ResourceGate[]
+  providerQuotas: ProviderQuota[]
+  backup: BackupStatus
+  retention: {
+    reportRetentionDays: number
+    allowed: boolean
+    requiresVerifiedBackup: boolean
+    note: string
+  }
+  nextSteps: string[]
+  unobservable: string[]
+}
+
+export interface RetentionData {
+  mode: 'dry_run' | 'applied' | (string & {})
+  retentionDays: number
+  cutoff: string
+  candidates: { total: number; byKind: Record<string, number>; oldestAt: string | null; ids?: string[] }
+  deleted: number
+  protected: Record<string, number>
+  backup: BackupStatus
+  note: string
+}
+
+export type ReleaseGateType = 'pr' | 'ci' | 'review' | 'deploy' | 'rollback' | 'smoke'
+export type ReleaseGateStatus = 'pending' | 'passed' | 'failed' | 'skipped'
+
+export interface ReleaseGate {
+  id: string
+  gateType: ReleaseGateType | (string & {})
+  status: ReleaseGateStatus | (string & {})
+  prNumber: number | null
+  commitSha: string | null
+  branch: string | null
+  environment: string | null
+  summary: string
+  evidence: unknown[]
+  recordedBy: string | null
+  recordedAt: string
+}
+
+export interface ReleaseGateListData {
+  gates: ReleaseGate[]
+  count: number
+  total: number
+  limit: number
+  lastPassedDeployAt: string | null
+  lastPassedDeployCommit: string | null
+  lastPassedRollbackAt: string | null
+  rollbackAfterLastDeploy: boolean | null
+  note: string
+}
+
+export interface ReleaseGateInput {
+  gateType: ReleaseGateType
+  status: ReleaseGateStatus
+  summary: string
+  prNumber?: number | null
+  commitSha?: string | null
+  branch?: string | null
+  environment?: 'local' | 'ci' | 'staging' | 'production' | 'preview' | null
+  evidence?: unknown[]
+  note?: string | null
 }

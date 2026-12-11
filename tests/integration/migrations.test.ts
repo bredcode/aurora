@@ -91,6 +91,9 @@ beforeEach(async () => {
   await db.exec(`
     truncate table
       app_private.events,
+      app_private.backup_manifests,
+      app_private.release_gates,
+      app_private.resource_controls,
       app_private.notifications,
       app_private.notification_settings,
       app_private.goal_measurements,
@@ -117,6 +120,8 @@ beforeEach(async () => {
       ('${AGENT_UID}', 'agent', 'agent', 'Agent One', 'agent1'),
       ('${AGENT2_UID}', 'agent', 'agent', 'Agent Two', 'agent2'),
       ('${VIEWER_UID}', 'viewer', 'human', 'Viewer', 'viewer');
+
+    insert into app_private.resource_controls (id) values (true) on conflict (id) do nothing;
   `)
 })
 
@@ -125,6 +130,7 @@ afterAll(async () => {
 })
 
 const TABLES = [
+  'backup_manifests',
   'effect_keys',
   'entities',
   'evaluations',
@@ -136,7 +142,9 @@ const TABLES = [
   'notification_settings',
   'notifications',
   'policies',
+  'release_gates',
   'reports',
+  'resource_controls',
   'tasks',
 ]
 
@@ -2980,10 +2988,15 @@ describe('P5 knowledge recall and versioning', () => {
   })
 
   it('stops at the packet budget and offers the next page', async () => {
+    // Distinct valid_from values make the page order deterministic. Rows
+    // created inside the same timestamp are ordered by key, so relying on
+    // insertion order here made this test depend on the clock (seen in CI:
+    // valid_from ties turned the second page into bulk/2).
     for (let index = 0; index < 5; index += 1) {
       await proposeKnowledge('agent', {
         key: `bulk/${index}`,
         body: 'x'.repeat(3000),
+        validFrom: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString(),
       })
     }
 
@@ -4737,5 +4750,688 @@ describe('P6 security boundary', () => {
     expect(viewer.code).toBe('FORBIDDEN')
     const viewerSettings = await call('viewer', 'public.v1_get_settings')
     expect(viewerSettings.code).toBe('FORBIDDEN')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P7 free-quota budget and protect mode (§13.1, T19)
+// ---------------------------------------------------------------------------
+describe('P7 resource budget and protect mode', () => {
+  interface BudgetData {
+    observedAt: string
+    db: {
+      observed: boolean
+      observedBytes: number | null
+      limitBytes: number
+      ratio: number | null
+      percent: number | null
+      stage: string
+      thresholds: Record<string, number>
+    }
+    protectMode: {
+      active: boolean
+      source: string
+      stage: string
+      observed: boolean
+      manual: { active: boolean; reason: string | null; version: number }
+      gated: string[]
+      note: string
+    }
+    gates: { category: string; state: string; allowed: boolean; enforcedBy: string }[]
+    providerQuotas: { name: string; state: string }[]
+    backup: { total: number; state: string; note: string }
+    retention: { reportRetentionDays: number; allowed: boolean }
+    nextSteps: string[]
+    unobservable: string[]
+  }
+
+  async function databaseSize(): Promise<number> {
+    const rows = await query<{ size: string }>('select pg_database_size(current_database())::text as size')
+    return Number(rows[0].size)
+  }
+
+  async function setDbLimit(bytes: number): Promise<void> {
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data)
+       values ('limit.db_free_bytes', 'limit', 'active', 1, '{"maxBytes":${bytes}}'::jsonb)`,
+    )
+  }
+
+  it('derives the stage from the observed ratio and keeps the P6 answers compatible', async () => {
+    const size = await databaseSize()
+    await setDbLimit(size * 4)
+
+    const budget = await call<BudgetData>('admin', 'public.v1_get_resource_budget')
+    expect(budget.ok).toBe(true)
+    expect(budget.data.db.observed).toBe(true)
+    expect(budget.data.db.stage).toBe('normal')
+    expect(budget.data.protectMode.active).toBe(false)
+    expect(budget.data.protectMode.source).toBe('none')
+    expect(budget.data.gates.map((gate) => gate.category)).toEqual([
+      'task.create',
+      'autonomy',
+      'review-and-backup',
+    ])
+    expect(budget.data.gates.every((gate) => gate.allowed)).toBe(true)
+    expect(budget.data.retention.reportRetentionDays).toBe(90)
+    // Provider quotas that this server cannot read stay unconfirmed, never 0.
+    expect(budget.data.providerQuotas[0].name).toBe('database')
+    expect(
+      budget.data.providerQuotas
+        .filter((quota) => quota.name !== 'database')
+        .every((quota) => quota.state === 'unconfirmed'),
+    ).toBe(true)
+
+    // The P6 summary and settings keep every field they had and now name the
+    // protect mode as well.
+    const summary = await call<{
+      tasks: { readyBacklog: number }
+      freeResources: { db: { band: string; observed: boolean }; protectMode: { active: boolean; stage: string } }
+    }>('admin', 'public.v1_get_ops_summary')
+    expect(summary.ok).toBe(true)
+    expect(typeof summary.data.tasks.readyBacklog).toBe('number')
+    expect(summary.data.freeResources.db.observed).toBe(true)
+    expect(summary.data.freeResources.protectMode.active).toBe(false)
+
+    const settings = await call<{ protectMode: { active: boolean }; policies: unknown[] }>(
+      'admin',
+      'public.v1_get_settings',
+    )
+    expect(settings.ok).toBe(true)
+    expect(settings.data.protectMode.active).toBe(false)
+    expect(Array.isArray(settings.data.policies)).toBe(true)
+  })
+
+  it('turns protect mode on by itself at the free ceiling and refuses non-core work', async () => {
+    const size = await databaseSize()
+    await setDbLimit(Math.max(1048576, Math.floor(size / 2)))
+
+    const budget = await call<BudgetData>('admin', 'public.v1_get_resource_budget')
+    expect(budget.data.db.stage).toBe('over_limit')
+    expect(budget.data.protectMode.active).toBe(true)
+    expect(budget.data.protectMode.source).toBe('auto_db_ratio')
+    expect(budget.data.gates.find((gate) => gate.category === 'task.create')?.state).toBe('closed')
+
+    const blocked = await call<{ code: string; category: string; stage: string }>(
+      'admin',
+      'public.v1_create_smoke_task',
+      `'한도 초과 업무'`,
+    )
+    expect(blocked.ok).toBe(false)
+    expect(blocked.code).toBe('PROTECT_MODE')
+    expect(blocked.data.category).toBe('task.create')
+    expect(blocked.data.stage).toBe('over_limit')
+
+    // The refusal is audited, and reading the board still works.
+    const events = await query<{ event_type: string }>(
+      `select event_type from app_private.events where event_type = 'protect_mode_blocked'`,
+    )
+    expect(events).toHaveLength(1)
+    expect((await call('admin', 'public.v1_get_ops_summary')).ok).toBe(true)
+
+    // The P6 band is unchanged for existing screens.
+    const summary = await call<{ freeResources: { db: { band: string } } }>('admin', 'public.v1_get_ops_summary')
+    expect(summary.data.freeResources.db.band).toBe('over_limit')
+  })
+
+  it('lets an admin turn protect mode on and off by hand, with a reason and an audit row', async () => {
+    const missingReason = await call('admin', 'public.v1_set_protect_mode', 'true')
+    expect(missingReason.code).toBe('VALIDATION_ERROR')
+
+    const on = await call<{ protectMode: { active: boolean; source: string; manual: { reason: string } } }>(
+      'admin',
+      'public.v1_set_protect_mode',
+      `true, '디스크 사용량 확인'`,
+    )
+    expect(on.ok).toBe(true)
+    expect(on.data.protectMode.active).toBe(true)
+    expect(on.data.protectMode.source).toBe('manual')
+    expect(on.data.protectMode.manual.reason).toBe('디스크 사용량 확인')
+
+    const blocked = await call('admin', 'public.v1_create_smoke_task', `'수동 보호 모드 업무'`)
+    expect(blocked.code).toBe('PROTECT_MODE')
+
+    // Autonomy is gated before any PLAN validation, so nothing is written.
+    const plan = await call('admin', 'public.v1_submit_plan', `gen_random_uuid(), '{"nodes":[]}'::jsonb`)
+    expect(plan.code).toBe('PROTECT_MODE')
+    expect(plan.data.category).toBe('autonomy')
+
+    // Review, cancel, audit and backup stay open while protected.
+    expect((await call('admin', 'public.v1_list_events')).ok).toBe(true)
+    expect((await call('admin', 'public.v1_list_backup_manifests')).ok).toBe(true)
+
+    const off = await call<{ protectMode: { active: boolean } }>(
+      'admin',
+      'public.v1_set_protect_mode',
+      'false, null',
+    )
+    expect(off.data.protectMode.active).toBe(false)
+
+    const created = await call<{ task: { id: string } }>('admin', 'public.v1_create_smoke_task', `'보호 해제 후 업무'`)
+    expect(created.ok).toBe(true)
+
+    const changes = await query<{ payload: { active: boolean } }>(
+      `select payload from app_private.events where event_type = 'protect_mode_changed' order by created_at`,
+    )
+    expect(changes.map((row) => row.payload.active)).toEqual([true, false])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P7 encrypted backup manifests (§13.3, T20)
+// ---------------------------------------------------------------------------
+describe('P7 backup manifests', () => {
+  const GOOD_SHA = 'e7c1a5f2d9b04318a6c2e8f04b7d9136af52c0e18d34b7692c5fa1e0d8b74693'
+  const SCHEMA = '20261211235000_p7_quota_retention_backup'
+
+  interface ManifestData {
+    manifest: {
+      id: string
+      backupKind: string
+      fileName: string
+      checksumSha256: string
+      verificationState: string
+      verifiedAt: string | null
+      restoreTested: boolean
+      keyReference: string | null
+      tableCounts: Record<string, number>
+    }
+    backup: { total: number; state: string; verifiedManifestId: string | null; note: string }
+    note?: string
+  }
+
+  async function recordManifest(options: {
+    file?: string
+    schema?: string
+    exportAt?: string
+    checksum?: string
+    size?: number
+    keyReference?: string | null
+    counts?: string
+    restoreTested?: boolean
+  } = {}): Promise<Envelope<ManifestData>> {
+    const file = options.file ?? 'aurora-backup-20261211T2200.aur'
+    const schema = options.schema ?? SCHEMA
+    const exportAt = options.exportAt ?? `now() - interval '1 hour'`
+    const checksum = options.checksum ?? GOOD_SHA
+    const size = options.size ?? 1048576
+    const keyReference =
+      options.keyReference === undefined
+        ? `'AURORA_BACKUP_PASSPHRASE'`
+        : options.keyReference === null
+          ? 'null'
+          : `'${options.keyReference}'`
+    const counts = options.counts ?? `'{"app_private.tasks":3,"app_private.reports":5}'`
+    const restore = options.restoreTested ?? false
+
+    return call<ManifestData>(
+      'admin',
+      'public.v1_record_backup_manifest',
+      `'${file}', '${schema}', ${exportAt}, '${checksum}', ${size}, 'incremental', 'user_pc', ${keyReference}, ${counts}::jsonb, null, ${restore}`,
+    )
+  }
+
+  it('validates what a manifest may claim before storing it', async () => {
+    const badChecksum = await recordManifest({ checksum: 'not-a-checksum' })
+    expect(badChecksum.code).toBe('VALIDATION_ERROR')
+
+    const badFile = await recordManifest({ file: '../etc/passwd' })
+    expect(badFile.code).toBe('VALIDATION_ERROR')
+
+    const futureExport = await recordManifest({ exportAt: `now() + interval '2 days'` })
+    expect(futureExport.code).toBe('VALIDATION_ERROR')
+
+    const badSize = await recordManifest({ size: 0 })
+    expect(badSize.code).toBe('VALIDATION_ERROR')
+
+    const keyAsSecret = await recordManifest({ keyReference: 'f'.repeat(40) })
+    expect(keyAsSecret.code).toBe('VALIDATION_ERROR')
+
+    const badCounts = await recordManifest({ counts: `'{"app_private.tasks":-1}'` })
+    expect(badCounts.code).toBe('VALIDATION_ERROR')
+
+    const ok = await recordManifest()
+    expect(ok.ok).toBe(true)
+    expect(ok.data.manifest.verificationState).toBe('unverified')
+    expect(ok.data.manifest.checksumSha256).toBe(GOOD_SHA)
+    expect(ok.data.manifest.tableCounts['app_private.tasks']).toBe(3)
+    // A record is not a verification.
+    expect(ok.data.backup.state).toBe('unverified_present')
+    expect(ok.data.backup.verifiedManifestId).toBeNull()
+
+    const event = await query<{ severity: string }>(
+      `select severity from app_private.events where event_type = 'backup_manifest_recorded'`,
+    )
+    expect(event).toHaveLength(1)
+    expect(event[0].severity).toBe('info')
+  })
+
+  it('compares a re-computed checksum and marks the restore test separately', async () => {
+    const recorded = await recordManifest()
+    const id = recorded.data.manifest.id
+
+    const mismatch = await call(
+      'admin',
+      'public.v1_verify_backup_manifest',
+      `'${id}', true, '${'a'.repeat(64)}', true, null`,
+    )
+    expect(mismatch.code).toBe('CHECKSUM_MISMATCH')
+
+    const listAfterMismatch = await call<{ manifests: { verificationState: string }[] }>(
+      'admin',
+      'public.v1_list_backup_manifests',
+    )
+    expect(listAfterMismatch.data.manifests[0].verificationState).toBe('unverified')
+
+    const verified = await call<ManifestData>(
+      'admin',
+      'public.v1_verify_backup_manifest',
+      `'${id}', true, '${GOOD_SHA}', false, null`,
+    )
+    expect(verified.ok).toBe(true)
+    expect(verified.data.manifest.verificationState).toBe('verified')
+    expect(verified.data.manifest.restoreTested).toBe(false)
+    expect(verified.data.backup.state).toBe('verified_present')
+
+    const restored = await call<ManifestData>(
+      'admin',
+      'public.v1_verify_backup_manifest',
+      `'${id}', true, null, true, '격리 복원 통과'`,
+    )
+    expect(restored.data.manifest.restoreTested).toBe(true)
+    expect(restored.data.backup.verifiedManifestId).toBe(id)
+    expect(restored.data.backup.note).toContain('복원 시험')
+
+    const missing = await call('admin', 'public.v1_verify_backup_manifest', `gen_random_uuid(), true`)
+    expect(missing.code).toBe('NOT_FOUND')
+  })
+
+  it('lists manifests newest first and clamps the page size', async () => {
+    const older = await recordManifest({ file: 'aurora-old.aur', exportAt: `now() - interval '3 days'` })
+    expect(older.ok).toBe(true)
+    await recordManifest({ file: 'aurora-new.aur', exportAt: `now() - interval '1 hour'` })
+
+    const list = await call<{ manifests: { fileName: string }[]; total: number; limit: number; count: number }>(
+      'admin',
+      'public.v1_list_backup_manifests',
+      '0',
+    )
+    expect(list.data.limit).toBe(1)
+    expect(list.data.count).toBe(1)
+    expect(list.data.total).toBe(2)
+    expect(list.data.manifests[0].fileName).toBe('aurora-new.aur')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P7 retention policy — never delete without a verified, restore-tested backup
+// (§13.2, §13.3, T20)
+// ---------------------------------------------------------------------------
+describe('P7 retention policy', () => {
+  const GOOD_SHA = 'b1d6c0f4a8e2375c9d04b6e1f8a3c5270d9e4b6172c8a3f5e0d9b7c4a1f62835'
+  const SCHEMA = '20261211235000_p7_quota_retention_backup'
+
+  interface RetentionData {
+    mode: string
+    retentionDays: number
+    candidates: { total: number; byKind: Record<string, number>; oldestAt: string | null; ids?: string[] }
+    deleted: number
+    protected: Record<string, number>
+    backup: { total: number; state: string }
+    note: string
+  }
+
+  async function insertReport(options: {
+    summary: string
+    kind?: string
+    status?: string
+    created: string
+    taskId?: string | null
+    cited?: boolean
+  }): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `insert into app_private.reports
+         (task_id, author_entity_id, kind, status, summary, body, evidence, metadata, created_at)
+       values (
+         ${options.taskId ? `'${options.taskId}'` : 'null'},
+         (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+         '${options.kind ?? 'result'}',
+         '${options.status ?? 'superseded'}',
+         '${options.summary}',
+         '{}'::jsonb, '[]'::jsonb, '{}'::jsonb,
+         '${options.created}'::timestamptz
+       )
+       returning id`,
+    )
+    const id = rows[0].id
+    if (options.cited) {
+      await query(
+        `insert into app_private.knowledge (scope, key, body_md, truth_state, source_report_id)
+         values ('workspace', 'k-${id.slice(0, 8)}', '근거', 'observed', '${id}')`,
+      )
+    }
+    return id
+  }
+
+  async function seedOldRows(): Promise<void> {
+    await insertReport({ summary: '오래된 결과', created: '2026-08-01T00:00:00Z' })
+    await insertReport({ summary: '오래된 메시지', kind: 'message', status: 'archived', created: '2026-08-02T00:00:00Z' })
+    await insertReport({ summary: '검증 기록', kind: 'verification', status: 'archived', created: '2026-08-03T00:00:00Z' })
+    await insertReport({ summary: '기억 근거', created: '2026-08-04T00:00:00Z', cited: true })
+    await insertReport({
+      summary: '활성 업무 결과',
+      status: 'archived',
+      created: '2026-08-05T00:00:00Z',
+      taskId: await p6Task({ title: '진행 중 업무', status: 'open' }),
+    })
+    await insertReport({ summary: '아직 제출 상태', status: 'submitted', created: '2026-08-06T00:00:00Z' })
+    await insertReport({ summary: '최근 결과', created: '2026-12-01T00:00:00Z' })
+  }
+
+  async function recordVerifiedManifest(options: { exportAt: string; restoreTested: boolean }): Promise<string> {
+    const recorded = await call<{ manifest: { id: string } }>(
+      'admin',
+      'public.v1_record_backup_manifest',
+      `'aurora-backup.aur', '${SCHEMA}', ${options.exportAt}, '${GOOD_SHA}', 2048, 'full', 'user_drive', 'AURORA_BACKUP_PASSPHRASE', '{"app_private.reports":7}'::jsonb, null, false`,
+    )
+    expect(recorded.ok).toBe(true)
+    const id = recorded.data.manifest.id
+    const verified = await call(
+      'admin',
+      'public.v1_verify_backup_manifest',
+      `'${id}', true, '${GOOD_SHA}', ${options.restoreTested}, null`,
+    )
+    expect(verified.ok).toBe(true)
+    return id
+  }
+
+  it('previews the candidates without deleting anything', async () => {
+    await seedOldRows()
+
+    const preview = await call<RetentionData>('admin', 'public.v1_apply_retention_policy')
+    expect(preview.ok).toBe(true)
+    expect(preview.data.mode).toBe('dry_run')
+    expect(preview.data.retentionDays).toBe(90)
+    expect(preview.data.candidates.total).toBe(2)
+    expect(preview.data.candidates.byKind).toEqual({ result: 1, message: 1 })
+    expect(preview.data.deleted).toBe(0)
+    // Protected work is counted, not guessed.
+    expect(preview.data.protected.verificationReports).toBe(1)
+    expect(preview.data.protected.citedByMemory).toBe(1)
+    expect(preview.data.protected.liveWork).toBe(1)
+
+    const remaining = await query<{ n: number }>('select count(*)::integer as n from app_private.reports')
+    expect(remaining[0].n).toBe(7)
+  })
+
+  it('refuses to delete without a backup, an unverified backup, or an untested restore', async () => {
+    await seedOldRows()
+
+    const required = await call('admin', 'public.v1_apply_retention_policy', '100, true')
+    expect(required.ok).toBe(false)
+    expect(required.code).toBe('BACKUP_REQUIRED')
+
+    const recorded = await call<{ manifest: { id: string } }>(
+      'admin',
+      'public.v1_record_backup_manifest',
+      `'aurora-backup.aur', '${SCHEMA}', now() - interval '1 hour', '${GOOD_SHA}', 2048, 'full', 'user_drive', null, '{}'::jsonb, null, false`,
+    )
+    expect(recorded.ok).toBe(true)
+
+    const unverified = await call('admin', 'public.v1_apply_retention_policy', '100, true')
+    expect(unverified.code).toBe('UNVERIFIED_BACKUP')
+
+    await call(
+      'admin',
+      'public.v1_verify_backup_manifest',
+      `'${recorded.data.manifest.id}', true, '${GOOD_SHA}', false, null`,
+    )
+    const untested = await call('admin', 'public.v1_apply_retention_policy', '100, true')
+    expect(untested.code).toBe('RESTORE_NOT_TESTED')
+
+    const remaining = await query<{ n: number }>('select count(*)::integer as n from app_private.reports')
+    expect(remaining[0].n).toBe(7)
+  })
+
+  it('refuses a verified backup that is older than the rows it would delete', async () => {
+    await seedOldRows()
+    await recordVerifiedManifest({ exportAt: `timestamptz '2026-07-01T00:00:00Z'`, restoreTested: true })
+
+    const stale = await call('admin', 'public.v1_apply_retention_policy', '100, true')
+    expect(stale.ok).toBe(false)
+    expect(stale.code).toBe('BACKUP_STALE')
+    expect(stale.data.oldestCandidateAt).toBe('2026-08-01T00:00:00+00:00')
+
+    const remaining = await query<{ n: number }>('select count(*)::integer as n from app_private.reports')
+    expect(remaining[0].n).toBe(7)
+  })
+
+  it('deletes only safe old outputs and keeps audit, verification, memory and live work', async () => {
+    await seedOldRows()
+    await query(
+      `insert into app_private.events (event_type, severity, payload, created_at)
+       values ('old_audit', 'info', '{}'::jsonb, '2026-07-01T00:00:00Z')`,
+    )
+    const oldEventsBefore = await query<{ n: number }>(
+      `select count(*)::integer as n from app_private.events where created_at < '2026-09-01T00:00:00Z'`,
+    )
+    const manifestId = await recordVerifiedManifest({ exportAt: `now() - interval '1 hour'`, restoreTested: true })
+
+    const applied = await call<RetentionData>('admin', 'public.v1_apply_retention_policy', '100, true')
+    expect(applied.ok).toBe(true)
+    expect(applied.data.mode).toBe('applied')
+    expect(applied.data.candidates.total).toBe(2)
+    expect(applied.data.deleted).toBe(2)
+
+    const left = await query<{ summary: string; kind: string }>(
+      'select summary, kind from app_private.reports order by created_at',
+    )
+    expect(left.map((row) => row.summary)).toEqual([
+      '검증 기록',
+      '기억 근거',
+      '활성 업무 결과',
+      '아직 제출 상태',
+      '최근 결과',
+    ])
+    expect(left.some((row) => row.kind === 'verification')).toBe(true)
+
+    // Audit rows are append-only and were never candidates.
+    const oldEventsAfter = await query<{ n: number }>(
+      `select count(*)::integer as n from app_private.events where created_at < '2026-09-01T00:00:00Z'`,
+    )
+    expect(oldEventsAfter[0].n).toBe(oldEventsBefore[0].n)
+
+    const audit = await query<{ payload: { deleted: number; backupManifestId: string } }>(
+      `select payload from app_private.events where event_type = 'retention_applied'`,
+    )
+    expect(audit).toHaveLength(1)
+    expect(audit[0].payload.deleted).toBe(2)
+    expect(audit[0].payload.backupManifestId).toBe(manifestId)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P7 release and rollback gates (§14 P7, T25)
+// ---------------------------------------------------------------------------
+describe('P7 release gates', () => {
+  interface GateData {
+    gate: {
+      id: string
+      gateType: string
+      status: string
+      prNumber: number | null
+      commitSha: string | null
+      environment: string | null
+      summary: string
+      evidence: unknown[]
+    }
+  }
+
+  interface GateListData {
+    gates: GateData['gate'][]
+    count: number
+    total: number
+    lastPassedDeployAt: string | null
+    lastPassedDeployCommit: string | null
+    rollbackAfterLastDeploy: boolean | null
+  }
+
+  it('records PR, CI, deploy and rollback evidence with the commit', async () => {
+    const pr = await call<GateData>(
+      'admin',
+      'public.v1_record_release_gate',
+      `'pr', 'passed', 'P7 PR 생성', 8, 'abc1234', 'feat/p7-quota-backup-release', 'production', '[{"url":"https://github.com/bredcode/aurora/pull/8"}]'::jsonb, null`,
+    )
+    expect(pr.ok).toBe(true)
+    expect(pr.data.gate.prNumber).toBe(8)
+    expect(pr.data.gate.evidence).toHaveLength(1)
+
+    await call(
+      'admin',
+      'public.v1_record_release_gate',
+      `'ci', 'passed', 'lint·typecheck·test·build 통과', 8, 'abc1234', 'feat/p7-quota-backup-release', 'ci', '[]'::jsonb, null`,
+    )
+
+    const beforeDeploy = await call<GateListData>('admin', 'public.v1_list_release_gates')
+    expect(beforeDeploy.data.count).toBe(2)
+    expect(beforeDeploy.data.lastPassedDeployAt).toBeNull()
+    expect(beforeDeploy.data.rollbackAfterLastDeploy).toBeNull()
+
+    await call(
+      'admin',
+      'public.v1_record_release_gate',
+      `'deploy', 'passed', 'Cloudflare Pages 배포', 8, 'abc1234', 'main', 'production', '[]'::jsonb, null`,
+    )
+    const afterDeploy = await call<GateListData>('admin', 'public.v1_list_release_gates', 'null, null')
+    expect(afterDeploy.data.lastPassedDeployCommit).toBe('abc1234')
+    expect(afterDeploy.data.rollbackAfterLastDeploy).toBe(false)
+
+    await call(
+      'admin',
+      'public.v1_record_release_gate',
+      `'rollback', 'passed', '직전 배포로 원복', 8, 'def5678', 'main', 'production', '[]'::jsonb, '원복 후 핵심 RPC 확인'`,
+    )
+    const afterRollback = await call<GateListData>('admin', 'public.v1_list_release_gates')
+    expect(afterRollback.data.rollbackAfterLastDeploy).toBe(true)
+
+    const filtered = await call<GateListData>('admin', 'public.v1_list_release_gates', `25, 'deploy'`)
+    expect(filtered.data.total).toBe(1)
+    expect(filtered.data.gates[0].gateType).toBe('deploy')
+  })
+
+  it('requires a PR number for PR gates and a commit and environment for deploys', async () => {
+    const noPr = await call('admin', 'public.v1_record_release_gate', `'ci', 'passed', 'CI 실행', null, null, null, 'ci'`)
+    expect(noPr.code).toBe('VALIDATION_ERROR')
+
+    const noCommit = await call('admin', 'public.v1_record_release_gate', `'deploy', 'passed', '배포', 8, null, 'main', 'production'`)
+    expect(noCommit.code).toBe('VALIDATION_ERROR')
+
+    const noEnv = await call('admin', 'public.v1_record_release_gate', `'rollback', 'passed', '원복', 8, 'abc1234', 'main', null`)
+    expect(noEnv.code).toBe('VALIDATION_ERROR')
+
+    const badStatus = await call('admin', 'public.v1_record_release_gate', `'pr', 'success', 'PR', 8`)
+    expect(badStatus.code).toBe('VALIDATION_ERROR')
+
+    const badType = await call('admin', 'public.v1_list_release_gates', `25, 'build'`)
+    expect(badType.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('refuses a summary or evidence that carries a secret shape', async () => {
+    const secretSummary = await call(
+      'admin',
+      'public.v1_record_release_gate',
+      `'pr', 'passed', 'ghp_abcdefghijklmnop', 8`,
+    )
+    expect(secretSummary.code).toBe('VALIDATION_ERROR')
+
+    const tokenKey = await call(
+      'admin',
+      'public.v1_record_release_gate',
+      `'ci', 'passed', 'CI', 8, null, null, 'ci', '[{"token":"abc"}]'::jsonb`,
+    )
+    expect(tokenKey.code).toBe('VALIDATION_ERROR')
+
+    const secretValue = await call(
+      'admin',
+      'public.v1_record_release_gate',
+      `'ci', 'passed', 'CI', 8, null, null, 'ci', '["sb_secret_abcdefghijklmnop"]'::jsonb`,
+    )
+    expect(secretValue.code).toBe('VALIDATION_ERROR')
+
+    const tooMany = await call(
+      'admin',
+      'public.v1_record_release_gate',
+      `'ci', 'passed', 'CI', 8, null, null, 'ci', '${JSON.stringify(Array.from({ length: 21 }, () => 'a'))}'::jsonb`,
+    )
+    expect(tooMany.code).toBe('VALIDATION_ERROR')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P7 security boundary (§11, T14)
+// ---------------------------------------------------------------------------
+describe('P7 security boundary', () => {
+  const P7_RPCS = [
+    ['public.v1_get_resource_budget', ''],
+    ['public.v1_set_protect_mode', `true, 'x'`],
+    ['public.v1_record_backup_manifest', `'a.aur', '20261211235000_p7', now(), '${'a'.repeat(64)}', 10`],
+    ['public.v1_verify_backup_manifest', `gen_random_uuid(), true`],
+    ['public.v1_list_backup_manifests', ''],
+    ['public.v1_apply_retention_policy', ''],
+    ['public.v1_record_release_gate', `'pr', 'passed', 'x', 1`],
+    ['public.v1_list_release_gates', ''],
+  ] as const
+
+  it('does not expose any P7 RPC to anon', async () => {
+    for (const [fn, args] of P7_RPCS) {
+      await expect(as('anon', '', () => rpc(fn, args))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('requires a linked entity for every P7 path', async () => {
+    for (const [fn, args] of P7_RPCS) {
+      const result = await as('authenticated', UNLINKED_UID, () => rpc<Envelope>(fn, args))
+      expect(result.ok).toBe(false)
+      expect(result.code).toBe('UNAUTHENTICATED')
+    }
+  })
+
+  it('answers a viewer with FORBIDDEN and lets an agent read nothing', async () => {
+    for (const [fn, args] of P7_RPCS) {
+      const viewer = await call('viewer', fn, args)
+      expect(viewer.code).toBe('FORBIDDEN')
+      const agent = await call('agent', fn, args)
+      expect(agent.code).toBe('FORBIDDEN')
+    }
+  })
+
+  it('keeps the P7 helpers and the moved P6 bodies unreachable', async () => {
+    for (const helper of [
+      'app_private.db_usage_stage(0.95)',
+      `app_private.looks_like_secret('ghp_abcdefghijklmnop')`,
+      `app_private.key_reference_valid('AURORA_BACKUP_PASSPHRASE')`,
+      'app_private.protect_mode_state()',
+      `app_private.write_gate('task.create')`,
+      'app_private.backup_status()',
+      `app_private.evidence_is_safe('[]'::jsonb)`,
+      'app_private.report_retention_days()',
+      'app_private.v1_get_ops_summary()',
+      'app_private.v1_get_settings()',
+      `app_private.v1_create_smoke_task('x', '{}'::jsonb)`,
+      `app_private.v1_submit_plan(gen_random_uuid(), '{}'::jsonb)`,
+    ]) {
+      await expect(asAgent(() => query(`select ${helper}`))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('keeps the new tables closed to authenticated and anon', async () => {
+    for (const table of ['backup_manifests', 'release_gates', 'resource_controls']) {
+      await expect(asAgent(() => query(`select * from app_private.${table}`))).rejects.toMatchObject({
+        code: '42501',
+      })
+      await expect(as('anon', '', () => query(`select * from app_private.${table}`))).rejects.toMatchObject({
+        code: '42501',
+      })
+    }
   })
 })

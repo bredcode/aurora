@@ -3,10 +3,10 @@
 > Intelligence in motion.
 
 사람이 목표를 입력하면 가용한 AI 에이전트가 정해진 실행 기회에 업무를 **가져가(pull)** 분해·수행·검증·보고하는 운영센터입니다.
-이 저장소는 그 운영센터의 **P6 관리자 15개 메뉴·통합 관제·알림·보고** 단계입니다. P1·P2 마이그레이션은
-운영 프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), P3~P6 코드와 15개 관리자 화면은
-구현·검증(UNIT·MOCK·INTEGRATION) 완료했지만 **P3~P6 마이그레이션의 운영 적용과 실제 외부 AI 앱
-왕복은 아직 전입니다**.
+이 저장소는 그 운영센터의 **P7 무료 한도·보존·암호화 백업·배포 안전성** 단계입니다. P1·P2 마이그레이션은
+운영 프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), P3~P7 코드와 15개 관리자 화면은
+구현·검증(UNIT·MOCK·INTEGRATION·로컬 CLI) 완료했지만 **P3~P7 마이그레이션의 운영 적용, 실제 외부 AI 앱
+왕복, 운영 백업·복원 실행은 아직 전입니다**.
 
 | 항목 | 값 |
 |---|---|
@@ -38,19 +38,20 @@
 - `/learning`: 학습 제안(기준선·최소 표본·성공/실패 기준·원복 버전, 동결 정책, 위험등급 자동 승격 차단) · 회귀 원복 · 6항목 성과 평가(미측정 점수 조작 금지·coverage 표시)
 - `/apps` 등록 폼: `v1_register_app_binding`(admin, app·account·candidate/probation binding), lifecycle 전이 강제와 EOS 인증 폐기·이력 보존
 - P6 관리자: SQL 사실 브리핑(전일 완료·실패·변화·승인·무료 자원), 알림 센터(fingerprint 중복 억제·확인/닫기/미루기·방해 금지 22–07), 통합 관제(§10.3 지표·장애·DB 밴드·관측 한계), 보고서 원본·출처·JSON/Markdown 내보내기, 업무 필터·선행·검수/취소, 목표 KPI·기준선·측정·미측정 표시, 워크스페이스/프로젝트 생성, 승인 payload 해시·만료·감사, AI 인력 상세, 테마·즐겨찾기·모바일 드로어
-- P1~P6 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 147건
+- P7 무료·복구·배포: 자원 단계(50·60·70·80·90%)·보호 모드(`v1_get_resource_budget`·`v1_set_protect_mode`, 90% 자동/수동, 신규 업무·자율 PLAN 생성 게이트), 암호화 백업 CLI(`npm run backup:export`·`backup:verify`, AES-256-GCM+scrypt, manifest SHA-256, 격리 PGlite 복원·FK 검증), 백업 기록·검증·보존 정리(`/ops`), 배포·원복 게이트(`/development`)
+- P1~P7 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 168건 + 암호화 백업 왕복 3건
 - 환경변수 미설정·미로그인·마이그레이션 미적용 시 흰 화면 대신 사유 표시 + 버튼 비활성
 - CI가 저장소 포함되어 PR·main push에서 lint → typecheck → test → build → 비밀 스캔 실행(`main` run `48747884471` 성공)
-- 로컬에서 lint → typecheck → test(UNIT·MOCK 147 + INTEGRATION 147 = 294) → build (Node 24.24.0)
+- 로컬에서 lint → typecheck → test(UNIT·MOCK 158 + INTEGRATION 168 = 326) → build (Node 24.24.0)
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **P3~P6 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql` → `20261211210000_p4_planning_collab_verification.sql` → `20261211220000_p5_memory_learning_performance.sql` → `20261211230000_p6_admin_ops_notifications.sql` 순서로 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b~2-2e). P4는 P3에, P5는 P4에, P6는 P4·P5에 의존합니다
+- **P3~P7 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql` → `20261211210000_p4_planning_collab_verification.sql` → `20261211220000_p5_memory_learning_performance.sql` → `20261211230000_p6_admin_ops_notifications.sql` → `20261211235000_p7_quota_retention_backup.sql` 순서로 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b~2-2f). P4는 P3에, P5는 P4에, P6는 P4·P5에, P7은 P6와 P1·P4 생성 RPC에 의존합니다
 - 앱별 실측 미착수 — 등록은 `/apps` 폼 또는 `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL), 판정은 전부 `not_tested`
 - 만료 임대 회수 Cron 미등록 (RUNBOOK 2-3)
 - 실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복 (P0 게이트, 미완료)
 - 에이전트 전용 Auth 계정·실행 바인딩 분리, effect_key를 실제 외부 실행·영수증 대조에 연결하는 경로, workspace 범위 긴급 정지(멤버십 레지스트리 필요)
-- 운영 배포·백업·복원 (P7)
+- 운영 배포·자동 백업·실데이터 복원 — 코드·로컬 검증은 P7, 실제 실행은 사용자 승인 뒤 (RUNBOOK 8)
 - E2E 자동화 (`npm run test:e2e`는 현재 의도적으로 실패합니다 — P4)
 
 ## 시작하기
@@ -88,6 +89,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_<publishable-key>
 | `npm run test` | Vitest + jsdom + Testing Library · INTEGRATION(PGlite) 포함 |
 | `npm run build` | typecheck 후 `dist/` 생성 (빌드 전 공개 env 비밀키 검사 포함) |
 | `npm run scan:dist` | `dist/`에 비밀키 패턴이 없는지 검사 (CI와 같은 스크립트) |
+| `npm run backup:export` | AES-256-GCM 암호화 백업(.aur) + manifest(.json) 생성 — 암호는 `AURORA_BACKUP_PASSPHRASE` |
+| `npm run backup:verify` | 백업 복호화·체크섬/행 수/FK 검증 + 격리 PGlite 복원 시험 |
 | `npm run preview` | 빌드 결과 미리보기 |
 | `npm run test:e2e` | 아직 없음(P4) — 현재 실패가 정상 |
 
@@ -110,7 +113,7 @@ src/
   domain/                 상태 머신 등 공통 규칙(UI 미러)
   styles/                 디자인 토큰·전역 스타일
 supabase/
-  migrations/             P1~P6 테이블·RLS·RPC (P1·P2 적용, P3~P6 미적용)
+  migrations/             P1~P7 테이블·RLS·RPC (P1·P2 적용, P3~P7 미적용)
   seed/                   관리자 엔티티 1회 부트스트랩 템플릿
   README.md               적용 순서·보안 경계
 tests/unit/               페이지·API 단위 테스트 (MOCK/UNIT)

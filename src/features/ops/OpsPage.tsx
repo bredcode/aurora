@@ -21,6 +21,8 @@ import {
   PermissionNote,
   Stat,
 } from '../admin/ui'
+import { BackupCard } from './BackupCard'
+import { ResourceBudgetCard } from './ResourceBudgetCard'
 
 /**
  * `/ops` — §10.3 metrics, incidents, queue delay and free capacity.
@@ -161,6 +163,13 @@ export function OpsPage() {
                 </p>
               </article>
             </div>
+
+            {operator.client ? (
+              <>
+                <ResourceBudgetCard client={operator.client} onChanged={() => summary.reload()} />
+                <BackupCard client={operator.client} onChanged={() => summary.reload()} />
+              </>
+            ) : null}
 
             <section className="card" aria-labelledby="ops-incidents-title">
               <div className="card-head">

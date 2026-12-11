@@ -405,6 +405,42 @@
 - **영향**: 표시 설정은 서버 정책이 아니며 다른 기기·다른 사용자에게 적용되지 않는다. 권한·정책은 여전히 서버 RPC가 판단하고, 비관리자에게는 화면이 거절 사유와 실제 역할을 보여 준다. 즐겨찾기 중복 표시로 같은 메뉴의 링크·별표가 두 곳에 나타날 수 있다(둘 다 실제 동작).
 - **검증**: UNIT — 15개 메뉴 1회씩, 즐겨찾기 추가/해제와 저장, 테마 순환과 `data-theme`, 메뉴 검색 결과·무결과 문구, 드로어 열림/닫힘과 `aria-expanded`, 모든 버튼 onClick/submit 소스 검사, 13개 화면 렌더·주요 RPC 호출(브리핑 배지, 미측정 목표, 측정 기록, 알림 확인, 승인 payload 해시, 내보내기 활성 조건, 테마·긴급 정지).
 
+
+## D-052 자원 단계와 보호 모드 게이트는 서버가 판정하고, P6 답은 그대로 둔다
+
+- **결정**: `app_private.db_usage_stage(numeric)`가 §13.1의 단계 이름(`normal` <50%, `review_cleanup` <60%, `archive_start` <70%, `backup_cleanup` <90%, `protect_mode` <100%, `over_limit` ≥100%, `unobserved`)을 돌려주고, `v1_get_resource_budget`이 이를 보호 모드 상태·게이트 목록·공급자 쿼터(미확인)와 함께 노출한다. 보호 모드는 (a) 비율 90% 이상이면 자동으로 켜지고 화면에서 끌 수 없으며, (b) 관리자가 이유를 적어 수동으로 켜고 끌 수 있다(둘 다 `protect_mode_changed` 감사). 켜진 동안 `v1_create_smoke_task`(신규 업무)와 `v1_submit_plan`(자율 PLAN 전개)은 `PROTECT_MODE`로 거절되고 `protect_mode_blocked` 이벤트가 남는다. 조회·검수·승인·취소·긴급 정지·감사·백업·정리·보호 모드 해제는 계속 허용한다. P6의 `v1_get_ops_summary`·`v1_get_settings` 본문은 `app_private`로 옮겨 그대로 두고 `public` 래퍼가 `protectMode` 블록만 덧붙인다.
+- **이유**: §13.1 “90% 보호 모드(비핵심 신규 데이터 제한)”, T19 “보호 모드, 유료 전환 0, 관측/추정 구분”. 보호 모드에서 복구 경로까지 막으면 디스크가 찬 상태에서 빠져나갈 수 없다. 자동 판정을 저장하지 않고 매번 계산하면 한도 정책을 바꿨을 때 낡은 플래그가 남지 않는다. P6 답을 복사해 고치지 않고 래퍼로 감싼 이유는 같은 지표를 두 곳에서 계산해 어긋나는 일을 막기 위해서다.
+- **영향**: 보호 모드가 켜지면 관리자도 새 테스트 업무를 만들 수 없다(끄거나 정리해야 한다). 게이트는 현재 두 경로에만 집행되며 목록에 `enforcedBy`로 명시한다. 비율은 서버가 측정한 DB 크기와 정책 `limit.db_free_bytes`로만 계산하므로 공급자 대시보드 값과 다를 수 있다.
+- **검증**: INTEGRATION — 정책 한도로 25%·200%를 만들어 `stage`/`protectMode.source`/게이트 상태 확인, 자동 보호 모드에서 `v1_create_smoke_task`가 `PROTECT_MODE`, 감사 이벤트 1건, 조회는 계속 통과, 수동 켜기(이유 없으면 `VALIDATION_ERROR`)·끄기와 이벤트 2건, `v1_get_ops_summary`의 P6 필드 유지 + `freeResources.protectMode` 추가, `v1_get_settings.protectMode`.
+
+## D-053 보존 정리는 검증·복원 시험된 백업 없이는 실행되지 않는다
+
+- **결정**: `v1_apply_retention_policy(p_limit, p_apply)`는 기본이 미리보기(`p_apply=false`)이고, 적용은 (1) 백업 기록이 있고, (2) 그중 `verified`가 있고, (3) `restore_tested=true`이며, (4) 그 백업의 `export_at`이 삭제 대상 중 가장 오래된 행보다 나중일 때만 진행한다. 아니면 `BACKUP_REQUIRED` / `UNVERIFIED_BACKUP` / `RESTORE_NOT_TESTED` / `BACKUP_STALE`로 거절한다. 후보는 `limit.report_retention_days`(기본 90일)가 지난 `result`·`checkpoint_summary`·`message`·`finding`·`notification` 중 `superseded`/`archived`만이며, 기억이 인용(`knowledge.source_report_id`)하거나, 개정본(`reports.revision_of`)이 있거나, 알림·효과 키가 참조하거나, 업무가 `done`/`cancelled`/`failed`가 아니면 제외한다. 검증·반론·정정·브리핑 보고서는 후보가 아니다. 감사(`events`)는 append-only 트리거로 삭제가 불가능하며 후보가 아니다.
+- **이유**: §13.2 “보고서 원문은 필요에 따라 90일 후 백업 후보(정책 검증 후 적용). 감사 기록/승인/분쟁/활성 업무/정책 근거는 일괄 삭제하지 않는다”, §13.3 “운영 DB 삭제 전 독립 백업이 검증되고 정책에서 삭제를 허용하는지 확인”. 백업이 없는 상태의 “정리”는 복구 불가능한 삭제다.
+- **영향**: 정리할 수 있는 양은 보고서 원문 일부로 제한되며, 가장 큰 용량(이벤트·감사)은 이 정책으로 줄지 않는다. 용량이 계속 90% 이상이면 보호 모드가 유지되고 사용자가 유료 전환/보관 정책을 결정해야 한다. 삭제 후 PostgreSQL 물리 크기는 즉시 줄지 않는다.
+- **검증**: INTEGRATION — 미리보기에서 삭제 0건, `BACKUP_REQUIRED`→`UNVERIFIED_BACKUP`→`RESTORE_NOT_TESTED`→`BACKUP_STALE` 순차 거절, 성공 시 안전한 2건만 삭제되고 검증 보고서·기억 인용·활성 업무·제출 상태·최근 행 보존, 오래된 감사 이벤트 수 불변, `retention_applied` 감사 페이로드에 삭제 수·백업 id.
+
+## D-054 암호화 백업 형식과 격리 복원 규칙
+
+- **결정**: `scripts/lib/backup-bundle.mjs` 하나를 CLI와 테스트가 함께 쓴다. 암호화는 Node 표준 `crypto`의 AES-256-GCM, 키는 scrypt(N=16384, r=8, p=1, 32바이트)로 암호에서 유도하고 salt 16·iv 12·tag 16바이트를 파일 머리에 둔다. 암호는 환경변수(`AURORA_BACKUP_PASSPHRASE`)로만 받고 manifest·파일·로그에 남기지 않는다. manifest는 schema_version·export_at·표별 행 수·표별 SHA-256·payload SHA-256·파일 SHA-256·제거한 자격증명 컬럼·적용 규칙을 담는다. 자격증명 모양 컬럼(`password|token|secret|cookie|credential|api_key|private_key`, 현재는 `tasks.lease_token`)은 export 전에 제거하고 기록한다. Auth 행은 export하지 않는다. 복원 시 `claimed` 업무는 `open`으로 만들고 임대를 지우며, `schedule.*`/`cron.*` 정책은 `draft`로 되돌리고, `entities.auth_user_id`는 `null`로 만든다(재인증·재연결 필요). 각 변환은 `suppressed`에 나열한다. 실제 스키마의 FK 순환(`tasks.approval_report_id` ↔ `reports.task_id`)은 순환 컬럼만 NULL로 먼저 넣고 나중에 UPDATE하며, FK는 복원 내내 켜 둔다.
+- **이유**: §13.3 “export: manifest … 암호화 압축 파일 … 암호화 키는 별도 사용자 관리”, “복원된 진행 중 외부 작업은 자동 재실행 금지. 기존 세션/토큰 폐기 또는 재연결, 스케줄은 기본 비활성 복원”, T20. GCM은 변조와 잘못된 암호를 구분해 주지 않으므로 둘을 구분해 주장하지 않고 같은 실패로 보고한다.
+- **영향**: 백업 파일만으로 로그인·스케줄·외부 효과가 자동 복구되지는 않는다. 복원 대상은 빈 격리 DB를 전제로 하며(시드 1행은 지우고 백업으로 대체), `events`처럼 비어 있지 않은 append-only 테이블은 삭제가 거부되어 조용히 섞이지 않는다. 운영 Supabase 덤프는 JSON fixture로 넣어 암호화·검증한다.
+- **검증**: UNIT 7건(왕복·짧은 암호 거절·다른 암호/변조/절단 실패·자격증명 컬럼 제거·행/체크섬/payload 변조 탐지·복원 계획·FK 순환) + INTEGRATION 3건(PGlite 실제 스키마 dump→암호화→복호화→검증→격리 복원→행 수/FK/claimed 해제/스케줄 비활성/Auth 연결 해제 확인, 사후 변조 탐지, 환경변수 불변). CLI 수동 실행: export→verify 성공, 잘못된 암호·파일 변조에서 exit 1.
+
+## D-055 배포·원복 게이트는 기록이며 실행이 아니다
+
+- **결정**: `app_private.release_gates` + `v1_record_release_gate` / `v1_list_release_gates`. `pr`·`ci`·`review`는 PR 번호가 필수, `deploy`·`rollback`은 커밋과 환경이 필수다. 요약·증거·메모에 `ghp_`·`sb_secret_`·JWT·PEM·Bearer·32자 이상 hex/base64 모양 문자열이 있으면 거절하고, 증거 객체의 `token`·`password`·`authorization` 같은 키도 거절한다. 목록은 마지막 통과 배포·원복 시각과 “마지막 배포 뒤 원복 여부”를 계산해 준다.
+- **이유**: §14 P7 완료 게이트 “무료 범위 확인, 복원, 배포 원복, 실제 연결 안전성”, T25 “독립 검수, 테스트 증거, 승인된 배포, 이전 버전 복구 테스트”, AGENTS.md §1 비밀 노출 금지.
+- **영향**: 이 화면은 배포를 실행하지 않고 GitHub Actions가 실행 로그의 원본이다. 기록이 없다고 배포가 없었다고 단정하지 않는다(`lastPassedDeployAt=null`, `rollbackAfterLastDeploy=null`).
+- **검증**: INTEGRATION — PR/CI/배포/원복 기록과 필터·정렬, 필수값(PR 번호·커밋·환경) 거절, 잘못된 종류/상태 거절, 비밀 모양 요약·증거(토큰 키, `sb_secret_`, 21개 증거) 거절, `rollbackAfterLastDeploy` 계산. UNIT(MOCK) — `/development` 목록·기록 폼이 `v1_record_release_gate`를 PR 번호와 함께 호출.
+
+## D-056 정적 번들 청크 분할 (경고 0)
+
+- **결정**: `vite.config.ts`의 `build.rollupOptions.output.manualChunks`로 `vendor-supabase`, `vendor-react`(react-dom·react-router·scheduler), 나머지 `vendor`를 나눈다. 500kB 초과 경고를 `chunkSizeWarningLimit`으로 숨기지 않는다.
+- **이유**: P6 빌드가 656.77kB 단일 엔트리로 경고를 냈고, 모든 라우트가 전체 번들을 기다렸다. T23의 화면 품질과 배포 크기 확인.
+- **영향**: 파일 수는 늘고 총 크기는 거의 같다. 청크 경계는 패키지 그룹 기준이라 앱 코드 변경 시 vendor 캐시가 유지된다.
+- **검증**: `npm run build` 출력 — `index` 274.41kB, `vendor-supabase` 208.24kB, `vendor-react` 157.38kB, `vendor` 15.22kB, 경고 0. `npm run scan:dist` 통과.
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
@@ -417,7 +453,9 @@
 | 실제 앱 실측 일정 | 앱별 예약 확인·로그인 협조 | P0 게이트(1개 앱 왕복) |
 | 기획 담당 | 이명박 외 대체 기획 AI 지정 여부 | 부재 시 PLAN 대기 |
 | `event-entries` 이관 착수 | P8 일정과 방식 | 기존 운영 중단 금지 |
-| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` → P5 `20261211220000_p5_memory_learning_performance.sql` → P6 `20261211230000_p6_admin_ops_notifications.sql` 순서로 승인 후 적용 | 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`·`/memory`·`/learning`·P6 15개 메뉴가 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3에, P5는 P4의 task·verification 컬럼에, P6는 P4·P5와 `entities.parent_id`에 의존한다. 절차는 RUNBOOK 2-2b~2-2e |
+| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` → P5 `20261211220000_p5_memory_learning_performance.sql` → P6 `20261211230000_p6_admin_ops_notifications.sql` → P7 `20261211235000_p7_quota_retention_backup.sql` 순서로 승인 후 적용 | 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`·`/memory`·`/learning`·P6 15개 메뉴, P7 `/ops`·`/development` 카드가 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3에, P5는 P4의 task·verification 컬럼에, P6는 P4·P5와 `entities.parent_id`에, P7은 P6의 `v1_get_ops_summary`·`v1_get_settings`와 P1·P4의 두 생성 RPC에 의존한다. 절차는 RUNBOOK 2-2b~2-2f |
+| P7 백업 실행 주체 | 수동 export를 누가 언제 실행하고 어디(개인 PC/Drive)에 둘지 | 자동 백업은 아직 없다. `/ops`는 “수동 백업 필요”로 표시한다. 암호는 사용자 관리·별도 보관 |
+| P7 보존 정리 적용 | 운영에서 90일 정리를 실제로 적용할지, 기간을 바꿀지 | 기본은 미리보기. 적용은 검증·복원 시험된 백업이 후보보다 나중이어야 한다 |
 | 앱·계정·바인딩 등록 | 실제 앱/계정 label·quota group·capability 확정 후 `/apps` 등록 폼(P5 `v1_register_app_binding`) 또는 기존 SQL 시드 | P5부터 admin 화면 등록 가능. 등록은 candidate/probation만, active 승격은 수습 증거 후 |
 | P3 재시도 예산 | 기본 2회 유지 vs 정책으로 증설 | `limit.task_retry_attempts`. 변경은 사용자 |
 | 만료 임대 회수 Cron | Supabase Cron 등록 승인(5분 간격) | `v1_reclaim_expired_leases_scheduler`는 service_role 전용. RUNBOOK 2-3 |
