@@ -2693,10 +2693,14 @@ describe('P4 effect keys', () => {
     expect(changed.code).toBe('CONFLICT')
     expect(changed.data!.reason).toBe('EFFECT_KEY_CONFLICT')
 
+    const leaseRows = await query<{ lease_token: string }>(`select lease_token from app_private.tasks where id='${workId}'`)
+    const token = leaseRows[0].lease_token
+    const noToken = await call('agent','public.v1_commit_effect_receipt',`'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/1"}'::jsonb`)
+    expect(noToken.ok).toBe(false)
     const receipt = await call<{ state: string }>(
       'agent',
       'public.v1_commit_effect_receipt',
-      `'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/1","at":"2026-12-11T12:00:00Z"}'::jsonb`,
+      `'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/1","at":"2026-12-11T12:00:00Z"}'::jsonb, null, '${token}'`,
     )
     expect(receipt.ok).toBe(true)
     expect(receipt.data!.state).toBe('committed')
@@ -2711,6 +2715,9 @@ describe('P4 effect keys', () => {
     )
     expect(stored[0].state).toBe('committed')
     expect(stored[0].receipt.url).toBe('https://example.org/p/1')
+    const overwrite = await call('agent','public.v1_commit_effect_receipt',`'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/2"}'::jsonb, null, '${token}'`)
+    expect(overwrite.ok).toBe(false)
+    expect(overwrite.data).toMatchObject({ reason: 'RECEIPT_IMMUTABLE' })
   })
 
   it('refuses a key already used by another task and a non-claimant prepare', async () => {
