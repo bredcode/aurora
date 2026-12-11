@@ -7,11 +7,16 @@
 프로젝트에 적용되어 admin·agent 계정으로 생성→가져오기→제출 왕복을 확인했습니다(사용자 확인 — 이
 문서는 그 실행 기록 자체를 보관하지 않습니다).
 
-이번 P2 PR(#3)은 **마이그레이션 1개, RPC 6개 추가·2개 확장, 상태 전이 트리거, 멱등·한도 계층,
-`/agent`·홈 화면 갱신, INTEGRATION 49건(총 120건)**을 올립니다. **P2 마이그레이션은 아직 운영
-프로젝트에 적용하지 않았으므로** P2 동작은 PGlite INTEGRATION까지만 검증된 상태입니다. 실제 외부
-AI 앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에 포함되어 `main` push 실행 `48747884471`이
-성공했습니다(D-024).
+PR #3(P2)은 마이그레이션 1개, RPC 6개 추가·2개 확장, 상태 전이 트리거, 멱등·한도 계층을 올렸고
+`main`에 머지되었습니다. 위 배경에 따라 **P1·P2 마이그레이션은 운영 프로젝트에 적용 완료**입니다
+(사용자 확인).
+
+이번 P3 PR(#4)은 **마이그레이션 1개(실패/부분결과 RPC·임대 토큰·`failed` 상태·바인딩 4개 RPC·가용성
+게이트), `/agent` 고도화(반복 지침·일반 필드/JSON 모드·실패 보고·임대 자동 복원·로그아웃), `/apps`
+바인딩 관제, 시드 예시 1개, INTEGRATION 21건 추가(총 70건)·UNIT/MOCK 49건 추가(총 99건)**를
+올립니다. **P3 마이그레이션은 아직 운영 프로젝트에 적용하지 않았으므로** P3 동작은 PGlite
+INTEGRATION까지만 검증된 상태입니다. 실제 외부 AI 앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에
+포함되어 `main` push 실행 `48747884471`이 성공했습니다(D-024).
 
 ## P0 산출물과 증거
 
@@ -40,6 +45,14 @@ AI 앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에 포함되어 
 | 동시 실행·quota 한도 | `limit.agent_concurrent_claims` / `limit.quota_group_concurrent_claims` / `entities.meta.limits` | 정책·entity·그룹 한도 | INTEGRATION_PASS |
 | 관리자 검수·취소 | `v1_review_task` · `v1_cancel_task` | 완료/재작업/차단/재개/취소·event·권한 | INTEGRATION_PASS |
 | `/agent` P2 UI | `src/features/agent/AgentPage.tsx`, `src/lib/requestId.ts`, `src/lib/auroraApi.ts` | MOCK 13건 + UNIT 4건 | UNIT_PASS (MOCK) |
+| P3 마이그레이션 | `supabase/migrations/20261211190000_p3_worker_failure_bindings.sql` (실패 RPC·임대 토큰·`failed`·바인딩 컬럼·RPC 4개·가용성 게이트) | 같은 파일 INTEGRATION 21건 | INTEGRATION_PASS · **호스팅 프로젝트 미적용** |
+| 실패/부분 결과 보고 | `v1_report_task_failure`, `reports`(kind=result, `aurora.task-failure.v1`), `tasks.checkpoint` 보존 | §10.2 14개 코드·차단/재시도/종료·멱등·토큰·부분 결과 | INTEGRATION_PASS |
+| 임대 토큰 소유권 | `tasks.lease_token` + `tasks_lease_bookkeeping` 트리거 | claim 발급·재접속 동일 토큰·회수/제출 시 소거·불일치 `LEASE_TOKEN_MISMATCH` | INTEGRATION_PASS |
+| 바인딩 상태 | `entities.lifecycle/availability/agent_id/app_id/app_account_id/user_disabled`, `v1_list_my_bindings`·`v1_list_bindings`·`v1_update_binding_state`·`v1_observe_binding_availability` | 조회 범위·admin 전용·사용자 비활성 보호·EOS 종결·버전 검사 | INTEGRATION_PASS |
+| 가용성 게이트 | `app_private.binding_claim_guard` + `v1_claim_task` | quota 소진·연결 오류·비활성/EOS에서 claim 거절, 바인딩 없는 계정은 기존 동작 유지 | INTEGRATION_PASS |
+| `/agent` P3 UI | `src/features/agent/AgentPage.tsx`, `instructions.ts`, `failureDraft.ts`, `BindingStatusCard.tsx`, `FailureReportCard.tsx`, `RepeatInstructionCard.tsx` | MOCK 7건 + 헬퍼 UNIT 10건 | UNIT_PASS (MOCK) |
+| `/apps` 바인딩 관제 | `src/features/apps/AppsPage.tsx`, `capabilityMatrix.ts` | MOCK 4건 | UNIT_PASS (MOCK) |
+| 바인딩 등록 시드 | `supabase/seed/0002_app_bindings.sql.example` | 템플릿(수동 1회) | IMPLEMENTED_UNTESTED |
 | 관리자 부트스트랩 | `supabase/seed/0001_admin_entity.sql.example` | 수동 1회 SQL(템플릿) | IMPLEMENTED_UNTESTED |
 | CI | `.github/workflows/ci.yml` (사용자 추가, `main`) | 실행 `48747884471` 성공 (2026-12-11 08:46Z) | 검증됨 |
 | P0 smoke (생성→claim→submit) | `/agent` + `v1_create_smoke_task`/`v1_claim_task`/`v1_submit_task_result` | 모의 7건 + INTEGRATION 19건 | IMPLEMENTED_UNTESTED (실제 DB 적용 전) |
@@ -50,35 +63,35 @@ AI 앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에 포함되어 
 | ID | 요구사항(요약) | 단계 | 구현 위치(예정) | 검증 | 상태 |
 |---|---|---|---|---|---|
 | D01 | 완전 자동 운영형(기획→배정→수행→검증→보고→후속) | P2·P4 | 상태 전이·검수·취소 RPC, `/agent` | T01·T09 | PARTIAL (P2 라이프사이클 폐쇄, 기획·하위 업무는 P4) |
-| D02 | 인격 ID와 앱/계정/실행 바인딩 분리 | P1 | `app_private.entities`(`auth_user_id`·`role`·`kind`) | T02·T16 | PARTIAL (entities·role만, binding 테이블 없음) |
+| D02 | 인격 ID와 앱/계정/실행 바인딩 분리 | P1·P3 | `entities`(kind=app/app_account/binding, lifecycle·availability), `v1_list_*_bindings` | T02·T16 | PARTIAL (구조·조회·상태 변경 완료, 실제 앱 등록·실측은 미착수) |
 | D03 | 규칙 엔진 + AI 의미 판단 혼합 지휘 | P2·P4 | 전이 트리거·한도·검수 RPC | T09·T11 | PARTIAL (규칙 강제만, PLAN은 P4) |
 | D04 | 능력 기반 동적 조직·주업무 보호 | P2 | 동시 실행·quota 한도 | T01·T02 | PARTIAL (한도만, 능력 점수·주업무 보호 없음) |
-| D05 | 다중 연결 + 대체 경로 | P3 | `ExecutionBinding.mode` | T21·T22 | NOT_STARTED |
+| D05 | 다중 연결 + 대체 경로 | P3 | `entities.meta.mode`, 가용성 게이트 | T21·T22 | PARTIAL (mode·lifecycle·availability, 대체 경로 실측 없음) |
 | D06 | 계층형 기억(user/global/workspace/project/agent/task) | P1·P5 | `app_private.knowledge` | T13 | IMPLEMENTED_UNTESTED (테이블·제약만, 조회 RPC 없음) |
-| D07 | 무료 최대 활용 + 지능형 대기열 | P2 | `v1_claim_task`, 동시 실행·quota 한도 | T07 | PARTIAL (원자 claim·quota group 한도, 무료 한도 관측은 P5) |
+| D07 | 무료 최대 활용 + 지능형 대기열 | P2·P3 | `v1_claim_task`, quota 한도, `availability=quota_exhausted_confirmed` | T07 | PARTIAL (확인된 소진은 배정 차단·관측 기록, 리셋 시각은 미확인 유지) |
 | D08 | 계층형 자율 기획(목표→계획→하위) | P4 | `v1_submit_plan` | T09·T10 | NOT_STARTED |
-| D09 | 위험도 기반 승인·외부 행동 통제 | P2·P4 | `policies`(limit), 관리자 검수 | T06·T24 | PARTIAL (한도 정책·관리자 검수, 승인/EFFECT 키 없음) |
+| D09 | 위험도 기반 승인·외부 행동 통제 | P2·P4 | `policies`(limit), 관리자 검수, `APPROVAL_REQUIRED` | T06·T24 | PARTIAL (승인 필요 실패 코드는 차단으로 기록, 승인/EFFECT 키 없음) |
 | D10 | 적응형 교차검증(규칙/자체/독립/반론/승인) | P4 | `reports`, verification RPC | T12 | NOT_STARTED |
 | D11 | 비동기 병렬 실행(의존성만 대기) | P2 | `tasks.depends_on` | T01·T18 | NOT_STARTED |
-| D12 | 분산 실행(앱 자체 + 무료 클라우드) | P3 | `/agent`, worker 후보 | T21·T22 | PARTIAL (화면·RPC 경로만) |
+| D12 | 분산 실행(앱 자체 + 무료 클라우드) | P3 | `/agent`, 반복 지침, worker 후보 | T21·T22 | PARTIAL (화면·지침·RPC 경로만, 실제 예약 실행 없음) |
 | D13 | 조직 집단학습(지침 버전·검증·원복) | P5 | `knowledge`/proposal | T28 | NOT_STARTED |
 | D14 | 핵심 테이블 6개 + JSONB | P1 | `supabase/migrations` | DB 테스트 | INTEGRATION_PASS (PGlite) · 프로젝트 미적용 |
 | D15 | 통합 채팅 + 개별 채팅 + 대시보드 | P6 | `src/features/chat` 등 | T23 | NOT_STARTED |
 | D16 | 지능형 보고·알림(중복 억제) | P6 | `reports`, notification | T27 | NOT_STARTED |
 | D17 | 제로트러스트(최소 권한·격리·감사) | P1 | RLS·RPC grant·`events` | T14·T15 | INTEGRATION_PASS (RLS·grant·append-only) · 프로젝트 미적용 |
 | D18 | 완전 이식형 백업·복구 | P7 | `scripts/backup` | T20 | NOT_STARTED |
-| D19 | AI 인력 생애주기 | P5 | `entities`(lifecycle) | T16 | NOT_STARTED |
+| D19 | AI 인력 생애주기 | P3·P5 | `entities.lifecycle`(candidate~eos), EOS 종결·사용자 비활성 보호 | T16 | PARTIAL (상태·전이·종결만, 수습·재평가 자동화 없음) |
 | D20 | 기존 자산 보존 + 단계적 재편 | P8 | 이관 스크립트·비교 운전 | T26 | NOT_STARTED |
-| D21 | 웹 자율 접속 + 다중 인증(API 없이) | P0·P3 | `/agent`, `/login` | T21·T22 | PARTIAL (실제 호출 코드·모의 테스트, 실제 앱·실제 로그인 미검증) |
+| D21 | 웹 자율 접속 + 다중 인증(API 없이) | P0·P3 | `/agent`, `/login`, 반복 지침·짧은 지침 | T21·T22 | PARTIAL (실제 호출 코드·모의 테스트, 실제 앱·실제 로그인 미검증) |
 | D22 | 관리자 UI + AI UI + 표준 인터페이스 | P6 | `src/app`, `src/features` | T23 | PARTIAL (라우트 3개 + v1 RPC 실연결) |
-| D23 | 적응형 분산 접속·연속 처리 | P2·P3 | 하트비트·최대 임대·회수 | T22 | PARTIAL (임대 수명 관리·재배정, 실제 앱 연속 실행 미실측) |
+| D23 | 적응형 분산 접속·연속 처리 | P2·P3 | 하트비트·최대 임대·회수·다음 업무·임대 자동 복원 | T22 | PARTIAL (임대 수명·재배정·새로고침 복원, 실제 앱 연속 실행 미실측) |
 | D24 | 다단계 업무 전달(의존성·인수인계) | P4 | `tasks`/`reports` | T09·T10 | NOT_STARTED |
-| D25 | 원인 기반 자율 복구 | P2·P4 | 만료 회수·재작업·차단 | T04·T17 | PARTIAL (LEASE_EXPIRED·회수·재작업 경로, 실패 코드 분류는 P4) |
-| D26 | 적응형 통합 관제 | P2·P6 | `/agent` 임대·하트비트 현황 | T27 | PARTIAL (임대·하트비트 표시, `/ops` 없음) |
+| D25 | 원인 기반 자율 복구 | P2·P3 | §10.2 실패 코드 분류·차단/재시도/종료·부분 결과 보존 | T04·T17 | PARTIAL (코드 분류·재시도 예산·체크포인트 보존 완료, 대체 실행자 자동 재배정은 P4) |
+| D26 | 적응형 통합 관제 | P2·P3·P6 | `/agent` 임대·하트비트, `/apps` 바인딩·관측 시각 | T27 | PARTIAL (임대·바인딩 관측 표시, `/ops`·알림 없음) |
 | D27 | 다차원 성과 최적화 | P5 | 평가 테이블/지표 | T28 | NOT_STARTED |
 | D28 | 자율 개발 + 검증 + 안전 배포 | P0·P7 | 브랜치·PR·CI·배포 게이트 | T25 | PARTIAL (PR·CI 동작, 배포·원복 없음) |
 | D29 | 적응형 통합 워크스페이스 UI | P6 | 반응형 레이아웃 | T23 | PARTIAL (기본 셸·모바일) |
-| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 71 · INTEGRATION 49 · REAL-APP 0) |
+| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 99 · INTEGRATION 70 · REAL-APP 0) |
 
 ## 갱신 규칙
 

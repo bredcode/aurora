@@ -494,7 +494,19 @@ async function claimTask(
   taskId: string,
   actor: Actor = 'agent',
   requestId?: string,
-): Promise<Envelope<{ task: { id: string; status: string; version: number }; leaseExpiresAt: string }>> {
+): Promise<
+  Envelope<{
+    task: {
+      id: string
+      status: string
+      version: number
+      leaseToken?: string | null
+      attemptCount?: number
+      checkpoint?: Record<string, unknown> | null
+    }
+    leaseExpiresAt: string
+  }>
+> {
   const args = requestId ? `'${taskId}', '${requestId}'::uuid` : `'${taskId}'`
   return call(actor, 'public.v1_claim_task', args)
 }
@@ -599,8 +611,16 @@ describe('P2 state machine', () => {
     }>('agent', 'public.v1_task_state_machine')
 
     expect(graph.ok).toBe(true)
-    expect(graph.data.statuses).toEqual(['open', 'claimed', 'submitted', 'blocked', 'done', 'cancelled'])
-    expect(graph.data.terminal).toEqual(['done', 'cancelled'])
+    expect(graph.data.statuses).toEqual([
+      'open',
+      'claimed',
+      'submitted',
+      'blocked',
+      'done',
+      'cancelled',
+      'failed',
+    ])
+    expect(graph.data.terminal).toEqual(['done', 'cancelled', 'failed'])
 
     const edges = graph.data.transitions.map((t) => `${t.from}->${t.to}`)
     expect(edges).toContain('open->claimed')
@@ -1123,5 +1143,759 @@ describe('P2 security boundary', () => {
     await expect(
       asAgent(() => rpc('public.v1_reclaim_expired_leases_scheduler', '50')),
     ).rejects.toMatchObject({ code: '42501' })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P3 — failure / partial-result reporting, lease token and app bindings.
+// Same environment: real PostgreSQL (PGlite), stubbed Supabase auth.
+// INTEGRATION, not REAL-APP.
+// ---------------------------------------------------------------------------
+
+const REQ_P3_1 = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+
+interface BindingIds {
+  appId: string
+  accountId: string
+  bindingId: string
+}
+
+/** Registers app → app_account → binding rows the way the seed template does. */
+async function createBinding(
+  options: {
+    agentUid?: string
+    appName?: string
+    accountName?: string
+    name?: string
+    lifecycle?: string
+    availability?: string
+    meta?: string
+  } = {},
+): Promise<BindingIds> {
+  const agentUid = options.agentUid ?? AGENT_UID
+  const appName = options.appName ?? '앱 A'
+  const accountName = options.accountName ?? '계정 A'
+  const name = options.name ?? '바인딩 A'
+  const lifecycle = options.lifecycle ?? 'active'
+  const availability = options.availability ?? 'unknown'
+  const meta = options.meta ?? '{"mode":"web_pull","priority":10,"capabilities":["read_public"],"quota_group":"q1"}'
+
+  const app = await query<{ id: string }>(
+    `insert into app_private.entities (kind, name) values ('app', '${appName}') returning id`,
+  )
+  const account = await query<{ id: string }>(
+    `insert into app_private.entities (kind, name, app_id)
+     values ('app_account', '${accountName}', '${app[0].id}') returning id`,
+  )
+  const binding = await query<{ id: string }>(
+    `insert into app_private.entities
+       (kind, name, lifecycle, availability, agent_id, app_id, app_account_id, meta)
+     values (
+       'binding', '${name}', '${lifecycle}', '${availability}',
+       (select id from app_private.entities where auth_user_id = '${agentUid}'),
+       '${app[0].id}', '${account[0].id}', '${meta}'::jsonb
+     )
+     returning id`,
+  )
+
+  return { appId: app[0].id, accountId: account[0].id, bindingId: binding[0].id }
+}
+
+interface FailureData {
+  task: {
+    id: string
+    status: string
+    failureCode: string | null
+    claimedBy: string | null
+    lockedUntil: string | null
+    attemptCount: number
+    hasCheckpoint: boolean
+    checkpoint: Record<string, unknown> | null
+    leaseToken: string | null
+  }
+  reportId: string
+  failureCode: string
+  disposition: string
+  fromStatus: string
+  toStatus: string
+  attemptCount: number
+  retryLimit: number
+  partialKept: boolean
+  binding: Record<string, unknown> | null
+}
+
+async function reportFailure(
+  actor: Actor,
+  taskId: string,
+  token: string | null,
+  code: string,
+  reason: string,
+  options: {
+    partial?: string
+    requestId?: string
+    version?: number
+    bindingId?: string | null
+  } = {},
+): Promise<Envelope<FailureData>> {
+  const parts = [
+    `'${taskId}'`,
+    token === null ? 'null' : `'${token}'::uuid`,
+    `'${code}'`,
+    `'${reason}'`,
+    options.partial === undefined ? `'{}'::jsonb` : `'${options.partial}'::jsonb`,
+    options.requestId === undefined ? 'null' : `'${options.requestId}'::uuid`,
+    options.version === undefined ? 'null' : `${options.version}`,
+    options.bindingId === undefined || options.bindingId === null ? 'null' : `'${options.bindingId}'::uuid`,
+  ]
+  return call<FailureData>(actor, 'public.v1_report_task_failure', parts.join(', '))
+}
+
+async function claimedTaskWithToken(
+  title = 'P3 실패 보고',
+  actor: Actor = 'agent',
+): Promise<{ taskId: string; token: string }> {
+  const taskId = await createTask(title)
+  const claimed = await claimTask(taskId, actor)
+  expect(claimed.ok).toBe(true)
+  const token = claimed.data.task.leaseToken
+  expect(token).toBeTruthy()
+  return { taskId, token: token as string }
+}
+
+async function bindingRow(bindingId: string): Promise<{
+  lifecycle: string
+  availability: string
+  user_disabled: boolean
+  version: number
+  availability_observed_at: string | null
+  last_contact_at: string | null
+}> {
+  const rows = await query<{
+    lifecycle: string
+    availability: string
+    user_disabled: boolean
+    version: number
+    availability_observed_at: string | null
+    last_contact_at: string | null
+  }>(
+    `select lifecycle, availability, user_disabled, version, availability_observed_at, last_contact_at
+       from app_private.entities where id = '${bindingId}'`,
+  )
+  return rows[0]
+}
+
+describe('P3 lease token', () => {
+  it('issues a token on claim, returns it to the claimant and clears it on submit', async () => {
+    const { taskId, token } = await claimedTaskWithToken('임대 토큰 발급')
+
+    const rows = await query<{ lease_token: string | null }>(
+      `select lease_token from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].lease_token).toBe(token)
+
+    const list = await call<{ tasks: { id: string; leaseToken?: string | null }[] }>(
+      'agent',
+      'public.v1_list_agent_tasks',
+    )
+    const listed = list.data.tasks.find((task) => task.id === taskId)
+    expect(listed).toBeTruthy()
+    expect(listed?.leaseToken).toBeUndefined()
+
+    await submitWithRequest(taskId, null)
+    const after = await query<{ lease_token: string | null }>(
+      `select lease_token from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(after[0].lease_token).toBeNull()
+  })
+
+  it('returns the same token when the page reconnects to its lease', async () => {
+    const { taskId, token } = await claimedTaskWithToken('임대 재접속')
+    const again = await claimTask(taskId)
+    expect(again.ok).toBe(true)
+    expect((again.data.task as { leaseToken?: string | null }).leaseToken).toBe(token)
+  })
+})
+
+describe('v1_report_task_failure', () => {
+  it('blocks a policy failure, records a report and an audit event', async () => {
+    const { taskId, token } = await claimedTaskWithToken('약관 위반 업무')
+
+    const result = await reportFailure('agent', taskId, token, 'POLICY_BLOCK', '약관이 자동 수집을 금지함')
+    expect(result.ok).toBe(true)
+    expect(result.data.disposition).toBe('blocked')
+    expect(result.data.fromStatus).toBe('claimed')
+    expect(result.data.toStatus).toBe('blocked')
+    expect(result.data.task.status).toBe('blocked')
+    expect(result.data.task.failureCode).toBe('POLICY_BLOCK')
+    expect(result.data.task.claimedBy).toBeNull()
+    expect(result.data.task.lockedUntil).toBeNull()
+    expect(result.data.task.leaseToken).toBeNull()
+
+    const rows = await query<{
+      status: string
+      failure_code: string | null
+      claimed_by: string | null
+      finished_at: string | null
+    }>(`select status, failure_code, claimed_by, finished_at from app_private.tasks where id = '${taskId}'`)
+    expect(rows[0].status).toBe('blocked')
+    expect(rows[0].failure_code).toBe('POLICY_BLOCK')
+    expect(rows[0].claimed_by).toBeNull()
+    expect(rows[0].finished_at).toBeNull()
+
+    const reports = await query<{ kind: string; summary: string; body: Record<string, unknown> }>(
+      `select kind, summary, body from app_private.reports where task_id = '${taskId}'`,
+    )
+    expect(reports).toHaveLength(1)
+    expect(reports[0].kind).toBe('result')
+    expect(reports[0].summary).toContain('POLICY_BLOCK')
+    expect(reports[0].body).toMatchObject({
+      schema: 'aurora.task-failure.v1',
+      failureCode: 'POLICY_BLOCK',
+      fromStatus: 'claimed',
+      toStatus: 'blocked',
+    })
+
+    expect(await eventTypesFor(taskId)).toContain('task.failure_reported')
+  })
+
+  it('reopens retryable work with the partial result kept for the next executor', async () => {
+    const { taskId, token } = await claimedTaskWithToken('자료 부족 업무')
+
+    const result = await reportFailure('agent', taskId, token, 'MISSING_INPUT', '입력 링크가 사라짐', {
+      partial: '{"checked":["후보 A"],"missing":["가격표"]}',
+    })
+    expect(result.ok).toBe(true)
+    expect(result.data.toStatus).toBe('open')
+    expect(result.data.partialKept).toBe(true)
+    expect(result.data.task.status).toBe('open')
+    expect(result.data.task.checkpoint).toMatchObject({ partialOutcome: { missing: ['가격표'] } })
+
+    const rows = await query<{ checkpoint: Record<string, unknown>; status: string; attempt_count: number }>(
+      `select checkpoint, status, attempt_count from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].status).toBe('open')
+    expect(rows[0].attempt_count).toBe(1)
+    expect(rows[0].checkpoint).toMatchObject({
+      partialOutcome: { checked: ['후보 A'] },
+      lastFailure: { code: 'MISSING_INPUT', toStatus: 'open' },
+    })
+
+    const reports = await query<{ body: Record<string, unknown> }>(
+      `select body from app_private.reports where task_id = '${taskId}'`,
+    )
+    expect(reports[0].body).toMatchObject({
+      failureCode: 'MISSING_INPUT',
+      partialKept: true,
+      completion: 'partial',
+      toStatus: 'open',
+    })
+
+    // A different executor picks it up and can read the partial outcome.
+    const reclaimed = await claimTask(taskId, 'agent2')
+    expect(reclaimed.ok).toBe(true)
+    expect(reclaimed.data.task.checkpoint).toMatchObject({ partialOutcome: { missing: ['가격표'] } })
+  })
+
+  it('moves retryable work to failed once the attempt budget is exhausted', async () => {
+    const taskId = await createTask('재시도 소진')
+    let token = ''
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const claimed = await claimTask(taskId)
+      expect(claimed.ok).toBe(true)
+      token = claimed.data.task.leaseToken as string
+      const reported = await reportFailure('agent', taskId, token, 'TRANSIENT_NETWORK', `일시 오류 ${attempt}`)
+      expect(reported.ok).toBe(true)
+      expect(reported.data.toStatus).toBe('open')
+    }
+
+    const third = await claimTask(taskId)
+    expect(third.ok).toBe(true)
+    token = third.data.task.leaseToken as string
+    expect(third.data.task.attemptCount).toBe(3)
+
+    const exhausted = await reportFailure('agent', taskId, token, 'TRANSIENT_NETWORK', '세 번째 실패')
+    expect(exhausted.ok).toBe(true)
+    expect(exhausted.data.toStatus).toBe('failed')
+    expect(exhausted.data.retryLimit).toBe(2)
+    expect(exhausted.data.task.status).toBe('failed')
+
+    const rows = await query<{ status: string; finished_at: string | null }>(
+      `select status, finished_at from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].status).toBe('failed')
+    expect(rows[0].finished_at).toBeTruthy()
+
+    const again = await claimTask(taskId)
+    expect(again.ok).toBe(false)
+    expect(again.code).toBe('CONFLICT')
+    expect((again.data as { reason?: string }).reason).toBe('TASK_NOT_OPEN')
+
+    const cancelled = await call('admin', 'public.v1_cancel_task', `'${taskId}'`)
+    expect(cancelled.ok).toBe(false)
+    expect((cancelled.data as { reason?: string }).reason).toBe('TASK_TERMINAL')
+  })
+
+  it('checks the lease token, the claimant and the expected version before writing', async () => {
+    const { taskId, token } = await claimedTaskWithToken('토큰 검증')
+
+    const missing = await reportFailure('agent', taskId, null, 'NO_CONTACT', '응답 없음')
+    expect(missing.ok).toBe(false)
+    expect(missing.code).toBe('VALIDATION_ERROR')
+    expect((missing.data as unknown as { reason?: string }).reason).toBe('LEASE_TOKEN_REQUIRED')
+
+    const wrong = await reportFailure(
+      'agent',
+      taskId,
+      '00000000-0000-4000-8000-000000000000',
+      'NO_CONTACT',
+      '응답 없음',
+    )
+    expect(wrong.ok).toBe(false)
+    expect(wrong.code).toBe('CONFLICT')
+    expect((wrong.data as unknown as { reason?: string }).reason).toBe('LEASE_TOKEN_MISMATCH')
+
+    const other = await reportFailure('agent2', taskId, token, 'NO_CONTACT', '남의 업무')
+    expect(other.ok).toBe(false)
+    expect(other.code).toBe('FORBIDDEN')
+
+    const stale = await reportFailure('agent', taskId, token, 'NO_CONTACT', '응답 없음', { version: 1 })
+    expect(stale.ok).toBe(false)
+    expect((stale.data as unknown as { reason?: string }).reason).toBe('VERSION_MISMATCH')
+
+    const unknownCode = await reportFailure('agent', taskId, token, 'NOT_A_CODE', '알 수 없음')
+    expect(unknownCode.ok).toBe(false)
+    expect(unknownCode.code).toBe('VALIDATION_ERROR')
+
+    const blankReason = await reportFailure('agent', taskId, token, 'NO_CONTACT', '   ')
+    expect(blankReason.ok).toBe(false)
+    expect(blankReason.code).toBe('VALIDATION_ERROR')
+
+    const reports = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.reports where task_id = '${taskId}'`,
+    )
+    expect(reports[0].count).toBe(0)
+    const rows = await query<{ status: string; failure_code: string | null }>(
+      `select status, failure_code from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].status).toBe('claimed')
+    expect(rows[0].failure_code).toBeNull()
+  })
+
+  it('refuses a late report after the lease was reclaimed and re-claimed', async () => {
+    const { taskId, token } = await claimedTaskWithToken('회수된 임대')
+    await expireLease(taskId)
+
+    const reclaimed = await call<{ reclaimed: number }>('admin', 'public.v1_reclaim_expired_leases', '50')
+    expect(reclaimed.data.reclaimed).toBe(1)
+
+    // After reclaim the old worker is no longer the claimant: nothing is written.
+    const late = await reportFailure('agent', taskId, token, 'LEASE_TIMEOUT', '늦은 보고')
+    expect(late.ok).toBe(false)
+    expect(late.code).toBe('FORBIDDEN')
+    expect((late.data as unknown as { reason?: string }).reason).toBe('NOT_THE_CLAIMANT')
+
+    // The same executor re-claims; the old token now belongs to a dead lease.
+    const reClaimed = await claimTask(taskId)
+    expect(reClaimed.ok).toBe(true)
+    const newToken = reClaimed.data.task.leaseToken as string
+    expect(newToken).not.toBe(token)
+
+    const staleToken = await reportFailure('agent', taskId, token, 'LEASE_TIMEOUT', '늦은 보고')
+    expect(staleToken.ok).toBe(false)
+    expect(staleToken.code).toBe('CONFLICT')
+    expect((staleToken.data as unknown as { reason?: string }).reason).toBe('LEASE_TOKEN_MISMATCH')
+
+    const reports = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.reports where task_id = '${taskId}'`,
+    )
+    expect(reports[0].count).toBe(0)
+
+    const good = await reportFailure('agent', taskId, newToken, 'NO_CONTACT', '연결 실패')
+    expect(good.ok).toBe(true)
+    expect(good.data.toStatus).toBe('open')
+  })
+
+  it('refuses a failure report for submitted work and replays the same request id', async () => {
+    const { taskId, token } = await claimedTaskWithToken('멱등 실패')
+    await heartbeat(taskId, 'agent', { note: '진행' })
+
+    const first = await reportFailure('agent', taskId, token, 'BLOCKED_COST', '유료 전환 필요', {
+      requestId: REQ_P3_1,
+    })
+    expect(first.ok).toBe(true)
+    expect(first.data.toStatus).toBe('blocked')
+
+    const retry = await reportFailure('agent', taskId, token, 'BLOCKED_COST', '유료 전환 필요', {
+      requestId: REQ_P3_1,
+    })
+    expect(retry.ok).toBe(true)
+    expect(retry.replayed).toBe(true)
+    expect(retry.data.reportId).toBe(first.data.reportId)
+
+    const reports = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.reports where task_id = '${taskId}'`,
+    )
+    expect(reports[0].count).toBe(1)
+
+    const events = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.events
+        where target_id = '${taskId}' and event_type = 'task.failure_reported'`,
+    )
+    expect(events[0].count).toBe(1)
+
+    const reused = await reportFailure('agent', taskId, token, 'POLICY_BLOCK', '다른 내용', {
+      requestId: REQ_P3_1,
+    })
+    expect(reused.ok).toBe(false)
+    expect(reused.code).toBe('CONFLICT')
+    expect((reused.data as unknown as { reason?: string }).reason).toBe('IDEMPOTENCY_KEY_REUSED')
+
+    const submittedTask = await createTask('이미 제출')
+    await claimTask(submittedTask)
+    await submitWithRequest(submittedTask, null)
+    const afterSubmit = await reportFailure('agent', submittedTask, token, 'NO_CONTACT', '늦은 실패')
+    expect(afterSubmit.ok).toBe(false)
+    expect(afterSubmit.code).toBe('CONFLICT')
+  })
+})
+
+describe('P3 bindings', () => {
+  it('lists only the caller’s bindings with app and account labels', async () => {
+    const mine = await createBinding({ agentUid: AGENT_UID, name: '내 바인딩' })
+    await createBinding({ agentUid: AGENT2_UID, appName: '앱 B', accountName: '계정 B', name: '남의 바인딩' })
+
+    const list = await call<{
+      bindings: {
+        id: string
+        name: string
+        lifecycle: string
+        availability: string
+        appName: string
+        accountLabel: string
+        agentName: string
+        mode: string
+        quotaGroup: string
+        userDisabled: boolean
+      }[]
+      count: number
+      vocabulary: { lifecycle: string[]; availability: string[] }
+    }>('agent', 'public.v1_list_my_bindings')
+
+    expect(list.ok).toBe(true)
+    expect(list.data.count).toBe(1)
+    expect(list.data.bindings[0]).toMatchObject({
+      id: mine.bindingId,
+      name: '내 바인딩',
+      lifecycle: 'active',
+      availability: 'unknown',
+      appName: '앱 A',
+      accountLabel: '계정 A',
+      agentName: 'Agent One',
+      mode: 'web_pull',
+      quotaGroup: 'q1',
+      userDisabled: false,
+    })
+    expect(list.data.vocabulary.lifecycle).toContain('eos')
+
+    const adminList = await call<{ count: number; bindings: { id: string }[] }>(
+      'admin',
+      'public.v1_list_bindings',
+    )
+    expect(adminList.ok).toBe(true)
+    expect(adminList.data.count).toBe(2)
+
+    const agentListAll = await call('agent', 'public.v1_list_bindings')
+    expect(agentListAll.ok).toBe(false)
+    expect(agentListAll.code).toBe('FORBIDDEN')
+
+    const viewerMine = await as('authenticated', VIEWER_UID, () =>
+      rpc<Envelope<{ count: number }>>('public.v1_list_my_bindings'),
+    )
+    expect(viewerMine.ok).toBe(true)
+    expect(viewerMine.data.count).toBe(0)
+  })
+
+  it('filters the admin list and validates its arguments', async () => {
+    await createBinding({ agentUid: AGENT_UID, lifecycle: 'active' })
+    await createBinding({
+      agentUid: AGENT2_UID,
+      appName: '앱 B',
+      accountName: '계정 B',
+      name: '비활성 바인딩',
+      lifecycle: 'disabled',
+      availability: 'blocked',
+    })
+
+    const disabled = await call<{ count: number; bindings: { name: string }[] }>(
+      'admin',
+      'public.v1_list_bindings',
+      `'disabled'`,
+    )
+    expect(disabled.data.count).toBe(1)
+    expect(disabled.data.bindings[0].name).toBe('비활성 바인딩')
+
+    const blocked = await call<{ count: number }>('admin', 'public.v1_list_bindings', `null, 'blocked'`)
+    expect(blocked.data.count).toBe(1)
+
+    const badLifecycle = await call('admin', 'public.v1_list_bindings', `'retired'`)
+    expect(badLifecycle.ok).toBe(false)
+    expect(badLifecycle.code).toBe('VALIDATION_ERROR')
+
+    const badAvailability = await call('admin', 'public.v1_list_bindings', `null, 'free'`)
+    expect(badAvailability.ok).toBe(false)
+
+    const badLimit = await call('admin', 'public.v1_list_bindings', `null, null, 0`)
+    expect(badLimit.ok).toBe(false)
+  })
+
+  it('lets only an admin change binding state and protects a user-disabled binding', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const taskId = await createTask('비활성 바인딩 업무')
+
+    const agentTry = await call('agent', 'public.v1_update_binding_state', `'${bindingId}', 'disabled'`)
+    expect(agentTry.ok).toBe(false)
+    expect(agentTry.code).toBe('FORBIDDEN')
+
+    const disabled = await call<{
+      binding: { lifecycle: string; userDisabled: boolean; availability: string }
+      toLifecycle: string
+    }>('admin', 'public.v1_update_binding_state', `'${bindingId}', 'disabled', null, '사용자 요청'`)
+    expect(disabled.ok).toBe(true)
+    expect(disabled.data.binding.lifecycle).toBe('disabled')
+    expect(disabled.data.binding.userDisabled).toBe(true)
+    expect((await bindingRow(bindingId)).user_disabled).toBe(true)
+
+    const blockedClaim = await claimTask(taskId)
+    expect(blockedClaim.ok).toBe(false)
+    expect(blockedClaim.code).toBe('APP_UNAVAILABLE')
+    expect((blockedClaim.data as { reason?: string }).reason).toBe('NO_USABLE_BINDING')
+
+    const implicitEnable = await call('admin', 'public.v1_update_binding_state', `'${bindingId}', 'active'`)
+    expect(implicitEnable.ok).toBe(false)
+    expect(implicitEnable.code).toBe('CONFLICT')
+    expect((implicitEnable.data as { reason?: string }).reason).toBe('USER_DISABLED_BINDING')
+
+    const enabled = await call<{ binding: { lifecycle: string; userDisabled: boolean } }>(
+      'admin',
+      'public.v1_update_binding_state',
+      `'${bindingId}', 'active', null, '재활성 확인', null, null, true`,
+    )
+    expect(enabled.ok).toBe(true)
+    expect(enabled.data.binding.lifecycle).toBe('active')
+    expect(enabled.data.binding.userDisabled).toBe(false)
+
+    const claimAfter = await claimTask(taskId)
+    expect(claimAfter.ok).toBe(true)
+
+    const events = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.events
+        where target_id = '${bindingId}' and event_type = 'binding.state_changed'`,
+    )
+    expect(events[0].count).toBe(2)
+  })
+
+  it('checks the expected version, unknown bindings and unknown states', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const current = (await bindingRow(bindingId)).version
+
+    const stale = await call('admin', 'public.v1_update_binding_state', `'${bindingId}', null, 'busy', null, null, ${current - 1}`)
+    expect(stale.ok).toBe(false)
+    expect((stale.data as { reason?: string }).reason).toBe('VERSION_MISMATCH')
+
+    const fresh = await call('admin', 'public.v1_update_binding_state', `'${bindingId}', null, 'busy', null, null, ${current}`)
+    expect(fresh.ok).toBe(true)
+
+    const unknown = await call(
+      'admin',
+      'public.v1_update_binding_state',
+      `'00000000-0000-4000-8000-000000000000', 'active'`,
+    )
+    expect(unknown.ok).toBe(false)
+    expect(unknown.code).toBe('VALIDATION_ERROR')
+
+    const badLifecycle = await call('admin', 'public.v1_update_binding_state', `'${bindingId}', 'retired'`)
+    expect(badLifecycle.ok).toBe(false)
+
+    const nothing = await call('admin', 'public.v1_update_binding_state', `'${bindingId}'`)
+    expect(nothing.ok).toBe(false)
+  })
+
+  it('marks a confirmed quota failure, blocks the queue and reopens after observation', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const { taskId, token } = await claimedTaskWithToken('한도 소진 업무')
+
+    const reported = await reportFailure('agent', taskId, token, 'QUOTA_CONFIRMED', '무료 한도 0 표시', {
+      bindingId,
+    })
+    expect(reported.ok).toBe(true)
+    expect(reported.data.toStatus).toBe('blocked')
+    expect(reported.data.binding).toMatchObject({
+      id: bindingId,
+      availability: 'quota_exhausted_confirmed',
+      lifecycle: 'active',
+    })
+
+    const row = await bindingRow(bindingId)
+    expect(row.availability).toBe('quota_exhausted_confirmed')
+    expect(row.availability_observed_at).toBeTruthy()
+    expect(row.last_contact_at).toBeTruthy()
+    expect(await eventTypesFor(bindingId)).toContain('binding.availability_observed')
+
+    const next = await createTask('한도 소진 후 새 업무')
+    const refused = await claimTask(next)
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('QUOTA_CONFIRMED')
+    expect((refused.data as { reason?: string }).reason).toBe('BINDING_QUOTA_CONFIRMED')
+
+    const observed = await call<{ binding: { availability: string } }>(
+      'admin',
+      'public.v1_observe_binding_availability',
+      `'${bindingId}', 'available_observed', '리셋 확인'`,
+    )
+    expect(observed.ok).toBe(true)
+    expect(observed.data.binding.availability).toBe('available_observed')
+
+    const allowed = await claimTask(next)
+    expect(allowed.ok).toBe(true)
+  })
+
+  it('marks an executor connection error without disabling the binding', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const { taskId, token } = await claimedTaskWithToken('인증 필요 업무')
+
+    const reported = await reportFailure('agent', taskId, token, 'AUTH_REQUIRED', '세션이 만료됨', { bindingId })
+    expect(reported.ok).toBe(true)
+    expect(reported.data.toStatus).toBe('blocked')
+
+    const row = await bindingRow(bindingId)
+    expect(row.availability).toBe('connection_error_confirmed')
+    expect(row.lifecycle).toBe('active')
+
+    const refused = await claimTask(await createTask('인증 오류 후 업무'))
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('APP_UNAVAILABLE')
+  })
+
+  it('stops a binding on an EOS report and never revives it', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const { taskId, token } = await claimedTaskWithToken('EOS 업무')
+
+    const reported = await reportFailure('agent', taskId, token, 'EOS_CONFIRMED', '공식 종료 공지')
+    expect(reported.ok).toBe(true)
+    expect(reported.data.binding).toMatchObject({ id: bindingId, lifecycle: 'eos' })
+
+    const row = await bindingRow(bindingId)
+    expect(row.lifecycle).toBe('eos')
+    expect(row.availability).toBe('blocked')
+
+    const refused = await claimTask(await createTask('EOS 후 업무'))
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('APP_UNAVAILABLE')
+
+    const revive = await call('admin', 'public.v1_update_binding_state', `'${bindingId}', 'active', null, null, null, null, true`)
+    expect(revive.ok).toBe(false)
+    expect((revive.data as { reason?: string }).reason).toBe('BINDING_EOS_TERMINAL')
+  })
+
+  it('refuses to observe another executor’s binding', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+
+    const mine = await call<{ binding: { availability: string } }>(
+      'agent',
+      'public.v1_observe_binding_availability',
+      `'${bindingId}', 'available_observed', '접속 확인'`,
+    )
+    expect(mine.ok).toBe(true)
+    expect(mine.data.binding.availability).toBe('available_observed')
+
+    const other = await call('agent2', 'public.v1_observe_binding_availability', `'${bindingId}', 'busy'`)
+    expect(other.ok).toBe(false)
+    expect(other.code).toBe('FORBIDDEN')
+    expect((other.data as { reason?: string }).reason).toBe('NOT_MY_BINDING')
+
+    const bad = await call('admin', 'public.v1_observe_binding_availability', `'${bindingId}', 'free'`)
+    expect(bad.ok).toBe(false)
+    expect(bad.code).toBe('VALIDATION_ERROR')
+
+    const byAdmin = await call<{ binding: { availability: string } }>(
+      'admin',
+      'public.v1_observe_binding_availability',
+      `'${bindingId}', 'stale', '관측 오래됨'`,
+    )
+    expect(byAdmin.ok).toBe(true)
+    expect(byAdmin.data.binding.availability).toBe('stale')
+  })
+
+  it('rejects an unknown failure code before touching the binding', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const { taskId, token } = await claimedTaskWithToken('잘못된 코드')
+
+    const result = await reportFailure('agent', taskId, token, 'TOTALLY_FINE', '이상 없음', { bindingId })
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('VALIDATION_ERROR')
+
+    expect((await bindingRow(bindingId)).availability).toBe('unknown')
+  })
+
+  it('does not let an executor attach a binding that belongs to someone else', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT2_UID })
+    const { taskId, token } = await claimedTaskWithToken('남의 바인딩')
+
+    const result = await reportFailure('agent', taskId, token, 'QUOTA_CONFIRMED', '한도 소진', { bindingId })
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('FORBIDDEN')
+    expect((result.data as unknown as { reason?: string }).reason).toBe('NOT_MY_BINDING')
+
+    const reports = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.reports where task_id = '${taskId}'`,
+    )
+    expect(reports[0].count).toBe(0)
+    expect((await bindingRow(bindingId)).availability).toBe('unknown')
+  })
+})
+
+describe('P3 security boundary', () => {
+  it('does not expose the new RPCs to anon', async () => {
+    const calls: [string, string][] = [
+      [
+        'public.v1_report_task_failure',
+        `null, null, 'NO_CONTACT', '이유', '{}'::jsonb`,
+      ],
+      ['public.v1_list_my_bindings', ''],
+      ['public.v1_list_bindings', ''],
+      ['public.v1_update_binding_state', `null`],
+      ['public.v1_observe_binding_availability', `null, 'unknown'`],
+    ]
+
+    for (const [fn, args] of calls) {
+      await expect(as('anon', '', () => rpc(fn, args))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('keeps the binding helpers unreachable for authenticated', async () => {
+    await expect(
+      asAgent(() => query(`select app_private.binding_claim_guard(e) from app_private.entities e limit 1`)),
+    ).rejects.toMatchObject({ code: '42501' })
+    await expect(
+      asAgent(() => query(`select app_private.failure_code_allowed('NO_CONTACT')`)),
+    ).rejects.toMatchObject({ code: '42501' })
+    await expect(
+      asAgent(() => query(`select * from app_private.entities`)),
+    ).rejects.toMatchObject({ code: '42501' })
+  })
+
+  it('requires a linked entity for every new RPC', async () => {
+    const unlinked = await as('authenticated', UNLINKED_UID, () =>
+      rpc<Envelope>('public.v1_list_my_bindings'),
+    )
+    expect(unlinked.ok).toBe(false)
+    expect(unlinked.code).toBe('UNAUTHENTICATED')
+
+    const failure = await as('authenticated', UNLINKED_UID, () =>
+      rpc<Envelope>('public.v1_report_task_failure', `null, null, 'NO_CONTACT', '이유'`),
+    )
+    expect(failure.ok).toBe(false)
+    expect(failure.code).toBe('UNAUTHENTICATED')
   })
 })

@@ -4,6 +4,7 @@ import { NotFoundPage } from './NotFoundPage'
 import { HomePage } from '../features/home/HomePage'
 import { LoginPage } from '../features/auth/LoginPage'
 import { AgentPage } from '../features/agent/AgentPage'
+import { AppsPage } from '../features/apps/AppsPage'
 
 export function App() {
   return (
@@ -13,6 +14,7 @@ export function App() {
           <Route index element={<HomePage />} />
           <Route path="login" element={<LoginPage />} />
           <Route path="agent" element={<AgentPage />} />
+          <Route path="apps" element={<AppsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

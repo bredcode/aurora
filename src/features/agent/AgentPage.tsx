@@ -4,14 +4,16 @@ import { Link } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
 import { ENV_ISSUE_MESSAGE, resolvePublicEnv } from '../../lib/env'
 import { getSupabaseClient } from '../../lib/supabase'
-import { auroraApi, type EntitySummary, type TaskSummary } from '../../lib/auroraApi'
+import { auroraApi, type BindingSummary, type EntitySummary, type TaskSummary } from '../../lib/auroraApi'
 import { payloadFingerprint, requestIdFor } from '../../lib/requestId'
+import { copyText } from '../../lib/clipboard'
 import {
   ANONYMOUS_USER_ID,
   COMPLETION_OPTIONS,
   EMPTY_RESULT_DRAFT,
   UNASSIGNED_TASK_ID,
   clearDraft,
+  clearDraftsForUser,
   loadDraft,
   saveDraft,
   type Completion,
@@ -19,6 +21,22 @@ import {
   type DraftLoadStatus,
   type ResultDraft,
 } from './draftStorage'
+import { BindingStatusCard } from './BindingStatusCard'
+import { FailureReportCard } from './FailureReportCard'
+import { RepeatInstructionCard } from './RepeatInstructionCard'
+import {
+  buildResultMarkdown,
+  buildTaskBriefMarkdown,
+  resultPayloadFromDraft,
+  taskBriefFields,
+} from './instructions'
+import {
+  EMPTY_FAILURE_DRAFT,
+  failureDraftReady,
+  partialOutcomeFromDraft,
+  type FailureDraft,
+} from './failureDraft'
+import { formatTime } from './agentLabels'
 
 export interface AgentPageProps {
   /**
@@ -44,6 +62,8 @@ type Busy =
   | 'review'
   | 'cancel'
   | 'reclaim'
+  | 'failure'
+  | 'logout'
 
 type ReviewDecision = 'done' | 'rework' | 'blocked' | 'reopen'
 
@@ -58,13 +78,6 @@ function messageForStatus(status: DraftLoadStatus): string {
     default:
       return EMPTY_MESSAGE
   }
-}
-
-function formatTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })
 }
 
 function formatRemaining(ms: number): string {
@@ -154,6 +167,21 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   const [draft, setDraft] = useState<ResultDraft>(EMPTY_RESULT_DRAFT)
   const [draftMessage, setDraftMessage] = useState(EMPTY_MESSAGE)
 
+  // P3: the lease token lives only in memory. It is never rendered or copied —
+  // the page shows "있음/없음" instead (§6.2, §12.2).
+  const [lease, setLease] = useState<{ taskId: string; token: string } | null>(null)
+  const [bindings, setBindings] = useState<BindingSummary[]>([])
+  const [bindingsNote, setBindingsNote] = useState<string | null>(null)
+  const [viewMode, setViewMode] = useState<'fields' | 'json'>('fields')
+  const [copiedKey, setCopiedKey] = useState<'instructions' | 'short' | 'result' | 'task' | 'json' | null>(null)
+  const [copyError, setCopyError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<FailureDraft>(EMPTY_FAILURE_DRAFT)
+  const [failureMessage, setFailureMessage] = useState<string | null>(null)
+  const restoredLeaseFor = useRef<string | null>(null)
+  // Auto-restore is a first-load action only: a claim made by this page must not
+  // be mistaken for a reload and re-announced.
+  const autoRestoreChecked = useRef(false)
+
   const draftUserId = userId ?? session?.user.id ?? ANONYMOUS_USER_ID
   const draftTaskId = taskId ?? selectedId ?? UNASSIGNED_TASK_ID
   const identity = useMemo<DraftIdentity>(
@@ -177,6 +205,34 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     const timer = window.setInterval(() => setLeaseNow(Date.now()), 15_000)
     return () => window.clearInterval(timer)
   }, [])
+
+  // §12.2: a reload restores the existing lease instead of claiming a new one.
+  // `v1_claim_task` answers a re-entry with the same lease and its token, so the
+  // failure form keeps working after a refresh.
+  useEffect(() => {
+    if (autoRestoreChecked.current) return
+    if (!client || !entity || tasks.length === 0) return
+
+    autoRestoreChecked.current = true
+
+    const mine = tasks.find(
+      (task) =>
+        task.status === 'claimed' &&
+        task.claimedBy === entity.id &&
+        task.lockedUntil !== null &&
+        Date.parse(task.lockedUntil) > Date.now(),
+    )
+
+    if (!mine) return
+    if (selectedId !== null && selectedId !== mine.id) return
+    if (restoredLeaseFor.current === mine.id) return
+
+    restoredLeaseFor.current = mine.id
+    void restoreLease(mine)
+    // restoreLease only reads client + reads taken from `mine`; re-running on
+    // every task refresh would only repeat the guard above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, entity, tasks, selectedId])
 
   // Session: read once, then follow sign-in/sign-out and expiry.
   useEffect(() => {
@@ -240,6 +296,17 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
         setTasks([])
         setTasksNote(list.message)
       }
+
+      const bindingList = await auroraApi.listMyBindings(client as NonNullable<typeof client>)
+      if (!active) return
+
+      if (bindingList.ok) {
+        setBindings(bindingList.data?.bindings ?? [])
+        setBindingsNote(null)
+      } else {
+        setBindings([])
+        setBindingsNote(bindingList.message)
+      }
       setBusy(null)
     }
 
@@ -258,6 +325,17 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       setTasksNote(null)
     } else {
       setTasksNote(list.message)
+    }
+  }
+
+  async function refreshBindings() {
+    if (!client) return
+    const list = await auroraApi.listMyBindings(client)
+    if (list.ok) {
+      setBindings(list.data?.bindings ?? [])
+      setBindingsNote(null)
+    } else {
+      setBindingsNote(list.message)
     }
   }
 
@@ -297,6 +375,8 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
     if (result.ok && result.data?.task) {
       setSelectedId(result.data.task.id)
+      const token = result.data.task.leaseToken ?? null
+      setLease(token ? { taskId: result.data.task.id, token } : null)
       setActionMessage(
         result.data.reconnected
           ? '이미 가져간 업무입니다. 같은 임대를 이어서 씁니다.'
@@ -363,6 +443,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
     if (result.ok && result.data) {
       clearRequest(key)
+      setLease(null)
       clearDraft(identity)
       setDraft(EMPTY_RESULT_DRAFT)
       setDraftMessage('서버에 제출했습니다. 같은 업무는 다시 제출되지 않습니다.')
@@ -475,6 +556,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
     if (result.ok && result.data) {
       clearRequest(key)
+      setLease(null)
       setReviewNote('')
       setActionMessage(
         `${result.message} ${result.data.fromStatus} → ${result.data.toStatus}.`,
@@ -506,6 +588,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
     if (result.ok) {
       clearRequest(key)
+      setLease(null)
       setReviewNote('')
       setActionMessage(`${result.message} 취소한 업무는 다시 열 수 없습니다.`)
       await refreshTasks()
@@ -547,6 +630,114 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     setActionError(`${result.message} (${result.code})`)
   }
 
+  async function restoreLease(task: TaskSummary) {
+    if (!client) return
+
+    const key = `restore:${task.id}:${task.version}`
+    const result = await auroraApi.claimTask(client, task.id, { requestId: takeRequestId(key) })
+    clearRequest(key)
+
+    if (result.ok && result.data?.task) {
+      const restored = result.data.task
+      const token = restored.leaseToken ?? null
+      setSelectedId(restored.id)
+      setLease(token ? { taskId: restored.id, token } : null)
+      setActionMessage(
+        `새로고침 전 임대를 복원했습니다. 임대 만료 ${formatTime(result.data.leaseExpiresAt)} (KST).`,
+      )
+      await refreshTasks()
+    }
+  }
+
+  function updateFailure<K extends keyof FailureDraft>(key: K, value: FailureDraft[K]) {
+    setFailure((prev) => ({ ...prev, [key]: value }))
+  }
+
+  async function handleReportFailure() {
+    if (!client || !selectedTask) return
+
+    const partialOutcome = partialOutcomeFromDraft(failure)
+    const key = `failure:${selectedTask.id}:${failure.failureCode}:${payloadFingerprint({
+      reason: failure.reason.trim(),
+      partialOutcome,
+      bindingId: failure.bindingId,
+    })}`
+
+    setBusy('failure')
+    setActionError(null)
+    setActionMessage(null)
+    setFailureMessage(null)
+
+    const result = await auroraApi.reportTaskFailure(client, {
+      taskId: selectedTask.id,
+      leaseToken,
+      failureCode: failure.failureCode,
+      reason: failure.reason.trim(),
+      partialOutcome,
+      requestId: takeRequestId(key),
+      bindingId: failure.bindingId || null,
+    })
+
+    setBusy(null)
+
+    if (result.ok && result.data) {
+      clearRequest(key)
+      setLease(null)
+      setFailure(EMPTY_FAILURE_DRAFT)
+      setFailureMessage(
+        result.replayed
+          ? `이미 보고된 실패입니다. 같은 request_id로 보고서 ${result.data.reportId}를 그대로 받았습니다.`
+          : `${result.message} ${result.data.fromStatus} → ${result.data.toStatus} · 보고서 ${result.data.reportId} · 시도 ${result.data.attemptCount}/${result.data.retryLimit + 1}.`,
+      )
+      await refreshTasks()
+      await refreshBindings()
+      return
+    }
+
+    setActionError(`${result.message} (${result.code})`)
+    await refreshTasks()
+  }
+
+  async function handleCopy(key: 'instructions' | 'short' | 'result' | 'task' | 'json', text: string) {
+    const outcome = await copyText(text)
+    setCopyError(
+      outcome === 'copied'
+        ? null
+        : '복사하지 못했습니다. 화면의 텍스트를 직접 선택해 복사하세요(브라우저가 클립보드를 막은 경우).',
+    )
+    setCopiedKey(outcome === 'copied' ? key : null)
+  }
+
+  async function handleSignOut() {
+    if (!client) return
+
+    setBusy('logout')
+    setActionError(null)
+    setActionMessage(null)
+
+    const removed = clearDraftsForUser(draftUserId === ANONYMOUS_USER_ID ? null : draftUserId)
+    setLease(null)
+
+    const signOut = client.auth.signOut
+    if (typeof signOut !== 'function') {
+      setBusy(null)
+      setActionError('브라우저 세션을 끝내는 함수를 찾지 못했습니다. 새로고침 후 다시 시도하세요.')
+      return
+    }
+
+    const { error } = await signOut.call(client.auth)
+    setBusy(null)
+    restoredLeaseFor.current = null
+    autoRestoreChecked.current = false
+
+    if (error) {
+      setActionError(`로그아웃 요청이 실패했습니다: ${error.message}`)
+      return
+    }
+
+    setActionMessage(`로그아웃했습니다. 이 계정의 브라우저 임시 결과 ${removed}건을 지웠습니다.`)
+  }
+
   const role = entity?.role ?? null
   const canWork = role === 'admin' || role === 'agent'
   const selectedIsOpen = selectedTask?.status === 'open' && canWork
@@ -555,6 +746,10 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     selectedTask?.status === 'claimed' &&
     (role === 'admin' || selectedTask.claimedBy === entity?.id)
   const hasOpenTask = tasks.some((task) => task.status === 'open')
+  // The token is bound to the selected task; picking another task hides it.
+  const leaseToken = selectedTask && lease?.taskId === selectedTask.id ? lease.token : null
+  const taskFields = taskBriefFields(selectedTask?.payload)
+  const jsonPreview = JSON.stringify(resultPayloadFromDraft(draft), null, 2)
 
   const leaseDeadline = selectedTask?.lockedUntil ? Date.parse(selectedTask.lockedUntil) : null
   const leaseExpired =
@@ -585,6 +780,33 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   } else if (!canWork) {
     serverReason = `역할 ${role} 은(는) 업무를 가져오거나 제출할 수 없습니다.`
   }
+
+  const failureReady = failureDraftReady(failure)
+  const canReportFailure =
+    !serverReason &&
+    !!selectedIsMineToSubmit &&
+    failureReady &&
+    busy === null &&
+    (role === 'admin' || !!leaseToken)
+
+  const pendingFailureId =
+    pendingRequest.current && pendingRequest.current.key.startsWith(`failure:${selectedTask?.id ?? ''}:`)
+      ? pendingRequest.current.id
+      : null
+
+  const failureReasonText =
+    serverReason ??
+    (!selectedTask
+      ? '실패를 보고할 업무를 목록에서 고르세요.'
+      : selectedTask.status !== 'claimed'
+        ? '가져온(claimed) 상태의 업무만 실패를 보고할 수 있습니다.'
+        : !(role === 'admin' || selectedTask.claimedBy === entity?.id)
+          ? '본인이 가져간 업무만 실패를 보고할 수 있습니다.'
+          : !failure.failureCode
+            ? '실패 코드를 고르세요.'
+            : failure.reason.trim() === ''
+              ? '실패 사유를 적으세요.'
+              : '보고하면 서버가 코드에 따라 상태를 정하고 보고서 1건과 감사 event를 남깁니다.')
 
   const claimReason =
     serverReason ??
@@ -698,6 +920,18 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
             <dd>{session?.user.email ?? session?.user.id ?? '미인증'}</dd>
             <dt>현재 업무</dt>
             <dd>{selectedTask ? `${selectedTask.title} · ${statusLabel(selectedTask.status)}` : '없음'}</dd>
+            <dt>업무 ID</dt>
+            <dd>
+              {selectedTask ? <span className="code-inline">{selectedTask.id}</span> : '없음'}
+            </dd>
+            <dt>임대 토큰</dt>
+            <dd>
+              {selectedTask
+                ? leaseToken
+                  ? '있음 (화면·복사문에 표시하지 않음)'
+                  : '없음 — 작업 가져오기로 발급받습니다'
+                : '없음'}
+            </dd>
             <dt>임대 만료</dt>
             <dd>
               {selectedTask?.lockedUntil
@@ -801,6 +1035,12 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                 <dd>
                   {selectedTask.kind} · {statusLabel(selectedTask.status)}
                 </dd>
+                <dt>목표</dt>
+                <dd>{taskFields.objective ?? '미확인 (payload에 objective 없음)'}</dd>
+                <dt>제약</dt>
+                <dd>{taskFields.constraints.length > 0 ? taskFields.constraints.join(' · ') : '없음'}</dd>
+                <dt>제출 조건</dt>
+                <dd>{taskFields.acceptance.length > 0 ? taskFields.acceptance.join(' · ') : '없음'}</dd>
                 <dt>payload</dt>
                 <dd>
                   <span className="code-inline">
@@ -810,6 +1050,15 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                   </span>
                 </dd>
               </dl>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => void handleCopy('task', buildTaskBriefMarkdown(selectedTask))}
+                >
+                  {copiedKey === 'task' ? '업무 Markdown 복사됨' : '업무 Markdown 복사'}
+                </button>
+              </div>
             </>
           ) : null}
 
@@ -830,6 +1079,18 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           {actionMessage}
         </p>
       ) : null}
+      {copyError ? (
+        <p className="notice notice--warn" role="alert">
+          {copyError}
+        </p>
+      ) : null}
+
+      <RepeatInstructionCard
+        onCopy={(key, text) => void handleCopy(key, text)}
+        copiedKey={copiedKey === 'instructions' || copiedKey === 'short' ? copiedKey : null}
+      />
+
+      <BindingStatusCard bindings={bindings} note={bindingsNote} />
 
       <section className="card" aria-labelledby="lease-title">
         <div className="card-head">
@@ -949,6 +1210,36 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           <span className="code-inline">aurora:draft:*</span>). 다른 계정·업무의 임시 결과와 섞이지 않으며
           로그아웃 시 지웁니다.
         </p>
+
+        <div className="btn-row" role="group" aria-label="결과 입력 방식">
+          <button
+            type="button"
+            className={viewMode === 'fields' ? 'btn btn--primary' : 'btn'}
+            aria-pressed={viewMode === 'fields'}
+            onClick={() => setViewMode('fields')}
+          >
+            일반 필드 입력
+          </button>
+          <button
+            type="button"
+            className={viewMode === 'json' ? 'btn btn--primary' : 'btn'}
+            aria-pressed={viewMode === 'json'}
+            onClick={() => setViewMode('json')}
+          >
+            JSON/요약 미리보기
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={() => void handleCopy('result', buildResultMarkdown(draft))}
+          >
+            {copiedKey === 'result' ? '결과 Markdown 복사됨' : '결과 Markdown 복사'}
+          </button>
+        </div>
+        <p className="help">
+          JSON을 다루지 못하는 외부 앱은 일반 필드 모드로 제출하면 됩니다. 두 모드는 같은 본문을 가리키며,
+          Markdown 사본에는 임대 토큰이 들어가지 않습니다.
+        </p>
         {leaseExpired ? (
           <p className="notice notice--warn" role="alert">
             임대가 만료되었습니다(서버 판정이 최종). 제출 버튼이 잠겨 있습니다. 관리자가 만료 임대를
@@ -957,123 +1248,150 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
         ) : null}
 
         <form className="form" onSubmit={handleSaveDraft} noValidate>
-          <div className="field">
-            <label className="label" htmlFor="result-title-input">
-              결과 제목<span className="req" aria-hidden="true">*</span>
-            </label>
-            <input
-              id="result-title-input"
-              name="resultTitle"
-              className="input"
-              type="text"
-              value={draft.title}
-              onChange={(e) => update('title', e.target.value)}
-              maxLength={200}
-              required
-              aria-describedby="result-title-help"
-            />
-            <p className="help" id="result-title-help">
-              한 줄 요약입니다. 이 값이 제출 요약(p_summary)이 됩니다. 출처가 없으면 “미확인”을 함께
-              적습니다.
-            </p>
-          </div>
+          {viewMode === 'fields' ? (
+            <>
+              <div className="field">
+                <label className="label" htmlFor="result-title-input">
+                  결과 제목<span className="req" aria-hidden="true">*</span>
+                </label>
+                <input
+                  id="result-title-input"
+                  name="resultTitle"
+                  className="input"
+                  type="text"
+                  value={draft.title}
+                  onChange={(e) => update('title', e.target.value)}
+                  maxLength={200}
+                  required
+                  aria-describedby="result-title-help"
+                />
+                <p className="help" id="result-title-help">
+                  한 줄 요약입니다. 이 값이 제출 요약(p_summary)이 됩니다. 출처가 없으면 “미확인”을 함께
+                  적습니다.
+                </p>
+              </div>
 
-          <div className="field">
-            <label className="label" htmlFor="result-body">
-              결과 내용<span className="req" aria-hidden="true">*</span>
-            </label>
-            <textarea
-              id="result-body"
-              name="resultBody"
-              className="textarea"
-              value={draft.body}
-              onChange={(e) => update('body', e.target.value)}
-              required
-              aria-describedby="result-body-help"
-            />
-            <p className="help" id="result-body-help">
-              확인한 사실과 추론을 구분해 적습니다. 확실하지 않은 값은 지어내지 않습니다.
-            </p>
-          </div>
+              <div className="field">
+                <label className="label" htmlFor="result-body">
+                  결과 내용<span className="req" aria-hidden="true">*</span>
+                </label>
+                <textarea
+                  id="result-body"
+                  name="resultBody"
+                  className="textarea"
+                  value={draft.body}
+                  onChange={(e) => update('body', e.target.value)}
+                  required
+                  aria-describedby="result-body-help"
+                />
+                <p className="help" id="result-body-help">
+                  확인한 사실과 추론을 구분해 적습니다. 확실하지 않은 값은 지어내지 않습니다.
+                </p>
+              </div>
 
-          <div className="grid grid-2">
+              <div className="grid grid-2">
+                <div className="field">
+                  <label className="label" htmlFor="result-url">
+                    원문 URL
+                  </label>
+                  <input
+                    id="result-url"
+                    name="sourceUrl"
+                    className="input"
+                    type="url"
+                    inputMode="url"
+                    placeholder="https://"
+                    value={draft.sourceUrl}
+                    onChange={(e) => update('sourceUrl', e.target.value)}
+                    aria-describedby="result-url-help"
+                  />
+                  <p className="help" id="result-url-help">
+                    형식 확인과 실제 내용 확인은 다릅니다. 열람 성공 여부를 따로 적습니다.
+                  </p>
+                </div>
+
+                <div className="field">
+                  <label className="label" htmlFor="result-observed-at">
+                    확인 시각
+                  </label>
+                  <input
+                    id="result-observed-at"
+                    name="observedAt"
+                    className="input"
+                    type="datetime-local"
+                    value={draft.observedAt}
+                    onChange={(e) => update('observedAt', e.target.value)}
+                    aria-describedby="result-observed-at-help"
+                  />
+                  <p className="help" id="result-observed-at-help">
+                    실제로 확인한 시각입니다. 원문 게시일과 다를 수 있습니다.
+                  </p>
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="result-unknowns">
+                  미확인 항목
+                </label>
+                <textarea
+                  id="result-unknowns"
+                  name="unknowns"
+                  className="textarea"
+                  value={draft.unknowns}
+                  onChange={(e) => update('unknowns', e.target.value)}
+                  aria-describedby="result-unknowns-help"
+                />
+                <p className="help" id="result-unknowns-help">
+                  확인하지 못한 것은 비워 두지 말고 이곳에 남깁니다.
+                </p>
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="result-completion">
+                  완료 상태
+                </label>
+                <select
+                  id="result-completion"
+                  name="completion"
+                  className="select"
+                  value={draft.completion}
+                  onChange={(e) => update('completion', e.target.value as Completion)}
+                >
+                  {COMPLETION_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="help">
+                  최종 성공 여부는 제출값이 아니라 서버·검증 정책이 결정합니다.
+                </p>
+              </div>
+
+            </>
+          ) : (
             <div className="field">
-              <label className="label" htmlFor="result-url">
-                원문 URL
+              <label className="label" htmlFor="result-json-preview">
+                결과 JSON/요약 (읽기 전용)
               </label>
-              <input
-                id="result-url"
-                name="sourceUrl"
-                className="input"
-                type="url"
-                inputMode="url"
-                placeholder="https://"
-                value={draft.sourceUrl}
-                onChange={(e) => update('sourceUrl', e.target.value)}
-                aria-describedby="result-url-help"
-              />
-              <p className="help" id="result-url-help">
-                형식 확인과 실제 내용 확인은 다릅니다. 열람 성공 여부를 따로 적습니다.
+              <pre className="pre-block" id="result-json-preview" aria-label="결과 JSON 미리보기">
+                {jsonPreview}
+              </pre>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => void handleCopy('json', jsonPreview)}
+                >
+                  {copiedKey === 'json' ? 'JSON 복사됨' : 'JSON 복사'}
+                </button>
+              </div>
+              <p className="help">
+                제출 버튼은 이 미리보기와 같은 본문을 서버로 보냅니다. 필드를 고치려면 ‘일반 필드 입력’으로
+                돌아가세요.
               </p>
             </div>
-
-            <div className="field">
-              <label className="label" htmlFor="result-observed-at">
-                확인 시각
-              </label>
-              <input
-                id="result-observed-at"
-                name="observedAt"
-                className="input"
-                type="datetime-local"
-                value={draft.observedAt}
-                onChange={(e) => update('observedAt', e.target.value)}
-                aria-describedby="result-observed-at-help"
-              />
-              <p className="help" id="result-observed-at-help">
-                실제로 확인한 시각입니다. 원문 게시일과 다를 수 있습니다.
-              </p>
-            </div>
-          </div>
-
-          <div className="field">
-            <label className="label" htmlFor="result-unknowns">
-              미확인 항목
-            </label>
-            <textarea
-              id="result-unknowns"
-              name="unknowns"
-              className="textarea"
-              value={draft.unknowns}
-              onChange={(e) => update('unknowns', e.target.value)}
-              aria-describedby="result-unknowns-help"
-            />
-            <p className="help" id="result-unknowns-help">
-              확인하지 못한 것은 비워 두지 말고 이곳에 남깁니다.
-            </p>
-          </div>
-
-          <div className="field">
-            <label className="label" htmlFor="result-completion">
-              완료 상태
-            </label>
-            <select
-              id="result-completion"
-              name="completion"
-              className="select"
-              value={draft.completion}
-              onChange={(e) => update('completion', e.target.value as Completion)}
-            >
-              {COMPLETION_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <p className="help">
-              최종 성공 여부는 제출값이 아니라 서버·검증 정책이 결정합니다.
-            </p>
-          </div>
+          )}
 
           <div className="btn-row">
             <button type="submit" className="btn" disabled={draft.title.trim() === '' || draft.body.trim() === ''}>
@@ -1106,6 +1424,21 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           </p>
         </form>
       </section>
+
+      <FailureReportCard
+        task={selectedTask}
+        draft={failure}
+        onChange={updateFailure}
+        onSubmit={() => void handleReportFailure()}
+        canSubmit={canReportFailure}
+        disabledReason={failureReasonText}
+        busy={busy === 'failure'}
+        bindings={bindings}
+        needsToken={role !== 'admin'}
+        hasToken={!!leaseToken}
+        message={failureMessage}
+        requestId={pendingFailureId}
+      />
 
       {role === 'admin' ? (
         <section className="card" aria-labelledby="review-title">
@@ -1277,7 +1610,15 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           </p>
           <div className="btn-row">
             <button type="button" className="btn" onClick={handleEndSession}>
-              세션 종료 (로컬 임시 결과 삭제)
+              로컬 임시 결과 삭제
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleSignOut()}
+              disabled={!client || !session || busy !== null}
+            >
+              {busy === 'logout' ? '로그아웃 중…' : '세션 종료 (로그아웃)'}
             </button>
           </div>
         </section>

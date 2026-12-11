@@ -6,6 +6,7 @@ const NAV_ITEMS = [
   { to: '/', label: '홈', hint: '상태' },
   { to: '/login', label: '로그인', hint: 'Supabase Auth' },
   { to: '/agent', label: 'AI 워커', hint: 'Pull · Claim · Submit' },
+  { to: '/apps', label: '앱·바인딩', hint: '연결·가용 상태' },
 ] as const
 
 /**
@@ -32,7 +33,7 @@ export function AppShell() {
 
         <nav className="nav" aria-label="화면">
           <span className="nav-label" aria-hidden="true">
-            P0 화면
+            운영 화면
           </span>
           {NAV_ITEMS.map((item) => (
             <NavLink key={item.to} to={item.to} className="nav-link" end={item.to === '/'}>
@@ -54,7 +55,7 @@ export function AppShell() {
       <div className="main">
         <header className="topbar">
           <p className="topbar-title">
-            운영센터 <span aria-hidden="true">·</span> P0 부트스트랩
+            운영센터 <span aria-hidden="true">·</span> P3 AI 워커
           </p>
           <span
             className={`badge ${env.configured ? 'badge--ok' : 'badge--muted'}`}
@@ -69,7 +70,7 @@ export function AppShell() {
         </main>
 
         <footer className="footer-note">
-          AURORA P0 · 정적 SPA · 실제 앱 왕복 검증 전에는 “연결됨”으로 표시하지 않습니다.
+          AURORA P3 · 정적 SPA · 실제 앱 왕복 검증 전에는 “연결됨”으로 표시하지 않습니다.
         </footer>
       </div>
     </div>

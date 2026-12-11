@@ -1,0 +1,130 @@
+-- AURORA — app / app_account / binding registration example (MASTER_SPEC §4.2, §9.1)
+--
+-- This is a TEMPLATE. Do not run it as-is; replace every <PLACEHOLDER> first.
+-- Registration is a deliberate, once-per-binding administrator action in the
+-- Supabase SQL Editor, not a UI insert: the `/apps` page only reads and updates
+-- state through the v1 RPCs. The agent entity and the app/account rows must exist
+-- before a binding can point at them.
+--
+-- What this file does NOT do: it does not claim any capability is measured. The
+-- `capabilities` list is a declaration; each code in
+-- docs/APP_CAPABILITY_MATRIX.md stays `not_tested` until evidence exists.
+--
+-- Run once per binding. Re-running is safe for the app/account/binding rows
+-- because each step checks for an existing row first.
+
+do $$
+declare
+  v_agent uuid;
+  v_app uuid;
+  v_account uuid;
+  v_binding uuid;
+begin
+  -- 1. The executor this binding belongs to (role=agent, active).
+  select id
+    into v_agent
+    from app_private.entities
+   where kind = 'agent'
+     and handle = '<AGENT_HANDLE>'
+     and status = 'active';
+
+  if v_agent is null then
+    raise exception 'agent entity with handle % was not found', '<AGENT_HANDLE>';
+  end if;
+
+  -- 2. The app (provider record). meta holds the free-policy source and date.
+  select id
+    into v_app
+    from app_private.entities
+   where kind = 'app'
+     and handle = '<APP_HANDLE>';
+
+  if v_app is null then
+    insert into app_private.entities (kind, name, handle, meta)
+    values (
+      'app',
+      '<APP_NAME>',
+      '<APP_HANDLE>',
+      jsonb_build_object(
+        'provider', '<PROVIDER>',
+        'official_url', '<OFFICIAL_URL>',
+        'free_policy_url', '<FREE_POLICY_URL>',
+        'free_policy_checked_at', '<YYYY-MM-DD>',
+        'connection_mode', 'web_pull',
+        'eos_evidence', null
+      )
+    )
+    returning id into v_app;
+  end if;
+
+  -- 3. The account label inside that app. Never store credentials here.
+  select id
+    into v_account
+    from app_private.entities
+   where kind = 'app_account'
+     and app_id = v_app
+     and name = '<ACCOUNT_LABEL>';
+
+  if v_account is null then
+    insert into app_private.entities (kind, name, app_id, meta)
+    values (
+      'app_account',
+      '<ACCOUNT_LABEL>',
+      v_app,
+      jsonb_build_object(
+        'quota_group', '<QUOTA_GROUP>',
+        'reset_rule', 'unknown',
+        'last_observed_at', null
+      )
+    )
+    returning id into v_account;
+  end if;
+
+  -- 4. The binding: agent × account, with lifecycle, availability and the
+  --    declared capabilities. Start at `candidate` and `unknown`; only evidence
+  --    moves it to `probation`/`active` or to `available_observed`.
+  select id
+    into v_binding
+    from app_private.entities
+   where kind = 'binding'
+     and agent_id = v_agent
+     and app_account_id = v_account;
+
+  if v_binding is null then
+    insert into app_private.entities (
+      kind, name, lifecycle, availability, agent_id, app_id, app_account_id, meta
+    )
+    values (
+      'binding',
+      '<BINDING_NAME>',
+      'candidate',
+      'unknown',
+      v_agent,
+      v_app,
+      v_account,
+      jsonb_build_object(
+        'mode', 'web_pull',
+        'priority', 50,
+        'schedule_evidence', 'unknown',
+        'capabilities', jsonb_build_array('read_public'),
+        'quota_group', '<QUOTA_GROUP>',
+        'registered_by', 'admin',
+        'registered_at', now()
+      )
+    )
+    returning id into v_binding;
+  end if;
+
+  raise notice 'binding ready: % (agent %, account %)', v_binding, v_agent, v_account;
+end;
+$$;
+
+-- Verify (should return one row with lifecycle/availability):
+--   select id, name, lifecycle, availability, agent_id, app_id, app_account_id
+--     from app_private.entities where kind = 'binding' order by created_at desc;
+--
+-- Next steps (administrator):
+--   1. Open /apps, confirm the binding appears for the agent.
+--   2. Run the app's own schedule once and complete the §9.2 matrix checks with
+--      evidence; move lifecycle candidate → probation → active by RPC only.
+--   3. Never store passwords/cookies/tokens in entities.meta or in this file.

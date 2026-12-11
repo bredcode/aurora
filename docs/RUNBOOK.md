@@ -1,9 +1,9 @@
 # RUNBOOK — 운영·장애·복구 절차
 
-대상: AURORA 운영센터. 2026-12-11 기준 **정적 SPA + P1·P2 마이그레이션 코드**가 있습니다. P1 마이그레이션
-2건은 운영 프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), **P2 마이그레이션은 아직
-적용하지 않았습니다**. 스케줄러(Cron)는 아직 등록하지 않았습니다. 아래 절차 중 “미구현”으로 표시된 것은
-지금 실행할 수 없으며, 해당 단계에서 실제 검증 후 이 문서를 갱신합니다.
+대상: AURORA 운영센터. 2026-12-11 기준 **정적 SPA + P1·P2 마이그레이션 코드**가 운영 프로젝트에
+적용되어 있습니다(사용자 확인). 이번 P3 코드(실패 보고·바인딩)는 **아직 운영 DB에 적용하지 않았습니다**.
+스케줄러(Cron)는 아직 등록하지 않았습니다. 아래 절차 중 “미구현”으로 표시된 것은 지금 실행할 수 없으며,
+해당 단계에서 실제 검증 후 이 문서를 갱신합니다.
 
 ## 0. 기본 정보
 
@@ -62,7 +62,10 @@ GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비�
 적용 후 `/agent`에서 admin으로 테스트 업무 생성 → 가져오기 → 제출 1건을 수행하고, `app_private.tasks`·
 `reports`·`events` 행과 `v1_whoami` 응답을 증거로 남깁니다(P0 smoke).
 
-## 2-2. P2 마이그레이션 적용 (승인 후 1회)
+## 2-2. P2 마이그레이션 적용 (2026-12-11 적용됨 · 재구성용 기록)
+
+> 사용자 확인: `20261211180000_p2_lease_idempotency.sql`이 운영 프로젝트에 적용되었습니다. 아래는 새
+> 환경 구성·상태 점검용 기록입니다(에이전트는 운영 DB에 적용하지 않습니다).
 
 `supabase/migrations/20261211180000_p2_lease_idempotency.sql` 한 파일입니다. P1이 적용된 프로젝트에서만
 실행하세요(P1 함수 `v1_claim_task`·`v1_submit_task_result`를 drop 후 같은 이름·기본 인자로 재생성합니다).
@@ -97,6 +100,44 @@ GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비�
    `drop schema app_private cascade;`(모든 업무 데이터 삭제 — 백업 필수). P2 이전으로 되돌리면 `/agent`의
    하트비트·검수 버튼은 `SCHEMA_NOT_DEPLOYED` 사유를 표시합니다.
 
+## 2-2b. P3 마이그레이션 적용 (승인 후 1회)
+
+`supabase/migrations/20261211190000_p3_worker_failure_bindings.sql` 한 파일입니다. P1·P2가 적용된
+프로젝트에서만 실행하세요. 같은 이름의 함수(`v1_claim_task`, `v1_task_state_machine`,
+`app_private.task_transition_allowed` 등)를 재생성하고, `tasks`·`entities`에 컬럼을 추가합니다.
+컬럼 추가는 기존 행을 막지 않지만, 적용 중 `/agent`의 claim은 잠시 실패할 수 있으므로 트래픽이 없을 때
+실행합니다.
+
+1. 사전 확인:
+   ```sql
+   select count(*) from app_private.tasks;      -- 기록
+   select count(*) from app_private.entities;   -- 기록
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- P2: 11개
+   ```
+1. SQL Editor에서 파일 전체 실행 → 오류 없음.
+1. 확인:
+   ```sql
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'tasks'
+      and column_name in ('lease_token','failure_code','failure_reported_at');     -- 3행
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'entities'
+      and column_name in ('lifecycle','availability','agent_id','app_account_id','user_disabled'); -- 5행
+   select conname from pg_constraint where conrelid = 'app_private.tasks'::regclass
+      and conname like 'tasks_status_check';   -- failed 포함
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- 16개
+   ```
+1. PostgREST 스키마 캐시가 새 함수를 모르면 SQL Editor에서 `notify pgrst, 'reload schema';` 실행.
+1. 연기 확인(관리자 계정, 운영 데이터 1건): `/agent`에서 테스트 업무 생성 → 가져오기 → (실패 코드
+   NO_CONTACT로) 실패 보고 → `task.failure_reported` event·보고서 1건·부분 결과 체크포인트 확인. 이어서
+   `/apps`에서 바인딩 1건 상태 변경 → `binding.state_changed` event 확인.
+1. 실패 시: 부분 적용 상태로 재실행하지 말고 오류 문장과 `information_schema` 상태를 기록합니다.
+   되돌림은 P3 객체/컬럼 제거(`drop function public.v1_report_task_failure(...)` 등) 또는 전체
+   `drop schema app_private cascade;`(모든 업무 데이터 삭제 — 백업 필수). P3 이전으로 되돌리면 `/agent`의
+   실패 보고·바인딩 API는 `SCHEMA_NOT_DEPLOYED` 사유를 표시합니다.
+
 ## 2-3. 만료 임대 회수 Cron (승인 후)
 
 `v1_reclaim_expired_leases_scheduler`는 **service_role 전용**이며 end-user JWT가 없는 호출만 받습니다.
@@ -125,6 +166,24 @@ select cron.schedule(
 | 동시 실행 한도 | `select policy_key, data from app_private.policies where kind='limit';` / `select name, meta->'limits' from app_private.entities;` | 기본 1건. 변경은 사용자만 |
 | 체크포인트 | `select id, checkpoint from app_private.tasks where checkpoint <> '{}'::jsonb;` | 64KiB 제한, 비밀 금지 |
 
+## 2-5. 바인딩 등록·상태 운영
+
+등록은 관리자 SQL 1회(`supabase/seed/0002_app_bindings.sql.example`의 `<PLACEHOLDER>`를 채워 실행),
+이후 상태 변경은 `/apps` 또는 RPC로만 합니다.
+
+| 항목 | 확인 | 비고 |
+|---|---|---|
+| 바인딩 목록 | `select id, name, lifecycle, availability, agent_id, app_account_id from app_private.entities where kind='binding' order by name;` | lifecycle과 availability는 별개 |
+| 가용성 관측 | `select name, availability, availability_observed_at, last_contact_at from app_private.entities where kind='binding' order by name;` | `available_observed`는 관측 시점일 뿐 지속 보장 아님 |
+| 한도 소진 | `availability='quota_exhausted_confirmed'` | `QUOTA_CONFIRMED` 보고 또는 관리자 관측으로만 기록 |
+| 비활성/종료 | `lifecycle in ('disabled','eos')` | disabled는 `user_disabled=true`; 재활성은 명시 확인 필요, EOS는 종결 |
+| 상태 변경 감사 | `select * from app_private.events where event_type in ('binding.state_changed','binding.availability_observed') order by created_at desc limit 20;` | 누가·언제·무엇으로 바꿨는지 |
+| 실패 보고 이력 | `select failure_code, failure_reported_at from app_private.tasks where failure_code is not null order by failure_reported_at desc limit 20;` + `task.failure_reported` events | 부분 결과는 `tasks.checkpoint` |
+
+주의: 바인딩이 있는 실행자는 사용 가능한 바인딩이 하나도 없으면 `APP_UNAVAILABLE`/`QUOTA_CONFIRMED`로
+claim이 거절됩니다. 복구는 관리자 관측(`v1_observe_binding_availability`) 또는 상태 변경으로 합니다.
+한도 리셋 시각은 확인 전까지 단정하지 않습니다.
+
 ## 3. 비밀 유출 의심
 
 1. 즉시 **배포 중지**(호스트에서 롤백/일시 정지).
@@ -146,7 +205,7 @@ select cron.schedule(
 
 공식 한도는 변경될 수 있으므로 월 1회 재확인하고 `DECISIONS.md`에 확인일을 남깁니다.
 
-## 5. 실패 코드별 처리 (P2에서 임대·회수·재작업 경로 구현, 나머지는 P4)
+## 5. 실패 코드별 처리 (P3에서 §10.2 코드 분류·전이 구현, 승인/EFFECT 계약은 P4)
 
 | 코드 | 처리 | 금지 |
 |---|---|---|
@@ -158,7 +217,8 @@ select cron.schedule(
 | `INVALID_OUTPUT` | 검증 결과와 함께 제한 재작업 | 프롬프트만 반복 |
 | `APPROVAL_REQUIRED` | `WAITING_APPROVAL`, 실행 금지 | 승인 위조 |
 | `POLICY_BLOCK` / `BLOCKED_COST` | `BLOCKED` | 유료 전환·정책 우회 |
-| `EFFECT_UNKNOWN` | 읽기 전용 확인 전 재실행 금지 | “아마 됐을 것”으로 완료 처리 |
+| `EXTERNAL_EFFECT_UNKNOWN` | `blocked`로 남기고 읽기 전용 확인 전 재실행 금지 | “아마 됐을 것”으로 완료 처리 |
+| `EOS_CONFIRMED` | 바인딩 `lifecycle=eos`·`availability=blocked`, 대체 실행자 등록 | 접속 장애만으로 EOS 단정 |
 | `DB_UNAVAILABLE` | 외부 신규 행동 중지, 부분 결과 보존 | 재시도 폭주 |
 
 기본 재시도 2회, 담당 교체 3회, 하위 깊이 3, 검증 라운드 3, root 실행 예산 80회(정책 설정 가능).
