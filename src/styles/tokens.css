@@ -1,0 +1,87 @@
+/* AURORA design tokens — see docs/DECISIONS.md (design brief 2026-12-11). */
+:root {
+  /* Brand palette (fixed by the design brief) */
+  --aurora-violet: #8a5cff;
+  --nebula-blue: #4da8ff;
+  --aurora-teal: #2ee6c8;
+  --dawn-pink: #ffb3e8;
+  --mist: #f6f8ff;
+
+  /* Derived surfaces */
+  --bg: var(--mist);
+  --bg-elevated: #ffffff;
+  --bg-subtle: #eef1fb;
+  --ink: #0f1230;
+  --ink-soft: #4b5275;
+  --ink-muted: #6f7695;
+  --line: #dfe4f3;
+  --line-strong: #c7cfe8;
+
+  --violet-ink: #5b2fd6;
+  --teal-ink: #0c7f6d;
+  --pink-ink: #a63c86;
+  --blue-ink: #1f5fae;
+  --danger: #c93a4c;
+  --danger-bg: #fdeef0;
+  --ok: #12855f;
+  --ok-bg: #e7f8f1;
+
+  --gradient-aurora: linear-gradient(115deg, var(--aurora-violet) 0%, var(--nebula-blue) 46%, var(--aurora-teal) 100%);
+  --gradient-veil: radial-gradient(60% 60% at 12% 0%, rgba(138, 92, 255, 0.22), transparent 70%),
+    radial-gradient(50% 50% at 92% 6%, rgba(255, 179, 232, 0.28), transparent 70%),
+    radial-gradient(55% 55% at 70% 90%, rgba(46, 230, 200, 0.18), transparent 70%);
+
+  /* Type */
+  --font-sans: 'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, -apple-system,
+    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Shape & depth */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px rgba(15, 18, 48, 0.05), 0 1px 1px rgba(15, 18, 48, 0.03);
+  --shadow-md: 0 12px 32px rgba(38, 33, 95, 0.08);
+  --ring: 0 0 0 3px rgba(138, 92, 255, 0.35);
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --sidebar-width: 252px;
+  --content-max: 1120px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0e21;
+    --bg-elevated: #141935;
+    --bg-subtle: #1b2143;
+    --ink: #eef1ff;
+    --ink-soft: #b9c0e0;
+    --ink-muted: #8f97bd;
+    --line: #262d52;
+    --line-strong: #39416e;
+
+    --violet-ink: #c3adff;
+    --teal-ink: #7ef0dd;
+    --pink-ink: #ffc4ee;
+    --blue-ink: #a6ccff;
+    --danger: #ff8fa0;
+    --danger-bg: #3a1620;
+    --ok: #66e0b6;
+    --ok-bg: #12302a;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 18px 40px rgba(0, 0, 0, 0.45);
+    --gradient-veil: radial-gradient(60% 60% at 8% 0%, rgba(138, 92, 255, 0.28), transparent 70%),
+      radial-gradient(50% 50% at 92% 4%, rgba(255, 179, 232, 0.16), transparent 70%),
+      radial-gradient(55% 55% at 70% 92%, rgba(46, 230, 200, 0.16), transparent 70%);
+  }
+}

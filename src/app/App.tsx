@@ -1,0 +1,21 @@
+import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { AppShell } from './AppShell'
+import { NotFoundPage } from './NotFoundPage'
+import { HomePage } from '../features/home/HomePage'
+import { LoginPage } from '../features/auth/LoginPage'
+import { AgentPage } from '../features/agent/AgentPage'
+
+export function App() {
+  return (
+    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route index element={<HomePage />} />
+          <Route path="login" element={<LoginPage />} />
+          <Route path="agent" element={<AgentPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  )
+}

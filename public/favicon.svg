@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="AURORA">
+  <defs>
+    <linearGradient id="aurora-mark" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#8A5CFF" />
+      <stop offset="0.45" stop-color="#4DA8FF" />
+      <stop offset="1" stop-color="#2EE6C8" />
+    </linearGradient>
+    <linearGradient id="aurora-veil" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFB3E8" stop-opacity="0.9" />
+      <stop offset="1" stop-color="#8A5CFF" stop-opacity="0.2" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#0F1230" />
+  <path d="M12 42c7-1 10-16 19-16 8 0 8 13 21 9" fill="none" stroke="url(#aurora-mark)" stroke-width="6" stroke-linecap="round" />
+  <path d="M13 47c9-2 12-12 20-12 9 0 10 8 18 6" fill="none" stroke="url(#aurora-veil)" stroke-width="3" stroke-linecap="round" opacity="0.7" />
+</svg>

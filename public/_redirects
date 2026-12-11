@@ -1,0 +1,3 @@
+# Cloudflare Pages SPA fallback (also valid for Netlify-style hosts).
+# Deep links such as /agent must load index.html, not a 404.
+/*    /index.html   200
