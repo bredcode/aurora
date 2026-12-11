@@ -12,6 +12,7 @@ beforeAll(async()=>{db=await PGlite.create();await db.exec(`create role anon nol
 afterAll(async()=>{await db?.close()})
 async function rpc(sql:string){const r=await db.query<{r:{ok:boolean;data:{created?:number;id?:string;version?:number}}}>(`select ${sql} as r`);return r.rows[0].r}
 describe('A05 read-only schedule',()=>{it('collapses missed runs and does not duplicate an occurrence',async()=>{
+ for(let i=0;i<22;i++)expect((await rpc("public.v1_save_read_schedule(null,'Future','read only',60,now()+interval '3 days',true,null)")).ok).toBe(true)
  const made=await rpc("public.v1_save_read_schedule(null,'Daily','read only',60,now()-interval '3 hours',true,null)");expect(made.ok).toBe(true)
  expect((await rpc('public.v1_read_schedule_tick(20)')).data.created).toBe(1)
  expect((await rpc('public.v1_read_schedule_tick(20)')).data.created).toBe(0)

@@ -72,7 +72,8 @@ begin
  end if;
  for v_row in select p.* from app_private.policies p where p.policy_key like 'schedule.read.%'
  and p.state='active' and (p.expires_at is null or p.expires_at>now())
- order by p.policy_key limit p_limit for update skip locked
+ and p.data->>'mode'='read_only' and (p.data->>'nextRunAt')::timestamptz<=v_now
+ order by (p.data->>'nextRunAt')::timestamptz,p.policy_key limit p_limit for update skip locked
  loop
    -- Only the latest approved revision may generate a job.
    if not exists(select 1 from app_private.entities e where e.id=v_row.approved_by and e.role='admin' and e.status='active')
@@ -85,11 +86,11 @@ begin
    v_occurrence:=v_due + make_interval(mins=>v_minutes) * floor(extract(epoch from (v_now-v_due))/(v_minutes*60));
    v_next:=v_occurrence+make_interval(mins=>v_minutes);
    if not exists(select 1 from app_private.tasks t where t.payload->>'scheduleId'=v_row.data->>'scheduleId'
-      and t.payload->>'scheduledAt'=v_occurrence::text) then
+      and t.payload->>'scheduledOccurrence'=extract(epoch from v_occurrence)::text) then
      insert into app_private.tasks(title,kind,status,priority,objective,risk,verification_level,payload)
      values(v_row.data->>'title','EXECUTE','open',50,v_row.data->>'objective','LOW',
        (app_private.effective_verification_level('LOW',1,'EXECUTE')->>'level')::smallint,
-       jsonb_build_object('source','read_schedule','scheduleId',v_row.data->>'scheduleId','scheduledAt',v_occurrence::text,
+       jsonb_build_object('source','read_schedule','scheduleId',v_row.data->>'scheduleId','scheduledAt',to_char(v_occurrence at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'scheduledOccurrence',extract(epoch from v_occurrence)::text,
        'constraints',jsonb_build_array('읽기 전용','결제·게시·신청·거래 금지'),'allowed_actions',jsonb_build_array('read_public')))
      returning id into v_task;
      insert into app_private.events(actor_entity_id,event_type,target_type,target_id,payload)
