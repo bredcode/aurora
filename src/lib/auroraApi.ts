@@ -62,6 +62,75 @@ export interface TaskSummary {
   checkpoint?: Record<string, unknown> | null
   checkpointSavedAt?: string | null
   finishedAt?: string | null
+  /** Last failure reported by the lease owner (§10.2). Cleared by a submit. */
+  failureCode?: string | null
+  failureReportedAt?: string | null
+  /**
+   * Opaque lease id, present only in claim / heartbeat / review answers. It is
+   * required to report a failure and must never be rendered or copied (§6.2).
+   */
+  leaseToken?: string | null
+}
+
+/** §9.3 binding state as returned by v1_list_my_bindings / v1_list_bindings. */
+export interface BindingSummary {
+  id: string
+  name: string
+  lifecycle: string | null
+  availability: string
+  availabilityObservedAt: string | null
+  lastContactAt: string | null
+  agentId: string | null
+  agentName: string | null
+  appId: string | null
+  appName: string | null
+  appAccountId: string | null
+  accountLabel: string | null
+  mode: string | null
+  priority: number | null
+  scheduleEvidence: string | null
+  capabilities: string[]
+  quotaGroup: string | null
+  userDisabled: boolean
+  entityStatus: string
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface BindingVocabulary {
+  lifecycle: string[]
+  availability: string[]
+  terminalLifecycle: string[]
+}
+
+export interface BindingListData {
+  bindings: BindingSummary[]
+  count: number
+  /** Present on v1_list_my_bindings. */
+  agentId?: string
+  vocabulary: BindingVocabulary
+}
+
+export interface BindingUpdateData {
+  binding: BindingSummary
+  fromLifecycle: string | null
+  toLifecycle: string | null
+  fromAvailability: string
+  toAvailability: string
+}
+
+export interface FailureReportData {
+  task: TaskSummary
+  reportId: string
+  failureCode: string
+  disposition: 'blocked' | 'retry' | (string & {})
+  fromStatus: string
+  toStatus: string
+  attemptCount: number
+  retryLimit: number
+  partialKept: boolean
+  binding: BindingSummary | null
 }
 
 export interface TaskListData {
@@ -156,6 +225,33 @@ export interface CancelInput {
   taskId: string
   reason?: string | null
   requestId?: string | null
+}
+
+export interface ReportFailureInput {
+  taskId: string
+  leaseToken: string | null
+  failureCode: string
+  reason: string
+  partialOutcome?: Record<string, unknown> | null
+  requestId?: string | null
+  expectedVersion?: number | null
+  bindingId?: string | null
+}
+
+export interface BindingFilter {
+  lifecycle?: string | null
+  availability?: string | null
+  limit?: number
+}
+
+export interface BindingUpdateInput {
+  bindingId: string
+  lifecycle?: string | null
+  availability?: string | null
+  reason?: string | null
+  requestId?: string | null
+  expectedVersion?: number | null
+  confirmUserReenable?: boolean
 }
 
 const SCHEMA_NOT_DEPLOYED_MESSAGE =
@@ -287,6 +383,53 @@ export const auroraApi = {
 
   taskStateMachine: (client: RpcClient) =>
     callAurora<TaskStateMachineData>(client, 'v1_task_state_machine'),
+
+  reportTaskFailure: (client: RpcClient, input: ReportFailureInput) =>
+    callAurora<FailureReportData>(client, 'v1_report_task_failure', {
+      p_task_id: input.taskId,
+      p_lease_token: input.leaseToken,
+      p_failure_code: input.failureCode,
+      p_reason: input.reason,
+      p_partial_outcome: input.partialOutcome ?? {},
+      p_request_id: input.requestId ?? null,
+      p_expected_version: input.expectedVersion ?? null,
+      p_binding_id: input.bindingId ?? null,
+    }),
+
+  listMyBindings: (client: RpcClient, filter: Pick<BindingFilter, 'lifecycle' | 'limit'> = {}) =>
+    callAurora<BindingListData>(client, 'v1_list_my_bindings', {
+      p_lifecycle: filter.lifecycle ?? null,
+      p_limit: filter.limit ?? 25,
+    }),
+
+  listBindings: (client: RpcClient, filter: BindingFilter = {}) =>
+    callAurora<BindingListData>(client, 'v1_list_bindings', {
+      p_lifecycle: filter.lifecycle ?? null,
+      p_availability: filter.availability ?? null,
+      p_limit: filter.limit ?? 25,
+    }),
+
+  updateBindingState: (client: RpcClient, input: BindingUpdateInput) =>
+    callAurora<BindingUpdateData>(client, 'v1_update_binding_state', {
+      p_binding_id: input.bindingId,
+      p_lifecycle: input.lifecycle ?? null,
+      p_availability: input.availability ?? null,
+      p_reason: input.reason ?? null,
+      p_request_id: input.requestId ?? null,
+      p_expected_version: input.expectedVersion ?? null,
+      p_confirm_user_reenable: input.confirmUserReenable ?? false,
+    }),
+
+  observeBindingAvailability: (
+    client: RpcClient,
+    input: { bindingId: string; availability: string; note?: string | null; requestId?: string | null },
+  ) =>
+    callAurora<{ binding: BindingSummary }>(client, 'v1_observe_binding_availability', {
+      p_binding_id: input.bindingId,
+      p_availability: input.availability,
+      p_note: input.note ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
 
   createSmokeTask: (client: RpcClient, title: string, payload: Record<string, unknown> = {}) =>
     callAurora<CreateSmokeTaskData>(client, 'v1_create_smoke_task', {

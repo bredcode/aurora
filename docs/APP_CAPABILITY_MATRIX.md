@@ -3,6 +3,11 @@
 > **현재 상태: 전 항목 `not_tested`.** 이 문서는 “무엇을 확인해야 하는지”를 고정한 초안이며, 어떤 앱도 실제 연결이 검증되었다는 뜻이 아닙니다.
 > 판정 값은 `verified` · `failed` · `unsupported` · `not_tested` 네 가지뿐입니다. 증거 없이 `verified`로 바꾸지 않습니다.
 
+> P3에서 앱·계정·바인딩 레코드(`entities` kind=app/app_account/binding), lifecycle·availability 분리,
+> `/apps` 조회·상태 변경, 실패 코드 관측(`QUOTA_CONFIRMED`→`quota_exhausted_confirmed` 등)까지 **경로**가
+> 생겼습니다. 그러나 실제 앱을 등록해 예약→접속→claim→submit을 수행한 적은 없으므로 모든 판정은 여전히
+> `not_tested`입니다. 등록 절차는 `supabase/seed/0002_app_bindings.sql.example`, 운영은 RUNBOOK 2-5.
+
 ## 외부 AI 실행 방식 (고정)
 
 AURORA는 외부 AI(피클·GPT·Gemini 등)를 **API/MCP/원격 실행 서버로 호출하지 않습니다.**

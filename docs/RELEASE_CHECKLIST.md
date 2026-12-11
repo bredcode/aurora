@@ -2,9 +2,9 @@
 
 출시(정식 릴리스) 전 점검표. **체크는 증거가 있을 때만** 합니다. 각 항목 옆에 증거 위치를 적습니다.
 
-> 2026-12-11 현재: P1 마이그레이션은 운영 프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인),
-> P2 실행 코어(임대·멱등·상태 전이·검수)가 PR #3으로 올라와 있습니다. UNIT·MOCK 71건 · INTEGRATION
-> 49건이 통과합니다. **P2 마이그레이션은 아직 운영 DB에 적용하지 않았습니다**(승인 후 사용자 수행).
+> 2026-12-11 현재: P1·P2 마이그레이션이 운영 프로젝트에 적용되어 있습니다(사용자 확인). P3(AI 워커 실패
+> 보고·바인딩 상태·/apps)가 PR #4로 올라와 있고 UNIT·MOCK 99건 · INTEGRATION 70건이 통과합니다.
+> **P3 마이그레이션은 아직 운영 DB에 적용하지 않았습니다**(승인 후 사용자 수행, RUNBOOK 2-2b).
 
 ## P0 — 실제 연결 확인
 
@@ -40,7 +40,7 @@
 - [x] 멱등 제출(같은 request → 결과 1건) — `p_request_id` + `idempotency_keys` (INTEGRATION)
 - [x] 동시 실행·quota group 한도 — 정책·entity meta (INTEGRATION)
 - [x] 관리자 완료/재작업/차단/재개/취소 — `v1_review_task`·`v1_cancel_task` (INTEGRATION)
-- [ ] P2 마이그레이션 운영 프로젝트 적용(승인 후 사용자) 및 적용 후 확인 — RUNBOOK 2-2
+- [x] P2 마이그레이션 운영 프로젝트 적용 — 2026-12-11(사용자 확인)
 - [ ] 만료 회수 Cron 등록 — RUNBOOK 2-3
 - [ ] `prepare_effect`/`commit_effect_receipt` 중복 외부 행동 방지 (P4 효과 계약)
 - [ ] 긴급 정지(`v1_emergency_stop`)
@@ -48,11 +48,15 @@
 
 ## P3 — AI 워커 UI·연결
 
-- [ ] `/agent`가 실제 P2 RPC에 연결됨(가짜 성공 표시 없음) — 코드·MOCK 13건 완료, P2 DB 적용 전이라 미완료
-- [x] 접근성: 모든 버튼 고유 이름, 모든 입력 label, 키보드만으로 완결 — `agentFlow`·`pages` 테스트(로컬)
-- [x] JSON 미지원 앱용 최소 폼(제목·내용·URL·날짜·미확인·상태)
-- [ ] 새로고침 시 기존 임대 복원 — `v1_claim_task` 재접속은 서버에 있으나 화면 복원은 P3
-- [ ] 앱별 예약 실측(T21·T22) 및 반복 지침 배포
+- [x] `/agent`가 실제 P2 RPC에 연결됨(가짜 성공 표시 없음) — 코드·MOCK, P2 운영 적용 완료
+- [x] 접근성: 모든 버튼 고유 이름, 모든 입력 label, 키보드만으로 완결 — `agentFlow`·`agentP3`·`appsPage`·`pages` 테스트
+- [x] JSON 미지원 앱용 최소 폼(제목·내용·URL·날짜·미확인·상태) + 일반 필드 ↔ JSON/요약 전환·Markdown 복사
+- [x] 실패/부분 결과 보고(`v1_report_task_failure`)와 §10.2 코드 분류 — INTEGRATION·MOCK
+- [x] 새로고침 시 기존 임대 자동 복원 — `v1_claim_task` 재접속 + 화면 1회 복원(MOCK)
+- [x] §9.4 반복 지침 표준·짧은 버전 원클릭 복사 — `/agent`
+- [x] `/apps` 바인딩 관제(lifecycle/availability·관측 시각·admin 상태 변경) — MOCK
+- [ ] P3 마이그레이션 운영 프로젝트 적용(승인 후 사용자) 및 적용 후 확인 — RUNBOOK 2-2b
+- [ ] 앱·계정·바인딩 실제 등록(`0002_app_bindings.sql.example`) 및 앱별 예약 실측(T21·T22)
 - [ ] 미지원 앱은 `manual_only`/`unsupported`로 표시
 
 ## P4 — 기획·협업·검증

@@ -247,6 +247,46 @@
 - **검증**: INTEGRATION — 완료/재작업/차단/재개/취소 전이와 event, agent `FORBIDDEN`, 잘못된 결정 `VALIDATION_ERROR`, 종결 후 재취소 `CONFLICT`. UNIT(MOCK) — 검수 카드 노출·호출 인자, 만료 시 제출 잠금, 같은 내용 재제출 시 같은 `p_request_id`.
 - **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · REAL-APP 미검증
 
+## D-031 실패·부분 결과 보고 RPC와 `failed` 상태
+
+- **결정**: `v1_report_task_failure(p_task_id, p_lease_token, p_failure_code, p_reason, p_partial_outcome, p_request_id, p_expected_version, p_binding_id)`를 추가하고, `tasks.status`에 **`failed`**를 더했다(그래프: `claimed → failed`, 종결). `app_private.failure_disposition(code)`가 §10.2 코드를 **blocked**(QUOTA_CONFIRMED·AUTH_REQUIRED·APPROVAL_REQUIRED·POLICY_BLOCK·BLOCKED_COST·EXTERNAL_EFFECT_UNKNOWN·EOS_CONFIRMED)와 **retry**(NO_CONTACT·LEASE_TIMEOUT·TRANSIENT_NETWORK·CAPABILITY_MISMATCH·INVALID_OUTPUT·MISSING_INPUT·DB_UNAVAILABLE)로 나누고, retry는 `attempt_count < 1 + limit.task_retry_attempts(기본 2)`이면 `open`, 예산을 넘으면 `failed`로 보낸다. 보고는 `reports`(kind=`result`, body `aurora.task-failure.v1`) 1건과 `task.failure_reported` event를 남기고, 부분 결과는 `tasks.checkpoint`(≤64KiB)에 병합해 다음 실행자가 이어받게 한다. 실패 시 임대·배정은 해제한다.
+- **이유**: MASTER_SPEC §10.2 “원인별 처리”, §5.1 FAILED 종결, §5.4 응답 없음은 한도 소진으로 단정하지 않음. P2에는 실패를 서버에 남길 경로가 없어 워커가 실패를 조용히 버리거나 거짓 성공을 제출할 수밖에 없었다.
+- **영향**: `failed`는 종결이라 수동 재개는 새 작업으로 연결한다(review reopen 대상 아님). `EXTERNAL_EFFECT_UNKNOWN`은 별도 상태 대신 `blocked` + `failure_code`로 남겨 읽기 전용 확인 전 재실행을 막는다. `v1_task_state_machine()`이 `failed`를 포함한 그래프를 노출하고, 기존 화면·테스트의 상태 목록을 함께 갱신했다.
+- **검증**: INTEGRATION — POLICY_BLOCK→blocked(보고서·event·lease 해제), MISSING_INPUT→open(체크포인트·보고서 보존, 다른 실행자가 이어받음), TRANSIENT_NETWORK 3회차→failed(종결, claim·cancel 거절), ALREADY_SUBMITTED/TASK_TERMINAL 거절, 미지 코드·빈 사유 VALIDATION, 같은 request_id 재전송 보고서 1건.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS(PGlite) · 운영 DB 미적용
+
+## D-032 임대 토큰 소유권 검증
+
+- **결정**: `tasks.lease_token uuid`을 추가하고 `tasks_lease_bookkeeping` BEFORE UPDATE 트리거가 `claimed` 진입 시 발급, `claimed`를 벗어날 때 소거, 성공 제출 시 `failure_code`를 비운다. `v1_report_task_failure`는 비-admin에게 토큰을 필수로 요구하고(`LEASE_TOKEN_REQUIRED`), 토큰이 다르면 `LEASE_TOKEN_MISMATCH`로 거절한다. 토큰은 claim·heartbeat·review 응답의 `task.leaseToken`에만 실리고 목록·화면·복사문에는 넣지 않는다.
+- **이유**: §6.2 “lease_token은 별도 인증 응답/메모리로 취급, 업무 내용 복사 텍스트에 포함하지 않음”, §5.1 “만료·회수된 임대의 늦은 결과는 공식 결과를 덮어쓰지 못함”. 회수 후 같은 실행자가 다시 가져가면 이전 토큰이 죽은 임대임을 구분해야 한다.
+- **영향**: claim/submit/heartbeat 구현을 다시 쓰지 않고 트리거로 일관성을 유지한다. 관리자는 토큰 없이 대리 보고할 수 있지만(기존 admin override와 동일), 토큰을 주면 항상 검증한다. 화면 새로고침 시 `v1_claim_task` 재접속 응답으로 같은 토큰을 복원한다.
+- **검증**: INTEGRATION — claim 발급/목록 미노출/제출 시 소거, 재접속 동일 토큰, 회수 후 비소유자 `FORBIDDEN`, 같은 실행자 재선점 후 옛 토큰 `LEASE_TOKEN_MISMATCH`, 관리자 토큰 없는 보고. UNIT — 복원된 토큰이 실패 보고 인자로 전달되고 문서 어디에도 렌더되지 않음.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
+## D-033 앱·계정·바인딩 상태 모델과 가용성 게이트
+
+- **결정**: `entities`에 `lifecycle`(`candidate|probation|active|reserve|disabled|eos`), `availability`(`unknown|available_observed|busy|waiting|quota_exhausted_confirmed|connection_error_confirmed|stale|blocked`), `availability_observed_at`, `last_contact_at`, `agent_id`, `app_id`, `app_account_id`, `user_disabled`를 추가하고 `kind='binding'` 행에 shape 제약과 `(agent_id, app_account_id)` 부분 unique 인덱스를 둔다. 조회는 `v1_list_my_bindings`(본인), `v1_list_bindings`(admin), 변경은 `v1_update_binding_state`(admin), 관측은 `v1_observe_binding_availability`(소유 실행자·admin)만 허용한다. `user_disabled=true`인 바인딩은 `p_confirm_user_reenable=true` 없이는 다시 켜지지 않고, `eos`는 종결이다. 등록은 `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL)로 한다.
+- **이유**: §9.3 생애주기와 현재 가용 상태 분리, “사용자가 disabled한 바인딩은 자동 활성화하지 않는다”, §11 최소 권한·알림 아닌 서버 판정. P2에는 바인딩 레코드가 없어 “어떤 앱이 어떤 계정으로 연결되었나”를 화면이 답할 수 없었다.
+- **영향**: `v1_claim_task`가 `binding_claim_guard`를 먼저 호출해, 바인딩이 있는 실행자는 사용 가능한 바인딩이 없으면 `APP_UNAVAILABLE`/`QUOTA_CONFIRMED`로 거절된다. 바인딩이 없는 계정(기존 P1/P2 fixture·admin smoke)은 기존 동작 그대로다. 앱 UI는 표를 직접 쓰지 않는다.
+- **검증**: INTEGRATION — 내/전체 목록 범위, lifecycle·availability 필터·검증, admin 전용 `FORBIDDEN`, 비활성→claim 거절→명시 재활성, EOS 종결·부활 거절, 버전 불일치, 남의 바인딩 관측 거절, 한도 소진/연결 오류/EOS가 claim을 막고 관측 시각을 남김.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용 · 실제 앱 등록·실측 미착수
+
+## D-034 `/agent` P3 화면과 `/apps`
+
+- **결정**: `/agent`에 ① §9.4 표준·짧은 반복 지침 원클릭 복사, ② 연결된 바인딩과 lifecycle/availability 표시, ③ 일반 필드 ↔ JSON/요약 미리보기 전환과 결과 Markdown·업무 Markdown 복사, ④ 실패/부분 결과 보고 폼(§10.2 코드 선택·사유·일반 필드 부분 결과·중복 방지 request_id), ⑤ 새로고침 시 임대 자동 복원(1회), ⑥ 다음 업무 가져오기와 세션 종료(로그아웃)를 추가했다. `/apps`는 내 바인딩·(admin) 전체 바인딩·상태 변경·실측 체크리스트를 보여 준다. 복사는 `navigator.clipboard` 실패 시 textarea 폴백을 쓰고, 실패하면 “복사하지 못했습니다”를 표시한다. 결과 초안의 저장 범위 표시와 기존 격리는 그대로다.
+- **이유**: §12.2 “새로고침하면 기존 임대 복원”, “JSON 미지원 앱은 일반 필드로”, “Markdown 복사 버튼 제공”, “인증 토큰을 텍스트로 표시하지 않음”, §12.1 `/apps` 요구.
+- **영향**: 토큰은 화면에 “있음/없음”으로만 표시한다. 실패 보고는 임대 토큰이 있어야 활성화되고(관리자 예외), 실패하면 서버 메시지를 그대로 보여 준다. 로그아웃은 그 계정의 브라우저 초안을 지운다(서버 임대는 서버 규칙대로 남음). 자동 복원은 최초 로드 1회만 수행해 직접 가져온 임대를 다시 announce하지 않는다.
+- **검증**: UNIT(MOCK) — 지침 복사, 바인딩·토큰 표시, 실패 보고 인자·토큰 비노출, 필드↔JSON 전환·Markdown/JSON 복사, 업무 목표·제약·Markdown, 로그아웃·초안 삭제, 토큰 없음 잠금, 복사 실패 표시. `/apps` — 목록·체크리스트, 상태 변경 인자(version·confirm), 사용자 비활성 확인 요구, 비-admin 숨김.
+- **상태**: 구현 결정(위임 범위) · UNIT_PASS(MOCK) · REAL-APP 미검증
+
+## D-035 재시도 예산과 EOS 처리
+
+- **결정**: 재시도 상한은 `policies('limit.task_retry_attempts')`(기본 2)로 두고 `attempt_count >= 1 + 상한`이면 `failed`로 종결한다. 실패 코드가 `EOS_CONFIRMED`이고 바인딩이 지정되면 그 바인딩의 `lifecycle`을 `eos`, `availability`를 `blocked`로 바꾸고 `binding.availability_observed` event를 남긴다. QUOTA_CONFIRMED·AUTH_REQUIRED는 lifecycle을 바꾸지 않고 availability만 관측값으로 기록한다.
+- **이유**: §10.2 기본 재시도 2회·무한 루프 금지, §9.3 EOS는 공식 증거가 있을 때만·접속 장애와 구분. 연결 실패만으로 사용자의 바인딩을 자동 비활성화하면 복구 가능한 상태를 사람이 모르게 잃는다.
+- **영향**: 재시도 예산은 정책 행으로만 늘릴 수 있고 실행자는 바꾸지 못한다. EOS로 종결된 바인딩은 새로 등록해야 하며, 관리자도 되살릴 수 없다(명시적 거절).
+- **검증**: INTEGRATION — 3번째 실패에서 `failed`·`finished_at`, 정책 기본 2, EOS lifecycle/availability·부활 거절, QUOTA/AUTH에서 lifecycle 불변.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
@@ -259,7 +299,9 @@
 | 실제 앱 실측 일정 | 앱별 예약 확인·로그인 협조 | P0 게이트(1개 앱 왕복) |
 | 기획 담당 | 이명박 외 대체 기획 AI 지정 여부 | 부재 시 PLAN 대기 |
 | `event-entries` 이관 착수 | P8 일정과 방식 | 기존 운영 중단 금지 |
-| 마이그레이션 실제 적용 | ~~P1 2개 파일~~ **적용됨(2026-12-11 사용자 확인)** / P2 `20261211180000_p2_lease_idempotency.sql`은 승인 후 적용 | P2 적용 전에는 하트비트·회수·멱등·검수 RPC가 실제 서버에 없다. 절차는 RUNBOOK 2-2 |
+| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql`은 승인 후 적용 | P3 적용 전에는 실패 보고·바인딩 RPC가 실제 서버에 없고 `/agent`가 SCHEMA_NOT_DEPLOYED를 표시한다. 절차는 RUNBOOK 2-2b |
+| 앱·계정·바인딩 등록 | 실제 앱/계정 label·quota group·capability 확정 후 `0002_app_bindings.sql.example` 실행 | 등록은 관리자 SQL 1회. 이후 `/apps`에서 상태만 변경 |
+| P3 재시도 예산 | 기본 2회 유지 vs 정책으로 증설 | `limit.task_retry_attempts`. 변경은 사용자 |
 | 만료 임대 회수 Cron | Supabase Cron 등록 승인(5분 간격) | `v1_reclaim_expired_leases_scheduler`는 service_role 전용. RUNBOOK 2-3 |
 | P2 동시 실행 기본값 | 에이전트당 1건 유지 vs 정책으로 증설 | 기본 1. 병렬 실행이 필요하면 `limit.agent_concurrent_claims` 값을 사용자가 정한다 |
 | 에이전트 Auth 계정 | 에이전트별 Auth 계정 생성·entities 연결 여부(1계정 공유 vs 분리) | P0 smoke는 admin 계정만으로 가능. 실앱 왕복 때 분리 권장 |

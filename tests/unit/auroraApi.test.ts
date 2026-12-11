@@ -191,3 +191,104 @@ describe('auroraApi call shapes', () => {
     })
   })
 })
+
+describe('P3 RPC call shapes', () => {
+  it('sends the failure report with the lease token and optional binding', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: OK_ENVELOPE, error: null })
+    const client = { rpc } as unknown as RpcClient
+
+    await auroraApi.reportTaskFailure(client, {
+      taskId: 'task-1',
+      leaseToken: 'lease-1',
+      failureCode: 'QUOTA_CONFIRMED',
+      reason: '무료 한도 0',
+      partialOutcome: { schema: 'aurora.task-failure.v1', summary: '확인 2건' },
+      requestId: 'req-3',
+      expectedVersion: 7,
+      bindingId: 'binding-1',
+    })
+
+    expect(rpc).toHaveBeenCalledWith('v1_report_task_failure', {
+      p_task_id: 'task-1',
+      p_lease_token: 'lease-1',
+      p_failure_code: 'QUOTA_CONFIRMED',
+      p_reason: '무료 한도 0',
+      p_partial_outcome: { schema: 'aurora.task-failure.v1', summary: '확인 2건' },
+      p_request_id: 'req-3',
+      p_expected_version: 7,
+      p_binding_id: 'binding-1',
+    })
+  })
+
+  it('defaults the failure report arguments the SQL can accept', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: OK_ENVELOPE, error: null })
+    const client = { rpc } as unknown as RpcClient
+
+    await auroraApi.reportTaskFailure(client, {
+      taskId: 'task-1',
+      leaseToken: null,
+      failureCode: 'NO_CONTACT',
+      reason: '응답 없음',
+    })
+
+    expect(rpc).toHaveBeenCalledWith('v1_report_task_failure', {
+      p_task_id: 'task-1',
+      p_lease_token: null,
+      p_failure_code: 'NO_CONTACT',
+      p_reason: '응답 없음',
+      p_partial_outcome: {},
+      p_request_id: null,
+      p_expected_version: null,
+      p_binding_id: null,
+    })
+  })
+
+  it('sends the binding reads and the admin state change with the SQL argument names', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: OK_ENVELOPE, error: null })
+    const client = { rpc } as unknown as RpcClient
+
+    await auroraApi.listMyBindings(client)
+    await auroraApi.listBindings(client, { lifecycle: 'disabled', availability: 'blocked', limit: 10 })
+    await auroraApi.updateBindingState(client, {
+      bindingId: 'binding-1',
+      lifecycle: 'disabled',
+      reason: '사용자 요청',
+      requestId: 'req-4',
+      expectedVersion: 3,
+      confirmUserReenable: true,
+    })
+    await auroraApi.observeBindingAvailability(client, {
+      bindingId: 'binding-1',
+      availability: 'available_observed',
+      note: '접속 확인',
+    })
+
+    expect(rpc.mock.calls.map((call) => call[0])).toEqual([
+      'v1_list_my_bindings',
+      'v1_list_bindings',
+      'v1_update_binding_state',
+      'v1_observe_binding_availability',
+    ])
+    expect(rpc.mock.calls[0][1]).toEqual({ p_lifecycle: null, p_limit: 25 })
+    expect(rpc.mock.calls[1][1]).toEqual({
+      p_lifecycle: 'disabled',
+      p_availability: 'blocked',
+      p_limit: 10,
+    })
+    expect(rpc.mock.calls[2][1]).toEqual({
+      p_binding_id: 'binding-1',
+      p_lifecycle: 'disabled',
+      p_availability: null,
+      p_reason: '사용자 요청',
+      p_request_id: 'req-4',
+      p_expected_version: 3,
+      p_confirm_user_reenable: true,
+    })
+    expect(rpc.mock.calls[3][1]).toEqual({
+      p_binding_id: 'binding-1',
+      p_availability: 'available_observed',
+      p_note: '접속 확인',
+      p_request_id: null,
+    })
+  })
+})

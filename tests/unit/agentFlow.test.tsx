@@ -28,7 +28,7 @@ vi.mock('../../src/lib/env', async (importOriginal) => {
 vi.mock('../../src/lib/supabase', () => ({ getSupabaseClient: supabaseMock.getSupabaseClient }))
 
 import { AgentPage } from '../../src/features/agent/AgentPage'
-import type { TaskSummary } from '../../src/lib/auroraApi'
+import type { BindingSummary, TaskSummary } from '../../src/lib/auroraApi'
 
 function renderPage() {
   return render(
@@ -80,6 +80,7 @@ const TASK_CLAIMED: TaskSummary = {
 interface ServerState {
   task: TaskSummary
   entityRole: string
+  bindings?: BindingSummary[]
 }
 
 function setupClient(
@@ -128,6 +129,20 @@ function setupClient(
           }
         case 'v1_list_agent_tasks':
           return { data: envelope({ tasks: [state.task], count: 1 }), error: null }
+        case 'v1_list_my_bindings':
+          return {
+            data: envelope({
+              bindings: state.bindings ?? [],
+              count: (state.bindings ?? []).length,
+              agentId: 'entity-agent',
+              vocabulary: {
+                lifecycle: ['candidate', 'probation', 'active', 'reserve', 'disabled', 'eos'],
+                availability: ['unknown', 'available_observed'],
+                terminalLifecycle: ['eos'],
+              },
+            }),
+            error: null,
+          }
         case 'v1_claim_task':
           if (args.p_task_id !== state.task.id) {
             return {
@@ -262,6 +277,7 @@ describe('/agent against the mocked v1 RPCs', () => {
     expect(client.rpc.mock.calls.map((call: unknown[]) => call[0])).toEqual([
       'v1_whoami',
       'v1_list_agent_tasks',
+      'v1_list_my_bindings',
     ])
   })
 
