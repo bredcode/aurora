@@ -5539,6 +5539,8 @@ const MATCH_FIELDS = (overrides: Partial<Record<'title' | 'url' | 'deadline' | '
   { field: 'deadline', legacy: overrides.deadline ?? '2026-12-20', aurora: overrides.deadline ?? '2026-12-20' },
   { field: 'category', legacy: overrides.category ?? '체험단·응모', aurora: overrides.category ?? '체험단·응모' },
   { field: 'status', legacy: overrides.status ?? '신청완료', aurora: overrides.status ?? '신청완료' },
+  { field: 'owner', legacy: '', aurora: '' },
+  { field: 'result', legacy: '', aurora: '' },
 ]
 
 async function firstItemId(batchKey = 'event-entries-20261212'): Promise<string> {
@@ -5714,8 +5716,8 @@ describe('P8 shadow comparison', () => {
     const result = await compareFirstItem()
     expect(result.ok).toBe(true)
     expect(result.data.comparison.result).toBe('match')
-    expect(result.data.comparison.fieldsCompared).toBe(5)
-    expect(result.data.comparison.fieldsMatched).toBe(5)
+    expect(result.data.comparison.fieldsCompared).toBe(7)
+    expect(result.data.comparison.fieldsMatched).toBe(7)
     expect(result.data.item.stage).toBe('shadow_compared')
     expect(result.data.item.canApprove).toBe(true)
 
@@ -5730,7 +5732,7 @@ describe('P8 shadow comparison', () => {
     await importLegacy([legacyRow()])
 
     const result = await compareFirstItem([
-      ...MATCH_FIELDS(),
+      ...MATCH_FIELDS().filter(f => !['deadline','status'].includes(f.field)),
       { field: 'deadline', legacy: '2026-12-20', aurora: '2026-12-21' },
       { field: 'status', legacy: '신청완료', aurora: '예약' },
     ])
@@ -5804,6 +5806,17 @@ describe('P8 shadow comparison', () => {
       `gen_random_uuid(), '[{"field":"title","legacy":"a","aurora":"a"}]'::jsonb`,
     )
     expect(missingItem.code).toBe('NOT_FOUND')
+  })
+})
+
+describe('A10 complete comparison gate', () => {
+  it('refuses matching partial fields, duplicate fields, and missing values', async () => {
+    await importLegacy([legacyRow()])
+    expect((await compareFirstItem(MATCH_FIELDS().slice(0,1))).ok).toBe(false)
+    expect((await compareFirstItem([...MATCH_FIELDS(),MATCH_FIELDS()[0]])).ok).toBe(false)
+    const id=await firstItemId()
+    expect((await call('admin','public.v1_record_shadow_comparison',`'${id}', '[{"field":"title","legacy":"x"}]'::jsonb`)).ok).toBe(false)
+    expect((await approveFirstItem()).ok).toBe(false)
   })
 })
 
