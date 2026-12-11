@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: lint · typecheck · test · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+
+      - name: Install (clean, lockfile)
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+
+      # Guard 1: the spec is the contract — it must match the reviewed original.
+      # Changing MASTER_SPEC.md requires user approval and updating this hash in the same PR.
+      - name: Verify MASTER_SPEC integrity
+        run: |
+          expected="8900b0a8010cc18dd1c72ca4fffd7b637b7040bcb16b49277f77bd2398e7893d"
+          actual="$(sha256sum MASTER_SPEC.md | cut -d' ' -f1)"
+          if [ "$expected" != "$actual" ]; then
+            echo "MASTER_SPEC.md has changed (expected $expected, got $actual)."
+            echo "Spec changes need user approval — see AGENTS.md §6."
+            exit 1
+          fi
+
+      # Guard 2: no server-side secret may ever reach the static bundle.
+      # The scanner lives in scripts/check-dist-secrets.mjs so local runs and CI
+      # use exactly the same rules (and it never prints matched values).
+      - name: Scan build output for secrets
+        run: |
+          npm run scan:dist
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo ".env is tracked by git. Remove it and use .env.example."
+            exit 1
+          fi
+
+      - name: Upload dist artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 7
+          if-no-files-found: error
