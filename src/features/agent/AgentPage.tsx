@@ -519,7 +519,9 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   async function handleReclaim() {
     if (!client) return
 
-    const key = `reclaim:${new Date().toISOString().slice(0, 13)}`
+    // Reclaim is naturally idempotent (already-open work no longer matches); a
+    // per-click id keeps a failed attempt from replaying an old answer.
+    const key = `reclaim:${Date.now()}`
     setBusy('reclaim')
     setActionError(null)
     setActionMessage(null)
