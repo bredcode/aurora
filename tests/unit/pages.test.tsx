@@ -32,15 +32,15 @@ describe('P0 pages', () => {
     expect(screen.getByRole('link', { name: 'AI 워커 화면 열기' })).toHaveAttribute('href', '/agent')
   })
 
-  it('home reports CI as not configured instead of green', () => {
+  it('home reports CI as configured and cites the run that proves it', () => {
     render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <HomePage />
       </MemoryRouter>,
     )
-    expect(screen.getByText('미구성 (workflows 권한 대기)')).toBeInTheDocument()
-    expect(screen.queryByText('구성됨')).not.toBeInTheDocument()
-    expect(screen.getByText(/Actions 실행은/)).toBeInTheDocument()
+    expect(screen.getByText('구성됨')).toBeInTheDocument()
+    expect(screen.getByText(/48747884471/)).toBeInTheDocument()
+    expect(screen.queryByText('미구성 (workflows 권한 대기)')).not.toBeInTheDocument()
   })
 
   it('agent page labels every field and keeps server actions disabled in P0', () => {

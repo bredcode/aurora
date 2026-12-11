@@ -110,7 +110,7 @@
 - **이유**: 테스트 실패를 우회하지 못하게 하고, 스펙 원문 변조·비밀 유입을 PR 단계에서 막는다.
 - **영향**: 스펙을 바꾸려면 사용자 승인 + 해시 갱신이 같은 PR에 필요.
 - **검증**: Actions 실행 로그.
-- **상태**: 구현 결정(위임 범위) · **현재 BLOCKED**: Pickle GitHub App에 `workflows` 권한이 없어 `.github/workflows/ci.yml`이 저장소에 포함되지 못했다(로컬 사본만 존재, Actions 실행 0건). CI green을 주장하지 않는다.
+- **상태**: 구현 결정(위임 범위) · **현재 BLOCKED 해소**: 2026-12-11 사용자가 `main`에 `.github/workflows/ci.yml`을 추가해 Actions가 동작한다(`48747884471` 성공). 경과는 D-024.
 
 ## D-014 개발/테스트 서버 호스트
 - **결정**: `server.host`·`preview.host`를 `127.0.0.1`로 고정.
@@ -159,15 +159,57 @@
 - **검증**: `src/features/agent/__tests__/draftStorage.test.ts` 10건, `tests/unit/pages.test.tsx` 격리 테스트.
 - **상태**: 구현 결정(위임 범위)
 
+## D-020 업무 테이블은 `app_private` + RPC 전용
+
+- **결정**: 6개 업무 테이블을 비공개 스키마 `app_private`에 두고, 6개 모두 RLS를 켠다. `public`/`anon`/`authenticated`에서 스키마·테이블·함수 권한을 모두 회수하고, 접근은 `public.v1_*` RPC 5개로만 허용한다(execute는 `authenticated`에만). `app_private`에는 RLS 정책을 하나도 두지 않아 grant가 실수로 생겨도 닫힌 상태(deny)가 유지된다. `events`는 UPDATE/DELETE를 예외로 막는 append-only 트리거를 가진다. `service_role`에도 테이블 grant를 주지 않았다.
+- **이유**: MASTER_SPEC §11 — 업무 테이블 비공개 스키마, Data API 직접 노출 금지, 기본 execute 철회. 화면 숨김은 권한이 아니므로 서버가 최종 판단해야 한다.
+- **영향**: 새 읽기/쓰기는 테이블 grant가 아니라 RPC 추가로만 연다. 관리자 계정 연결(entities 행)도 앱 UI가 아니라 SQL Editor 1회 작업이다(`supabase/seed/0001_admin_entity.sql.example`).
+- **검증**: `tests/integration/migrations.test.ts` — 6개 테이블 `relrowsecurity = true`, `authenticated`/`anon`의 직접 SELECT가 `42501`, anon의 RPC 호출이 `42501`, events UPDATE/DELETE가 `42501`.
+- **상태**: 구현 결정(위임 범위) · 실제 Supabase 프로젝트에는 미적용(승인 후 사용자 수행)
+
+## D-021 v1 RPC 계약 (P0 smoke 범위)
+
+- **결정**: 응답은 `{ok, code, message, data, requestId}` 봉투로 통일한다. `v1_whoami`(엔티티·역할), `v1_list_agent_tasks(p_status)`(admin 전체 / agent는 open+본인 claimed, 최대 50건), `v1_claim_task(p_task_id)`(open→claimed 원자 전이, 20분 임대), `v1_submit_task_result(p_task_id, p_summary, p_result)`(claimed→submitted, 보고서 1건), `v1_create_smoke_task(p_title, p_payload)`(admin 전용, 열린 SMOKE 50건 제한). 한 실행자는 동시에 유효 임대 1건만 가진다(같은 업무 재요청은 같은 임대 반환, 다른 업무는 `ACTIVE_LEASE_EXISTS`). 이미 제출된 업무는 `ALREADY_SUBMITTED`, 만료 임대는 `LEASE_EXPIRED`(admin만 대리 제출 가능).
+- **이유**: P1 스키마 위에서 P0 smoke(생성→가져오기→제출)를 실제로 닫기 위한 최소 계약. 상태 전이·소유권 검증을 UI가 아니라 서버가 강제한다(§5.1, §6.1).
+- **영향**: `request_id` 멱등, `lease_token`, 하트비트·체크포인트, EFFECT 키, 승인·정책 검사는 P2로 남긴다. 지금의 임대 소유자 판별은 `claimed_by + locked_until`이며 토큰은 발급하지 않는다. 보고서는 제출 후 불변이고 정정은 새 행으로 남긴다.
+- **검증**: 같은 파일의 INTEGRATION 19건 — 중복 claim 1건만 성공, 두 번째 실행자 `TASK_NOT_OPEN`, 두 업무 동시 임대 차단, 중복 제출 시 보고서 1건 유지, 비소유자 제출 `FORBIDDEN`, 만료 임대 차단·admin 대리 성공.
+- **상태**: 구현 결정(위임 범위) · P2에서 임대·멱등 확장 예정
+
+## D-022 프론트 실연결 (`/login`·`/agent`)
+
+- **결정**: 브라우저→DB 경로를 `src/lib/auroraApi.ts` 하나로 모은다. 각 RPC 응답을 같은 봉투로 정규화하고, PostgREST 오류는 `SCHEMA_NOT_DEPLOYED`·`FORBIDDEN`·`UNAUTHENTICATED`·`NETWORK_ERROR`·`INVALID_RESPONSE`로 매핑한다. `/login`은 로그인 성공 후 `v1_whoami`로 엔티티·역할을 표시하고 연결이 없으면 사유를 보여 준다. `/agent`는 세션·whoami·목록을 읽고, 선택한 업무를 가져오기·결과 제출하며, admin에게만 smoke 생성 폼을 보여 준다. 환경 미설정·미로그인·엔티티 없음·마이그레이션 미적용이면 모든 서버 버튼을 비활성화하고 사유를 붙인다.
+- **이유**: 서버 응답 없이 “연결됨/완료”를 표시하지 않는다(AGENTS.md §3). 실패를 숨기면 에이전트가 허위 성공을 보고하게 된다.
+- **영향**: 결과 드래프트는 계정·업무 단위 localStorage 격리를 유지하고, 제출 성공 시 그 범위만 지운다. `/agent`의 추가 요청 전송은 여전히 미연결(P4 `v1_send_message`).
+- **검증**: `tests/unit/auroraApi.test.ts` 7건, `tests/unit/agentFlow.test.tsx` 7건(`MOCK` — 모의 클라이언트). 실제 Supabase 왕복은 아직 미검증.
+- **상태**: 구현 결정(위임 범위) · REAL-APP 미검증
+
+## D-023 마이그레이션 INTEGRATION 테스트 (PGlite)
+
+- **결정**: devDependency `@electric-sql/pglite`를 추가하고 `tests/integration/migrations.test.ts`에서 `supabase/migrations/*.sql`을 실제 PostgreSQL 엔진에 적용한다. Supabase의 `anon`/`authenticated` 역할과 `auth.users`/`auth.uid()`는 테스트에서 최소 스텁으로 만든다.
+- **이유**: P1 체크리스트의 “마이그레이션 테스트가 CI에서 재현 가능”을 유료 DB 없이 만족한다. SQL을 문서로만 두면 RLS·SECURITY DEFINER 실수가 배포 전까지 드러나지 않는다.
+- **영향**: `vitest` include에 `tests/integration/**` 추가. PGlite는 단일 슈퍼유저 환경이라 PostgREST·Supabase Auth 자체 동작은 이 테스트의 범위가 아니다(그것은 REAL-APP 단계).
+- **검증**: 2026-12-11 Node 24.24.0에서 19건 통과(권한·상태 전이·이벤트·검증 오류).
+- **상태**: 구현 결정(위임 범위)
+
+## D-024 CI 차단 해소
+
+- **결정**: D-013의 `BLOCKED`(Pickle GitHub App `workflows` 권한 없음)는 해소되었다. 사용자가 `main`에 `.github/workflows/ci.yml`을 추가했고(commit `dca1fba`), `main` push 실행 `48747884471`이 성공했다. 이 PR부터 모든 PR에서 같은 워크플로가 실행된다.
+- **이유**: 저장소에 워크플로가 포함되면 PR 단계에서 lint·typecheck·test·build·비밀 스캔·스펙 해시 검사가 강제된다.
+- **영향**: 홈 화면 CI 카드를 “구성됨”으로 바꾸고 실행 ID를 증거로 적었다. 워크플로 파일은 이 PR에서 수정하지 않았다.
+- **검증**: `gh run list -R bredcode/aurora` → `48747884471 success push main` (2026-12-11T08:46:35Z).
+- **상태**: 확인됨(사용자 작업)
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |
 |---|---|---|
-| CI `workflows` 권한 | GitHub → Settings → Applications → Pickle → Repository permissions → **Workflows: Read and write**, 또는 사용자가 `.github/workflows/ci.yml` 직접 추가 | 그 전까지 Actions 0건 — CI 통과를 주장하지 않음(D-013) |
+| CI `workflows` 권한 | ~~Workflows 권한 또는 ci.yml 직접 추가~~ | **해결됨(2026-12-11)**: 사용자가 `main`에 ci.yml 추가, run 48747884471 성공 — D-024 |
 | 운영 배포 시점 | Cloudflare Pages 프로젝트 연결·첫 배포 승인 | 계정 연결은 사용자 손이 필요할 수 있음 |
 | 관리자 Auth 계정 | Supabase Dashboard에서 관리자 계정 생성(초대) | 비밀번호는 에이전트가 다루지 않음 |
 | 실제 앱 실측 일정 | 앱별 예약 확인·로그인 협조 | P0 게이트(1개 앱 왕복) |
 | 기획 담당 | 이명박 외 대체 기획 AI 지정 여부 | 부재 시 PLAN 대기 |
 | `event-entries` 이관 착수 | P8 일정과 방식 | 기존 운영 중단 금지 |
+| 마이그레이션 실제 적용 | 승인 후 Supabase SQL Editor에서 2개 파일 실행 + 관리자 entities 행 연결 | 에이전트는 적용하지 않음(AGENTS.md §2). 적용 전까지 `/agent`는 `SCHEMA_NOT_DEPLOYED` 사유를 표시 |
+| 에이전트 Auth 계정 | 에이전트별 Auth 계정 생성·entities 연결 여부(1계정 공유 vs 분리) | P0 smoke는 admin 계정만으로 가능. 실앱 왕복 때 분리 권장 |

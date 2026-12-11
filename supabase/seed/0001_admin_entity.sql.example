@@ -1,0 +1,36 @@
+-- AURORA — one-time admin bootstrap (NOT a migration)
+--
+-- Run this in the Supabase SQL Editor AFTER both migrations are applied and the
+-- admin Auth user exists (Dashboard → Authentication → Users).
+--
+-- 1. Replace <ADMIN_EMAIL> with the admin account's email.
+-- 2. Run the whole file once.
+-- 3. Log in at /login; v1_whoami must return role = 'admin'.
+--
+-- It is written as a single statement so a missing Auth user fails loudly
+-- instead of silently creating an entity nobody can use.
+--
+-- The email is never committed to this repository: keep the edited copy out of
+-- git (or edit it only in the SQL Editor).
+
+insert into app_private.entities (auth_user_id, role, kind, name, handle, status)
+select
+  u.id,
+  'admin',
+  'human',
+  'Owner',
+  'owner',
+  'active'
+from auth.users u
+where u.email = '<ADMIN_EMAIL>'
+on conflict (auth_user_id) do update
+  set role = 'admin',
+      status = 'active',
+      updated_at = now();
+
+-- Optional: an executor entity for a separate agent Auth account.
+-- insert into app_private.entities (auth_user_id, role, kind, name, handle, status)
+-- select u.id, 'agent', 'agent', 'Agent One', 'agent1', 'active'
+-- from auth.users u
+-- where u.email = '<AGENT_EMAIL>'
+-- on conflict (auth_user_id) do nothing;

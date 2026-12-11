@@ -1,14 +1,18 @@
 # RELEASE_CHECKLIST
 
-출시(정식 릴리스) 전 점검표. **체크는 증거가 있을 때만** 합니다. 체크박스는 P0 시점 기준으로 모두 미완료이며, 각 항목 옆에 증거 위치를 적습니다.
+출시(정식 릴리스) 전 점검표. **체크는 증거가 있을 때만** 합니다. 각 항목 옆에 증거 위치를 적습니다.
+
+> 2026-12-11 현재: P1 마이그레이션·RPC와 `/login`·`/agent` 실연결 코드가 PR로 올라와 있고, UNIT 77건·
+> INTEGRATION 19건이 통과합니다. **실제 Supabase 프로젝트에는 SQL을 적용하지 않았습니다**(승인 후 사용자 수행).
 
 ## P0 — 실제 연결 확인
 
-> 이 PR(`feat/p0-bootstrap`)은 **스캐폴딩 한정**입니다. 아래 항목은 후속 P0 smoke PR(최소 Auth + 권한 제한 테스트 task claim/submit/DB 저장 → 실제 앱 1개 왕복)에서 순서대로 닫습니다(D-015).
+> PR #2(`feat/p1-db-and-p0-smoke`)는 P1 DB + P0 화면 실연결입니다. 남은 P0 게이트는 “실제 프로젝트 적용”과
+> “실제 앱 1개 왕복”입니다(D-015).
 
-- [ ] CI 워크플로가 저장소에 포함되고 같은 HEAD에서 lint·typecheck·test·build green — 현재 **BLOCKED**: Pickle GitHub App `workflows` 권한 대기, Actions 0건 (증거: `gh api repos/bredcode/aurora/actions/runs` → 0)
+- [x] CI 워크플로가 저장소에 포함되고 같은 HEAD에서 lint·typecheck·test·build green — `main` push 실행 `48747884471` 성공(2026-12-11 08:46Z). PR 실행은 PR 화면 Actions에서 확인 (증거: `gh run list -R bredcode/aurora`)
 - [ ] 신규 저장소(`bredcode/aurora`)·무료 Supabase 프로젝트·호스팅 정책 확인 (증거: )
-- [ ] 후속 P0 smoke PR: 최소 Auth + 권한 제한된 테스트 task의 claim · submit · DB 저장 1건 (PR 번호·실행 ID: )
+- [ ] 후속 P0 smoke PR: 최소 Auth + 권한 제한된 테스트 task의 claim · submit · DB 저장 1건 — 코드·INTEGRATION은 완료, 실제 프로젝트 저장은 미실행 (PR 번호·실행 ID: )
 - [ ] 최소 `/login` 실제 인증 성공 (증거: )
 - [ ] `/agent`에서 실제 앱 1개 **예약 → 접속 → claim → submit** 왕복 (실행 ID·시각: )
 - [ ] 같은 앱 2회차 실행(연속 처리) 확인 (증거: )
@@ -17,13 +21,14 @@
 
 ## P1 — 기반·보안
 
-- [ ] 6개 업무 테이블 마이그레이션(`entities`,`tasks`,`knowledge`,`reports`,`events`,`policies`)
-- [ ] 인덱스·제약·FK·`idempotency_key` unique
-- [ ] RLS enable, `app_private` 스키마, anon/authenticated 기본 execute 철회
-- [ ] SECURITY DEFINER 함수의 `search_path` 고정·schema-qualified
-- [ ] 다른 workspace/binding 접근 차단 테스트(T14)
+- [x] 6개 업무 테이블 마이그레이션(`entities`,`tasks`,`knowledge`,`reports`,`events`,`policies`) — `supabase/migrations/20261211120000_p1_core_schema.sql` (증거: INTEGRATION `relrowsecurity` 검사)
+- [x] 인덱스·제약·FK (`idempotency_key` unique는 P2 — 현재 tasks에 해당 컬럼 없음)
+- [x] RLS enable, `app_private` 스키마, anon/authenticated 기본 execute 철회 — INTEGRATION: 직접 SELECT/RPC 호출이 `42501`
+- [x] SECURITY DEFINER 함수의 `search_path` 고정·schema-qualified — 코드 리뷰 + INTEGRATION 실행
+- [ ] 다른 workspace/binding 접근 차단 테스트(T14) — 현재는 테이블 접근 차단·비소유자 제출 차단까지. workspace 스코프는 P2
 - [ ] 프롬프트 인젝션·XSS 테스트(T15)
-- [ ] 마이그레이션 테스트가 CI에서 재현 가능
+- [x] 마이그레이션 테스트가 CI에서 재현 가능 — `tests/integration/migrations.test.ts`가 `npm run test`에 포함(PGlite)
+- [ ] 실제 Supabase 프로젝트에 마이그레이션 적용(승인 후 사용자) 및 적용 후 재확인
 
 ## P2 — 실행 코어
 
@@ -38,10 +43,10 @@
 
 ## P3 — AI 워커 UI·연결
 
-- [ ] `/agent`가 실제 RPC에 연결됨(가짜 성공 표시 없음)
-- [ ] 접근성: 모든 버튼 고유 이름, 모든 입력 label, 키보드만으로 완결
-- [ ] JSON 미지원 앱용 최소 폼(제목·내용·URL·날짜·미확인·상태)
-- [ ] 새로고침 시 기존 임대 복원
+- [ ] `/agent`가 실제 RPC에 연결됨(가짜 성공 표시 없음) — 코드·MOCK 7건 완료, 실제 프로젝트 적용 전이라 미완료
+- [x] 접근성: 모든 버튼 고유 이름, 모든 입력 label, 키보드만으로 완결 — `agentFlow`·`pages` 테스트(로컬)
+- [x] JSON 미지원 앱용 최소 폼(제목·내용·URL·날짜·미확인·상태)
+- [ ] 새로고침 시 기존 임대 복원 — `v1_claim_task` 재접속은 서버에 있으나 화면 복원은 P3
 - [ ] 앱별 예약 실측(T21·T22) 및 반복 지침 배포
 - [ ] 미지원 앱은 `manual_only`/`unsupported`로 표시
 
