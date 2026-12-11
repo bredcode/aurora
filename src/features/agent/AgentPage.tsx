@@ -25,6 +25,8 @@ import { BindingStatusCard } from './BindingStatusCard'
 import { CollaborationCard } from './CollaborationCard'
 import { FailureReportCard } from './FailureReportCard'
 import { RepeatInstructionCard } from './RepeatInstructionCard'
+import { PlanSubmitCard, clearPlanDraft } from './PlanSubmitCard'
+import { TaskContextCard } from './TaskContextCard'
 import {
   buildResultMarkdown,
   buildTaskBriefMarkdown,
@@ -355,23 +357,24 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
   function handleEndSession() {
     clearDraft(identity)
+    clearPlanDraft(identity)
     setDraft(EMPTY_RESULT_DRAFT)
     setSmokeTitle('')
     setDraftMessage('이 계정·업무의 로컬 임시 결과를 지웠습니다(로컬). 서버 임대는 그대로 남아 있습니다.')
   }
 
-  async function claimTask(target: TaskSummary) {
+  async function claimTask(target: TaskSummary | null) {
     if (!client) return
     setBusy('claim')
     setActionError(null)
     setActionMessage(null)
 
-    const key = `claim:${target.id}`
-    const result = await auroraApi.claimTask(client, target.id, { requestId: takeRequestId(key) })
-    // A claim answer is final for this click: the server's lease rules (and the
-    // stored request) already prevent a second lease, so the next click is a
-    // new attempt with its own id.
-    clearRequest(key)
+    const key = `claim:${target?.id ?? 'next'}`
+    const id = takeRequestId(key)
+    const result = target ? await auroraApi.claimTask(client, target.id, { requestId: id })
+      : await auroraApi.claimNextTask(client, id)
+    // Keep the same request ID when transport outcome is unknown.
+    if (!['NETWORK_ERROR','RPC_ERROR','INVALID_RESPONSE','RETRY_LATER'].includes(result.code)) clearRequest(key)
     setBusy(null)
 
     if (result.ok && result.data?.task) {
@@ -403,17 +406,11 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   }
 
   async function handleClaimNext() {
-    const next = tasks.find((task) => task.status === 'open')
-    if (!next) {
-      setActionMessage(null)
-      setActionError('가져올 수 있는 대기(open) 업무가 없습니다.')
-      return
-    }
-    await claimTask(next)
+    await claimTask(null)
   }
 
   async function handleSubmit() {
-    if (!client || !entity || !selectedTask) return
+    if (!client || !entity || !selectedTask || selectedTask.kind === 'PLAN' || selectedTask.kind === 'VERIFY') return
 
     const summary = draft.title.trim()
     const resultPayload = {
@@ -746,10 +743,9 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     canWork &&
     selectedTask?.status === 'claimed' &&
     (role === 'admin' || selectedTask.claimedBy === entity?.id)
-  const hasOpenTask = tasks.some((task) => task.status === 'open')
   // The token is bound to the selected task; picking another task hides it.
   const leaseToken = selectedTask && lease?.taskId === selectedTask.id ? lease.token : null
-  const taskFields = taskBriefFields(selectedTask?.payload)
+  const taskFields = taskBriefFields(selectedTask?.payload, selectedTask?.objective)
   const jsonPreview = JSON.stringify(resultPayloadFromDraft(draft), null, 2)
 
   const leaseDeadline = selectedTask?.lockedUntil ? Date.parse(selectedTask.lockedUntil) : null
@@ -964,7 +960,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
               type="button"
               className="btn"
               onClick={handleClaimNext}
-              disabled={!canWork || !hasOpenTask || busy !== null || !!serverReason}
+              disabled={!canWork || busy !== null || !!serverReason}
               aria-describedby="claim-reason"
             >
               다음 업무
@@ -1037,11 +1033,17 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                   {selectedTask.kind} · {statusLabel(selectedTask.status)}
                 </dd>
                 <dt>목표</dt>
-                <dd>{taskFields.objective ?? '미확인 (payload에 objective 없음)'}</dd>
+                <dd>{taskFields.objective ?? '미확인 — 실행 전 목표를 확인하세요'}</dd>
+                <dt>필수 능력</dt>
+                <dd>{selectedTask.requiredCapabilities?.join(' · ') || '별도 요구 없음'}</dd>
+                <dt>위험도·검증 수준</dt>
+                <dd>{selectedTask.risk ?? '미확인'} · {selectedTask.verificationLevel ?? '미확인'}</dd>
                 <dt>제약</dt>
                 <dd>{taskFields.constraints.length > 0 ? taskFields.constraints.join(' · ') : '없음'}</dd>
                 <dt>제출 조건</dt>
                 <dd>{taskFields.acceptance.length > 0 ? taskFields.acceptance.join(' · ') : '없음'}</dd>
+                <dt>허용 행동 제안 (서버 승인 정책 우선)</dt>
+                <dd>{taskFields.allowedActions.join(' · ') || '없음'}</dd>
                 <dt>payload</dt>
                 <dd>
                   <span className="code-inline">
@@ -1069,6 +1071,10 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           </p>
         </section>
       </div>
+
+      {selectedTask && selectedTask.kind !== 'SMOKE' && selectedIsMineToSubmit && !leaseExpired ? (
+        <TaskContextCard key={identity.userId + ':' + selectedTask.id} client={client} taskId={selectedTask.id} leaseToken={leaseToken} enabled={role === 'admin' || !!leaseToken} />
+      ) : null}
 
       {actionError ? (
         <p className="notice notice--warn" role="alert">
@@ -1196,6 +1202,13 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
         </p>
       </section>
 
+      {selectedTask?.kind === 'PLAN' ? (
+        <PlanSubmitCard key={identity.userId + ':' + identity.taskId} client={client} task={selectedTask} identity={identity}
+          enabled={!serverReason && !!selectedIsMineToSubmit && !leaseExpired && busy === null}
+          onSubmitted={async () => { setLease(null); await refreshTasks() }} />
+      ) : selectedTask?.kind === 'VERIFY' ? (
+        <section className="card"><h2 className="card-title">독립 검증 업무</h2><p className="help">아래 협업 카드의 검증 결과 제출을 사용하세요.</p></section>
+      ) : (
       <section className="card" aria-labelledby="result-title">
         <div className="card-head">
           <h2 className="card-title" id="result-title">
@@ -1425,6 +1438,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           </p>
         </form>
       </section>
+      )}
 
       <FailureReportCard
         task={selectedTask}

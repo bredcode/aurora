@@ -52,7 +52,7 @@ async function main() {
   // The file's own hash is checked before the key is used, so a truncated or
   // replaced file is reported as that, not as a wrong passphrase.
   const bundleChecksum = sha256Hex(bundle)
-  if (manifest.bundleChecksumSha256 && manifest.bundleChecksumSha256 !== bundleChecksum) {
+  if (typeof manifest.bundleChecksumSha256 !== 'string' || manifest.bundleChecksumSha256 !== bundleChecksum) {
     throw new Error(
       `bundle 파일 해시가 manifest와 다릅니다. 기록 ${manifest.bundleChecksumSha256}, 관측 ${bundleChecksum}`,
     )

@@ -43,6 +43,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Actual Chromium static SPA smoke
+        run: npm run test:e2e
+
       # Guard 1: the spec is the contract — it must match the reviewed original.
       # Changing MASTER_SPEC.md requires user approval and updating this hash in the same PR.
       - name: Verify MASTER_SPEC integrity

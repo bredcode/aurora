@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { auroraApi, type MessageKind, type ThreadMessage } from '../../lib/auroraApi'
-import { newRequestId } from '../../lib/requestId'
+import { newRequestId, requestIdFor, stablePayload, type PendingRequest } from '../../lib/requestId'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
 import { messageKindLabel, taskStatusLabel } from '../admin/labels'
@@ -45,6 +45,9 @@ export function ChatPage() {
     revisionOf: '',
   })
   const [stopReason, setStopReason] = useState('')
+  const pendingIntake = useRef<PendingRequest | null>(null)
+  const pendingFollowup = useRef<PendingRequest | null>(null)
+  const intakeLock = useRef(false)
 
   const threads = useEnvelope(
     operator.client,
@@ -92,7 +95,11 @@ export function ChatPage() {
       setError('요청 내용을 적어 주세요.')
       return
     }
-    const requestId = newRequestId()
+    if (intakeLock.current) return
+    intakeLock.current = true
+    const input = { text: intake.text.trim(), title: intake.title.trim() || null }
+    pendingIntake.current = requestIdFor(pendingIntake.current, stablePayload(input))
+    const requestId = pendingIntake.current.id
     const answer = await run('intake', async () => {
       const result = await auroraApi.submitUserInput(operator.client!, {
         text: intake.text.trim(),
@@ -102,7 +109,8 @@ export function ChatPage() {
       if (result.ok && result.data) setSelected(result.data.thread.id)
       return result
     })
-    if (answer) setIntake({ text: '', title: '' })
+    intakeLock.current = false
+    if (answer) { pendingIntake.current = null; setIntake({ text: '', title: '' }) }
   }
 
   const sendReply = async (kind: MessageKind = reply.kind, text = reply.text) => {
@@ -125,6 +133,17 @@ export function ChatPage() {
       }),
     )
     if (sent) setReply({ text: '', kind: 'message', revisionOf: '' })
+  }
+
+  const submitFollowup = async () => {
+    if (!activeThread || !reply.text.trim() || intakeLock.current) return
+    intakeLock.current = true
+    const input = { threadId: activeThread.id, text: reply.text.trim() }
+    pendingFollowup.current = requestIdFor(pendingFollowup.current, stablePayload(input))
+    const requestId = pendingFollowup.current.id
+    const sent = await run('followup', () => auroraApi.submitUserInput(operator.client!, { ...input, requestId }))
+    intakeLock.current = false
+    if (sent) { pendingFollowup.current = null; setReply({ text: '', kind: 'message', revisionOf: '' }) }
   }
 
   const stopPlan = async () => {
@@ -318,6 +337,10 @@ export function ChatPage() {
                     disabled={busy !== null || !reply.text.trim()}
                   >
                     {busy === 'reply' ? '보내는 중…' : '보내기'}
+                  </button>
+                  <button type="button" className="btn" onClick={() => void submitFollowup()}
+                    disabled={busy !== null || !reply.text.trim() || reply.kind !== 'message' || !!reply.revisionOf}>
+                    {busy === 'followup' ? '업무 접수 중…' : '이 대화에서 새 기획 업무 요청'}
                   </button>
                   <button
                     type="button"

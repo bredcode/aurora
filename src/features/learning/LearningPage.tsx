@@ -46,6 +46,7 @@ interface EvaluationDraft {
   periodStart: string
   periodEnd: string
   sampleSize: string
+  evidenceTaskIds: string
   note: string
   items: Record<string, { score: string; measurement: EvaluationMeasurement }>
 }
@@ -61,6 +62,7 @@ const EMPTY_EVALUATION: EvaluationDraft = {
   periodStart: isoDate(7),
   periodEnd: isoDate(0),
   sampleSize: '',
+  evidenceTaskIds: '',
   note: '',
   items: Object.fromEntries(
     EVALUATION_KEYS.map((entry) => [entry.key, { score: '', measurement: 'unmeasured' as EvaluationMeasurement }]),
@@ -356,12 +358,17 @@ export function LearningPage() {
       }
     })
 
+    const ids = [...new Set(evaluationForm.evidenceTaskIds.split(/[\s,]+/).map(v=>v.trim()).filter(Boolean))]
+    if (ids.length > 100 || ids.some(id=>!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) {
+      setError('완료 업무 ID는 UUID 형식으로 최대 100개 입력하세요.'); setBusy(null); return
+    }
     const result = await auroraApi.recordEvaluation(client, {
       subjectAgentId: evaluationForm.subjectAgentId,
       periodStart: new Date(`${evaluationForm.periodStart}T00:00:00Z`).toISOString(),
       periodEnd: new Date(`${evaluationForm.periodEnd}T23:59:59Z`).toISOString(),
       items,
       sampleSize: evaluationForm.sampleSize.trim() === '' ? null : Number(evaluationForm.sampleSize),
+      evidence: ids.map(taskId=>({taskId})),
       note: evaluationForm.note.trim() || null,
       requestId: newRequestId(),
     })
@@ -960,6 +967,11 @@ export function LearningPage() {
             )
           })}
 
+          <div className="field">
+            <label className="label" htmlFor="evaluation-task-ids">근거 완료 업무 ID (쉼표/줄바꿈 구분, 선택)</label>
+            <textarea id="evaluation-task-ids" className="textarea" value={evaluationForm.evidenceTaskIds} onChange={event=>setEvaluationForm(prev=>({...prev,evidenceTaskIds:event.target.value}))} />
+            <p className="help">같은 유형·평가 기간·대상 에이전트의 실제 완료 업무만 배정 점수 근거가 됩니다. 미확인 근거는 중립 처리됩니다.</p>
+          </div>
           <div className="field">
             <label className="label" htmlFor="evaluation-note">
               기록 메모

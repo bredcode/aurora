@@ -42,10 +42,17 @@ function main() {
   const legacyItems = loadJson(legacyPath, 'legacy')
   const auroraItems = loadJson(auroraPath, 'aurora')
 
+  const legacyIds = new Set()
+  for (const item of legacyItems) {
+    const id = item.sourceId ?? item.source_id
+    if (!id || legacyIds.has(String(id))) throw new Error('legacy comparison contains a missing or duplicate source ID')
+    legacyIds.add(String(id))
+  }
   const auroraBySource = new Map()
   for (const item of auroraItems) {
     const key = item.sourceId ?? item.source_id ?? item.id
-    if (key) auroraBySource.set(String(key), item)
+    if (!key || auroraBySource.has(String(key))) throw new Error('Aurora comparison contains a missing or duplicate source ID')
+    auroraBySource.set(String(key), item)
   }
 
   const results = []
@@ -64,6 +71,7 @@ function main() {
     })
   }
 
+  const extra = [...auroraBySource.keys()].filter(id => !legacyIds.has(id))
   const mismatched = results.filter((row) => row.result === 'mismatch')
   const report = {
     generatedAt: new Date().toISOString(),
@@ -74,6 +82,8 @@ function main() {
     matched: results.length - mismatched.length,
     mismatched: mismatched.length,
     missingInAurora: missing.length,
+    extraInAurora: extra.length,
+    extra,
     missing,
     results,
     readOnly: true,
@@ -101,7 +111,8 @@ function main() {
     return
   }
 
-  if (mismatched.length > 0 || missing.length > 0) {
+  if (extra.length > 0) console.error('중앙에만 존재하는 단위 ' + extra.length + '건: 같은 배치 범위를 다시 확인하세요.')
+  if (mismatched.length > 0 || missing.length > 0 || extra.length > 0) {
     process.exitCode = 1
   }
 }

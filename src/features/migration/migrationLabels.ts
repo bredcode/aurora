@@ -48,6 +48,7 @@ export function actionKindLabel(value: string | null | undefined): string {
 export const CUTOVER_BLOCKER_LABELS: Record<string, string> = {
   SOURCE_NOT_VERIFIED: '출처(레거시 원본) 확인이 기록되지 않았습니다.',
   SHADOW_COMPARISON_REQUIRED: '비교 운전 기록이 없습니다.',
+  SHADOW_FIELDS_INCOMPLETE: '필수 7개 필드를 모두 비교한 새로운 기록이 필요합니다.',
   SHADOW_MISMATCH_OPEN: '최신 비교에 불일치가 있어 전환할 수 없습니다.',
   TASK_MISSING: '중앙 업무가 연결되어 있지 않습니다.',
   TASK_NOT_PARKED: '중앙 업무가 대기(차단) 상태가 아닙니다.',

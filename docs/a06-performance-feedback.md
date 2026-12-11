@@ -1,0 +1,3 @@
+# A06 (#15) — evidence-backed task-kind reliability
+
+Stacked on #23. The reliability term varies by task kind, not a constant offset for all candidates. Each evaluation must reference actual done tasks of the same kind, completed within the period by the subject agent. Sample size is capped at distinct verified task IDs. Estimated/unmeasured data, mixed or invalid evidence stay neutral. Admin /learning can enter evidence IDs. Regression checks low sample shrink, task-kind separation and ranking. This does not yet implement domain-level capability, automatic evaluation, role transitions or policy learning feedback. No production data, no paid service.

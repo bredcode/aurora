@@ -363,6 +363,7 @@ describe('P6 /chat', () => {
           ],
           count: 1,
         }),
+      v1_submit_user_input: () => envelope({ thread: { id: 'thread-1' }, task: { id: 'followup-1' } }, { message: '새 기획 접수' }),
       v1_send_message: () =>
         envelope(
           {
@@ -386,6 +387,10 @@ describe('P6 /chat', () => {
 
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith('v1_send_message', expect.objectContaining({ p_text: '검증 담당을 지정해 주세요.' })))
     expect(await screen.findByText('메시지를 보냈습니다.')).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/답장/), '새로운 조사 요청')
+    await user.click(screen.getByRole('button', { name: '이 대화에서 새 기획 업무 요청' }))
+    await waitFor(() => expect(client.rpc).toHaveBeenCalledWith('v1_submit_user_input', expect.objectContaining({ p_thread_id: 'thread-1', p_text: '새로운 조사 요청' })))
+    expect(await screen.findByText('새 기획 접수')).toBeInTheDocument()
   })
 })
 

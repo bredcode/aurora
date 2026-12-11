@@ -2693,10 +2693,14 @@ describe('P4 effect keys', () => {
     expect(changed.code).toBe('CONFLICT')
     expect(changed.data!.reason).toBe('EFFECT_KEY_CONFLICT')
 
+    const leaseRows = await query<{ lease_token: string }>(`select lease_token from app_private.tasks where id='${workId}'`)
+    const token = leaseRows[0].lease_token
+    const noToken = await call('agent','public.v1_commit_effect_receipt',`'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/1"}'::jsonb`)
+    expect(noToken.ok).toBe(false)
     const receipt = await call<{ state: string }>(
       'agent',
       'public.v1_commit_effect_receipt',
-      `'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/1","at":"2026-12-11T12:00:00Z"}'::jsonb`,
+      `'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/1","at":"2026-12-11T12:00:00Z"}'::jsonb, null, '${token}'`,
     )
     expect(receipt.ok).toBe(true)
     expect(receipt.data!.state).toBe('committed')
@@ -2711,6 +2715,9 @@ describe('P4 effect keys', () => {
     )
     expect(stored[0].state).toBe('committed')
     expect(stored[0].receipt.url).toBe('https://example.org/p/1')
+    const overwrite = await call('agent','public.v1_commit_effect_receipt',`'${workId}', 'acct1:post:abc', '{"url":"https://example.org/p/2"}'::jsonb, null, '${token}'`)
+    expect(overwrite.ok).toBe(false)
+    expect(overwrite.data).toMatchObject({ reason: 'RECEIPT_IMMUTABLE' })
   })
 
   it('refuses a key already used by another task and a non-claimant prepare', async () => {
@@ -5539,6 +5546,8 @@ const MATCH_FIELDS = (overrides: Partial<Record<'title' | 'url' | 'deadline' | '
   { field: 'deadline', legacy: overrides.deadline ?? '2026-12-20', aurora: overrides.deadline ?? '2026-12-20' },
   { field: 'category', legacy: overrides.category ?? '체험단·응모', aurora: overrides.category ?? '체험단·응모' },
   { field: 'status', legacy: overrides.status ?? '신청완료', aurora: overrides.status ?? '신청완료' },
+  { field: 'owner', legacy: '', aurora: '' },
+  { field: 'result', legacy: '', aurora: '' },
 ]
 
 async function firstItemId(batchKey = 'event-entries-20261212'): Promise<string> {
@@ -5714,8 +5723,8 @@ describe('P8 shadow comparison', () => {
     const result = await compareFirstItem()
     expect(result.ok).toBe(true)
     expect(result.data.comparison.result).toBe('match')
-    expect(result.data.comparison.fieldsCompared).toBe(5)
-    expect(result.data.comparison.fieldsMatched).toBe(5)
+    expect(result.data.comparison.fieldsCompared).toBe(7)
+    expect(result.data.comparison.fieldsMatched).toBe(7)
     expect(result.data.item.stage).toBe('shadow_compared')
     expect(result.data.item.canApprove).toBe(true)
 
@@ -5730,7 +5739,7 @@ describe('P8 shadow comparison', () => {
     await importLegacy([legacyRow()])
 
     const result = await compareFirstItem([
-      ...MATCH_FIELDS(),
+      ...MATCH_FIELDS().filter(f => !['deadline','status'].includes(f.field)),
       { field: 'deadline', legacy: '2026-12-20', aurora: '2026-12-21' },
       { field: 'status', legacy: '신청완료', aurora: '예약' },
     ])
@@ -5804,6 +5813,17 @@ describe('P8 shadow comparison', () => {
       `gen_random_uuid(), '[{"field":"title","legacy":"a","aurora":"a"}]'::jsonb`,
     )
     expect(missingItem.code).toBe('NOT_FOUND')
+  })
+})
+
+describe('A10 complete comparison gate', () => {
+  it('refuses matching partial fields, duplicate fields, and missing values', async () => {
+    await importLegacy([legacyRow()])
+    expect((await compareFirstItem(MATCH_FIELDS().slice(0,1))).ok).toBe(false)
+    expect((await compareFirstItem([...MATCH_FIELDS(),MATCH_FIELDS()[0]])).ok).toBe(false)
+    const id=await firstItemId()
+    expect((await call('admin','public.v1_record_shadow_comparison',`'${id}', '[{"field":"title","legacy":"x"}]'::jsonb`)).ok).toBe(false)
+    expect((await approveFirstItem()).ok).toBe(false)
   })
 })
 
@@ -6216,5 +6236,75 @@ describe('P8 security boundary and protect mode', () => {
 
     const tasks = await query<{ n: number }>('select count(*)::integer as n from app_private.tasks')
     expect(tasks[0].n).toBe(1)
+  })
+})
+
+
+describe('A01 typed web planning contract', () => {
+  it('preserves optional plan node metadata and refuses generic PLAN submission', async () => {
+    const { taskId } = await newPlanTask('typed web plan')
+    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
+    expect((await submitWithRequest(taskId, null, 'agent')).ok).toBe(false)
+    const result = await submitPlan(taskId, { goal: 'test', nodes: [
+      { ...planNode('a'), priority: 77, difficulty: 'HIGH', due_at: '2099-01-01T00:00:00Z',
+        constraints: ['no cost'], acceptance: ['source'], allowed_actions: ['read only'] },
+    ] })
+    expect(result.ok).toBe(true)
+    const nodes = result.data.nodes as Array<{ priority: number; dueAt: string; payload: Record<string, unknown> }>
+    expect(nodes[0].priority).toBe(77)
+    expect(nodes[0].dueAt).toContain('2099-01-01')
+    expect(nodes[0].payload).toMatchObject({ difficulty: 'HIGH', constraints: ['no cost'], acceptance: ['source'], allowed_actions: ['read only'] })
+  })
+  it('rejects invalid node metadata atomically', async () => {
+    const { taskId } = await newPlanTask('invalid metadata')
+    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
+    const result = await submitPlan(taskId, { nodes: [planNode('a'), { ...planNode('b'), priority: 101 }] })
+    expect(result.ok).toBe(false)
+    expect(await query(`select id from app_private.tasks where parent_task_id = '${taskId}'`)).toHaveLength(0)
+  })
+})
+
+
+describe('A03 lease context access', () => {
+  it('denies another executor and exposes only bounded current lease context', async () => {
+    const { taskId } = await newPlanTask('context test')
+    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
+    const rows = await query<{ lease_token: string }>(`select lease_token from app_private.tasks where id = '${taskId}'`)
+    const token = rows[0].lease_token
+    expect(token).toBeTruthy()
+    const rejected = await call('agent2', 'public.v1_get_task_context', `'${taskId}', '${token}'`)
+    expect(rejected.ok).toBe(false)
+    const allowed = await call('agent', 'public.v1_get_task_context', `'${taskId}', '${token}'`)
+    expect(allowed.ok).toBe(true)
+    expect(allowed.data).toMatchObject({ taskId, memory: [], predecessors: [], budgetBytes: 12288 })
+    const missing = await call('agent', 'public.v1_get_task_context', `'${taskId}', null`)
+    expect(missing.ok).toBe(false)
+  })
+})
+
+
+describe('A02 server-side claim selection', () => {
+  it('filters required capabilities for explicit and next claim and resumes an existing lease', async () => {
+    const complex = await createTask('complex')
+    const easy = await createTask('easy')
+    await query(`update app_private.tasks set priority=100, required_capabilities=array['deep_analysis'] where id='${complex}'`)
+    const denied = await claimTask(complex,'agent')
+    expect(denied.ok).toBe(false)
+    const next = await call('agent','public.v1_claim_next_task')
+    expect(next.ok).toBe(true)
+    expect(next.data).toMatchObject({ task: { id: easy } })
+    const again = await call('agent','public.v1_claim_next_task')
+    expect(again.data).toMatchObject({ task: { id: easy }, reconnected: true })
+    await query(`update app_private.entities set meta=meta || '{"capabilities":["deep_analysis"]}'::jsonb where auth_user_id='${AGENT2_UID}'`)
+    const skilled = await call('agent2','public.v1_claim_next_task')
+    expect(skilled.ok).toBe(true)
+    expect(skilled.data).toMatchObject({ task: { id: complex } })
+  })
+  it('rejects an unskilled candidate when no other task exists', async () => {
+    const task = await createTask('skill only')
+    await query(`update app_private.tasks set required_capabilities=array['deep_analysis'] where id='${task}'`)
+    const next = await call('agent','public.v1_claim_next_task')
+    expect(next.ok).toBe(false)
+    expect(next.code).toBe('NO_ELIGIBLE_TASK')
   })
 })

@@ -1,0 +1,3 @@
+# A10 (#19) — complete shadow comparison before cutover
+
+A matching comparison requires each of title, URL, deadline, category, status, owner and result exactly once, with both values present. Partial mismatches can still block cutover. Earlier matching comparisons have no completeness proof; before a not-yet-active unit is approved, repeat the comparison. Approval locks the migration unit row before checking the gate. Tests assert 7 fields and refuse duplicates/partial matches. Does not confirm actual legacy schedule stop or actual inventory, cutover, rollback or launch; all remain pending user-approved evidence. No real data was read or modified. A09 backup ledger coverage complements this change.

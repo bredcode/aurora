@@ -51,6 +51,9 @@ export const BACKUP_TABLES = [
   'app_private.backup_manifests',
   'app_private.release_gates',
   'app_private.resource_controls',
+  'app_private.legacy_migration_batches',
+  'app_private.legacy_migration_items',
+  'app_private.legacy_migration_comparisons',
 ]
 
 /** Column names that must never leave the database in a backup. */
@@ -219,11 +222,22 @@ export function verifyDataset(dataset, manifest) {
     problems.push({ code: 'PAYLOAD_CHECKSUM', message: 'payload 전체 체크섬이 manifest와 다릅니다.', expected: manifest.payloadSha256, observed: payloadSha })
   }
 
+  const unexpected = [...new Set([...Object.keys(dataset.tables ?? {}), ...Object.keys(manifest.tables ?? {})])].filter(t => !BACKUP_TABLES.includes(t))
+  if (unexpected.length) problems.push({ code: 'TABLE_NOT_ALLOWED', message: '허용되지 않은 테이블이 포함되어 있습니다.' })
   for (const table of BACKUP_TABLES) {
     const expected = manifest.tables?.[table]
     const actual = dataset.tables?.[table]
     if (!expected || !actual) {
       problems.push({ code: 'TABLE_MISSING', table, message: `${table}가 manifest 또는 payload에 없습니다.` })
+      continue
+    }
+    if (!Array.isArray(actual.rows) || !Array.isArray(actual.columns) || !Array.isArray(expected.columns)
+        || actual.columns.some(c => typeof c !== 'string' || !/^[a-z_][a-z0-9_]*$/.test(c) || SENSITIVE_COLUMN.test(c))
+        || new Set(actual.columns).size !== actual.columns.length
+        || JSON.stringify(actual.columns) !== JSON.stringify(expected.columns)
+        || actual.rows.some(row => !row || typeof row !== 'object' || Array.isArray(row) ||
+            Object.keys(row).some(c => !actual.columns.includes(c)))) {
+      problems.push({ code: 'TABLE_SHAPE', table, message: '테이블 열 또는 행 형식이 올바르지 않습니다.' })
       continue
     }
     if (actual.rows.length !== expected.rows) {
@@ -264,14 +278,20 @@ export function planRestore(dataset) {
   }
 
   const tasks = tables['app_private.tasks']?.rows ?? []
+  const effectTaskIds = new Set((tables['app_private.effect_keys']?.rows ?? []).filter(e => ['prepared','committed'].includes(e.state)).map(e => e.task_id))
   for (const task of tasks) {
     if (task.status === 'claimed') {
       suppressed.claimedTasks.push({ id: task.id, title: task.title })
-      task.status = 'open'
+      task.status = effectTaskIds.has(task.id) ? 'blocked' : 'open'
       task.claimed_by = null
       task.locked_until = null
       if ('lease_token' in task) task.lease_token = null
+      if ('lease_started_at' in task) task.lease_started_at = null
+      if ('last_heartbeat_at' in task) task.last_heartbeat_at = null
+      if ('heartbeat_count' in task) task.heartbeat_count = 0
+      if (task.status === 'blocked' && 'failure_code' in task) task.failure_code = 'EXTERNAL_EFFECT_UNKNOWN'
     }
+    if (task.status === 'open' && effectTaskIds.has(task.id)) task.status = 'blocked'
   }
 
   const policies = tables['app_private.policies']?.rows ?? []
@@ -430,6 +450,11 @@ export async function loadForeignKeys(db, tables = BACKUP_TABLES) {
 /** Inserts a planned dataset into an empty database that has the migrations. */
 export async function restoreDataset(db, dataset, { constraints } = {}) {
   const tables = Object.keys(dataset.tables)
+  for (const table of tables) {
+    if (!BACKUP_TABLES.includes(table)) throw new BackupError('TABLE_NOT_ALLOWED', '허용되지 않은 복원 테이블입니다.')
+    const {columns,rows} = dataset.tables[table]
+    if (!Array.isArray(columns) || !Array.isArray(rows) || new Set(columns).size !== columns.length || columns.some(c=>typeof c!=='string'||!/^[a-z_][a-z0-9_]*$/.test(c)||SENSITIVE_COLUMN.test(c))) throw new BackupError('TABLE_SHAPE','복원 열 형식이 잘못되었습니다.')
+  }
   const { order, deferred } = planInsert(constraints ?? (await loadForeignKeys(db, tables)), tables)
   const inserted = {}
 
@@ -539,6 +564,8 @@ export async function verifyRestored(db, dataset, { constraints } = {}) {
     problems.push({ code: 'SCHEDULE_ACTIVE', message: '복원 후 활성 스케줄 정책이 있습니다.', count: schedules.rows[0].n })
   }
 
+  const unsafe = await db.query(`select count(*)::int as n from app_private.tasks t join app_private.effect_keys e on e.task_id=t.id where t.status in ('open','claimed') and e.state in ('prepared','committed')`)
+  if (unsafe.rows[0].n !== 0) problems.push({code:'EFFECT_TASK_RESUMED', count:unsafe.rows[0].n})
   const prepared = await db.query(`select count(*)::int as n from app_private.effect_keys where state = 'prepared'`)
   return {
     ok: problems.length === 0,
