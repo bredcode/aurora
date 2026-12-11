@@ -24,7 +24,7 @@
 
 **되는 것**
 
-- `npm run dev` / `build`로 정적 SPA 빌드, 관리자 15개 라우트 `/home` · `/chat` · `/workspaces` · `/agents` · `/apps` · `/tasks` · `/goals` · `/collaboration` · `/reports` · `/memory` · `/approvals` · `/notifications` · `/ops` · `/development` · `/settings` + `/login` · `/agent` · `/planning` · `/learning`
+- `npm run dev` / `build`로 정적 SPA 빌드, 관리자 15개 라우트 `/home` · `/chat` · `/workspaces` · `/agents` · `/apps` · `/tasks` · `/goals` · `/collaboration` · `/reports` · `/memory` · `/approvals` · `/notifications` · `/ops` · `/development` · `/settings` + `/login` · `/agent` · `/planning` · `/learning` · `/migration`
 - Supabase Auth 실제 로그인·로그아웃·세션 구독과 `v1_whoami` 엔티티·역할 표시
 - `/agent`에서 `v1_list_agent_tasks` 목록 → `v1_claim_task` 가져오기(임대 토큰 포함) → `v1_heartbeat_lease` 임대 연장·체크포인트 → `v1_submit_task_result` 제출 / `v1_report_task_failure` 실패·부분 결과 보고
 - `/agent` P3: 새로고침 시 임대 자동 복원, §9.4 반복 지침 표준·짧은 버전 복사, 일반 필드 ↔ JSON/요약 전환과 Markdown 복사, 세션 종료(로그아웃)
@@ -39,14 +39,16 @@
 - `/apps` 등록 폼: `v1_register_app_binding`(admin, app·account·candidate/probation binding), lifecycle 전이 강제와 EOS 인증 폐기·이력 보존
 - P6 관리자: SQL 사실 브리핑(전일 완료·실패·변화·승인·무료 자원), 알림 센터(fingerprint 중복 억제·확인/닫기/미루기·방해 금지 22–07), 통합 관제(§10.3 지표·장애·DB 밴드·관측 한계), 보고서 원본·출처·JSON/Markdown 내보내기, 업무 필터·선행·검수/취소, 목표 KPI·기준선·측정·미측정 표시, 워크스페이스/프로젝트 생성, 승인 payload 해시·만료·감사, AI 인력 상세, 테마·즐겨찾기·모바일 드로어
 - P7 무료·복구·배포: 자원 단계(50·60·70·80·90%)·보호 모드(`v1_get_resource_budget`·`v1_set_protect_mode`, 90% 자동/수동, 신규 업무·자율 PLAN 생성 게이트), 암호화 백업 CLI(`npm run backup:export`·`backup:verify`, AES-256-GCM+scrypt, manifest SHA-256, 격리 PGlite 복원·FK 검증), 백업 기록·검증·보존 정리(`/ops`), 배포·원복 게이트(`/development`)
-- P1~P7 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 168건 + 암호화 백업 왕복 3건
+- P8 이관·전환: `/migration`에서 배치별 단계·일치/불일치·차단 사유를 보고, 단위별 전환 승인(사유+레거시 중지 확인 필수)·원복·출처 확인. 기존 `event-entries` 표는 읽기만 하고, 수집된 업무는 `blocked`로 대기열 밖에 둡니다. `npm run legacy:export`(매핑 payload)와 `npm run legacy:compare`(필드별 비교, 불일치 시 exit 1)는 네트워크·DB 자격증명 없이 동작합니다
+- P1~P8 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 190건 + 암호화 백업 왕복 3건
 - 환경변수 미설정·미로그인·마이그레이션 미적용 시 흰 화면 대신 사유 표시 + 버튼 비활성
 - CI가 저장소 포함되어 PR·main push에서 lint → typecheck → test → build → 비밀 스캔 실행(`main` run `48747884471` 성공)
-- 로컬에서 lint → typecheck → test(UNIT·MOCK 158 + INTEGRATION 168 = 326) → build (Node 24.24.0)
+- 로컬에서 lint → typecheck → test(UNIT·MOCK 185 + INTEGRATION 190 = 375) → build (Node 24.24.0)
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **P3~P7 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql` → `20261211210000_p4_planning_collab_verification.sql` → `20261211220000_p5_memory_learning_performance.sql` → `20261211230000_p6_admin_ops_notifications.sql` → `20261211235000_p7_quota_retention_backup.sql` 순서로 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b~2-2f). P4는 P3에, P5는 P4에, P6는 P4·P5에, P7은 P6와 P1·P4 생성 RPC에 의존합니다
+- **P3~P8 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql` → `20261211210000_p4_planning_collab_verification.sql` → `20261211220000_p5_memory_learning_performance.sql` → `20261211230000_p6_admin_ops_notifications.sql` → `20261211235000_p7_quota_retention_backup.sql` → `20261212000000_p8_legacy_migration_cutover.sql` 순서로 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b~2-2g). P4는 P3에, P5는 P4에, P6는 P4·P5에, P7은 P6와 P1·P4 생성 RPC에, P8은 P7의 보호 모드 게이트에 의존합니다
+- **기존 `event-entries` 실제 전환 0건** — P8은 원장·수집·비교·단위 전환/원복 경로를 INTEGRATION·UNIT·CLI로 검증했지만, 실제 레거시 표 읽기(소유자 내보내기)와 레거시 예약 중지는 사용자 손이 필요하고 아직 하지 않았습니다. 레거시 운영은 그대로입니다(D-006)
 - 앱별 실측 미착수 — 등록은 `/apps` 폼 또는 `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL), 판정은 전부 `not_tested`
 - 만료 임대 회수 Cron 미등록 (RUNBOOK 2-3)
 - 실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복 (P0 게이트, 미완료)
@@ -91,6 +93,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_<publishable-key>
 | `npm run scan:dist` | `dist/`에 비밀키 패턴이 없는지 검사 (CI와 같은 스크립트) |
 | `npm run backup:export` | AES-256-GCM 암호화 백업(.aur) + manifest(.json) 생성 — 암호는 `AURORA_BACKUP_PASSPHRASE` |
 | `npm run backup:verify` | 백업 복호화·체크섬/행 수/FK 검증 + 격리 PGlite 복원 시험 |
+| `npm run legacy:export` | 레거시 export(JSON/NDJSON)를 오로라 수집 payload + 보고서로 변환. 레거시 DB·네트워크 접속 없음 |
+| `npm run legacy:compare` | 레거시 payload와 중앙 항목을 필드별 비교. 불일치·누락이 있으면 exit 1 |
 | `npm run preview` | 빌드 결과 미리보기 |
 | `npm run test:e2e` | 아직 없음(P4) — 현재 실패가 정상 |
 
@@ -107,18 +111,18 @@ docs/
   RELEASE_CHECKLIST.md    P0~P8 및 출시 게이트
 src/
   app/                    라우트·셸
-  features/               home · auth · agent · apps · planning · memory · learning
+  features/               home · auth · agent · apps · planning · memory · learning · migration
   components/             공통 UI
   lib/                    env · supabase client · auroraApi(v1 RPC 계층)
   domain/                 상태 머신 등 공통 규칙(UI 미러)
   styles/                 디자인 토큰·전역 스타일
 supabase/
-  migrations/             P1~P7 테이블·RLS·RPC (P1·P2 적용, P3~P7 미적용)
+  migrations/             P1~P8 테이블·RLS·RPC (P1·P2 적용, P3~P8 미적용)
   seed/                   관리자 엔티티 1회 부트스트랩 템플릿
   README.md               적용 순서·보안 경계
 tests/unit/               페이지·API 단위 테스트 (MOCK/UNIT)
 tests/integration/        실제 PostgreSQL(PGlite)에 마이그레이션 적용 테스트
-scripts/                  check-dist-secrets.mjs (빌드 산출물 비밀 스캔)
+scripts/                  check-dist-secrets.mjs(빌드 산출물 비밀 스캔) · backup-*.mjs(암호화 백업/복원) · legacy-*.mjs + lib/legacy-mapper.mjs(이관 매핑·비교)
 public/                   favicon · _redirects
 .github/workflows/ci.yml  PR/main 검증 (사용자가 main에 추가, 에이전트는 수정하지 않음)
 ```

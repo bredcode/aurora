@@ -1,0 +1,50 @@
+{
+  "rows": [
+    {
+      "id": "evt-0001",
+      "title": "무료 체험단 신청 (예시)",
+      "url": "https://example.org/campaign/0001",
+      "deadline": "2026-12-20",
+      "status": "신청완료",
+      "result": "선정 대기",
+      "owner": "이명박",
+      "note": "공식 공고 확인",
+      "category": "체험단·응모",
+      "verified": true
+    },
+    {
+      "id": "evt-0002",
+      "title": "인비아 스레드 게시 (예시)",
+      "url": "https://example.org/thread/0002",
+      "deadline": "2026-12-18 21:00",
+      "status": "예약",
+      "owner": "이명박",
+      "note": "게시 문구 초안 보관",
+      "category": "SNS·게시",
+      "verified": true
+    },
+    {
+      "id": "evt-0003",
+      "title": "당첨 발표 확인 (예시)",
+      "url": "https://example.org/notice/0003",
+      "deadline": "2026-12-19",
+      "status": "발표 대기",
+      "category": "발표 확인",
+      "verified": false
+    },
+    {
+      "id": "evt-0004",
+      "title": "자격 확인 필요 (예시)",
+      "deadline": "날짜 미정",
+      "status": "확인 필요",
+      "category": "응모",
+      "note": "임시 키 ghp_abcdefghijklmnop 는 복사하지 않는다",
+      "verified": false
+    },
+    {
+      "id": "evt-0005",
+      "status": "제목 없음",
+      "category": "응모"
+    }
+  ]
+}

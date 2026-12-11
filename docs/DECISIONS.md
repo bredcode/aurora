@@ -441,6 +441,48 @@
 - **영향**: 파일 수는 늘고 총 크기는 거의 같다. 청크 경계는 패키지 그룹 기준이라 앱 코드 변경 시 vendor 캐시가 유지된다.
 - **검증**: `npm run build` 출력 — `index` 274.41kB, `vendor-supabase` 208.24kB, `vendor-react` 157.38kB, `vendor` 15.22kB, 경고 0. `npm run scan:dist` 통과.
 
+## D-057 이관 원장은 3개 테이블이고, 전환 가능 여부는 서버가 계산한다
+
+- **결정**: `app_private.legacy_migration_batches`(수집 단위 묶음)·`legacy_migration_items`(레거시 행 1개 = 중앙 업무 1개)·`legacy_migration_comparisons`(필드별 비교 기록)를 둔다. 항목은 `source_system`·`source_id`로 유일하고, `source_hash`(레거시 행 원문의 SHA-256, 없으면 canonical jsonb의 md5)로 원본이 바뀐 것을 감지한다. 단계는 `imported_readonly → shadow_compared → cutover_approved → active_in_aurora`(또는 `rolled_back`)이며 배치 단계는 **아직 통과하지 못한 가장 이른 단계**다(다수결 아님). 전환을 거절하는 사유는 `app_private.legacy_cutover_blockers(item)` 한 곳에서 계산해 목록 화면과 승인 RPC가 같은 답을 쓴다.
+- **이유**: §14.2 “읽기 전용 수집 → 출처·확정 여부 표시 → 안전하게 import → 비교 → 업무별 전환 승인 → 중복 실행 방지 → 결과 비교/문제 시 원복”, §15 T26. 화면이 자체 판단으로 버튼을 열면 서버와 어긋나고, 그 어긋남이 실제 응모 중복으로 이어진다.
+- **영향**: 항목·비교 기록은 지워지지 않고 쌓인다(원복해도 이력 보존). 배치는 한 항목이라도 뒤처지면 완료로 읽히지 않는다. 운영 DB 크기에 영향을 주므로 배치당 항목 200개·비교 40필드로 상한을 두었다.
+- **검증**: INTEGRATION — 수집·재수집·변경 감지·배치 append·거절 사유 6종·보호 모드 차단·request_id 재생, 비교 일치/불일치/최신 비교 게이트/필드 검증, 전환 6종 거절·중복 승인 0·승인만/활성 2단계·효과 키 충돌, 원복 4종(차단·취소·종료 보존·중복 원복), 목록 집계·필터, 권한 경계 + 테이블·헬퍼 비공개(P8 25건).
+
+## D-058 수집은 읽기 전용이고, 들어온 업무는 `blocked`로 세워 둔다
+
+- **결정**: `v1_import_legacy_batch`(admin)는 항목마다 중앙 `tasks` 1건(kind=EXECUTE, status=`blocked`, payload에 `migration.readOnlyImport=true`·`blockedReason=LEGACY_READONLY_IMPORT`)과 `knowledge` 1건(scope=workspace, truth_state=`observed`, sensitivity=`internal`, meta에 출처·해시·확인 여부)을 만든다. 레거시 쪽에는 어떤 쓰기도 하지 않으며, 같은 `source_id`를 다시 수집하면 아무 것도 만들지 않고 `duplicate`로 센다. `source_hash`가 달라졌으면 기존 수집본을 덮어쓰지 않고 `source_changed`로 보고한다. 90% 보호 모드에서는 수집 자체를 `PROTECT_MODE`로 거절하고 감사 이벤트를 남긴다.
+- **이유**: §14.2 “읽기 전용 수집”, §5.2 대기열은 `READY`만 가져간다. `blocked`는 대기열 밖이므로 수집만으로 외부 행동이 실행될 수 없다. 덮어쓰기를 허용하면 이미 승인·원복한 근거가 사라진다.
+- **영향**: 수집만 한 상태에서는 아무 것도 실행되지 않는다(그것이 목적). 거절된 항목은 부분 import되지 않으며, 사유(`TITLE_REQUIRED`·`EFFECT_KEY_REQUIRED`·`DUE_AT_INVALID`·`SOURCE_LOOKS_LIKE_SECRET` 등)를 응답에 남긴다. 레거시 표를 읽는 일 자체는 이 시스템이 하지 않으므로 사용자(소유자)가 한 번 내보낸 파일로만 수집한다.
+- **검증**: INTEGRATION — 2항목 수집 후 task 2건이 모두 `blocked`·knowledge 2건이 `observed`·감사 1건, 재수집 시 업무/기억 0건 추가, 원본 변경 시 기존 값 보존, 같은 배치 키에 append, 6가지 거절 사유와 생성 0건, 배치 형식·비밀 모양 메모 거절, 보호 모드 차단과 해제 후 성공.
+
+## D-059 비교 운전은 필드 단위이며, 최신 비교가 전환의 문이다
+
+- **결정**: `v1_record_shadow_comparison(item_id, fields, note?)`는 `{field, legacy, aurora}` 배열(1~40개)을 받아 **서버가 직접** 일치 수를 세고 `result`를 정한다. 값은 문자열·숫자·불리언·null만 허용하고(타입도 일치해야 함), 500자·비밀 모양은 거절한다. 일치하면 `imported_readonly → shadow_compared`로 올리고, 불일치면 단계를 올리지 않는다. 전환 승인은 **가장 최근** 비교가 일치일 때만 통과한다(앞선 일치가 뒤의 불일치를 덮지 않음).
+- **이유**: §14.2 “새로운 중앙 업무와 비교 → 읽기 전용 shadow run”, T26 “읽기 전용 비교”. 호출자가 보낸 “7/7 일치”를 믿으면 비교를 하지 않고도 전환할 수 있다.
+- **영향**: 비교는 반복 기록할 수 있고 이력이 남는다(불일치도 지우지 않음). 비교 도구(`npm run legacy:compare`)는 불일치가 있으면 exit 1로 끝나 스크립트가 통과로 오인하지 않는다.
+- **검증**: INTEGRATION — 일치 시 단계 상승·배치 refresh·감사, 불일치 시 필드명·건수·단계 유지, 일치 후 불일치 시 `SHADOW_MISMATCH_OPEN`으로 승인 거절, 5종 검증 실패, 존재하지 않는 항목. UNIT — `compareItem` 3건.
+
+## D-060 전환은 단위별이고, 레거시 중지 확인 없이는 서버가 거절한다
+
+- **결정**: `v1_approve_cutover_unit(item_id, reason, legacy_stopped, activate=true, expected_version?)`는 (1) 관리자, (2) 사유 1~500자, (3) `p_legacy_stopped = true`, (4) 출처 확인, (5) 최신 비교 일치, (6) 중앙 업무가 `blocked`/`open`, (7) 그 업무가 아닌 다른 업무가 같은 `effect_key`를 쓰지 않음 — 모두를 만족할 때만 통과한다. `activate=true`면 업무를 `blocked → open`으로 옮기고 항목을 `active_in_aurora`로, `false`면 `cutover_approved`로만 둔다. **이미 `active_in_aurora`인 항목을 다시 승인하면** 아무 것도 바꾸지 않고 `applied=false, alreadyActive=true`로 답하며 `migration.cutover_replayed` 감사만 남긴다. 승인 감사에는 사유·`legacyStopped=true`·효과 키·비교 id·업무 id를 남긴다.
+- **이유**: §14.2 “업무별 전환 승인 → 기존 해당 예약 중복 실행 방지 → 신규 예약 활성”, “SNS/응모 실제 실행은 양쪽 동시 활성화 금지”, §16.7 “전체 신규 자동화 일괄 활성화하지 않는다”. 시스템은 레거시 예약을 멈출 수 없으므로, 멈췄다는 사실은 사람의 확인으로만 들어올 수 있다.
+- **영향**: 확인 체크 없이는 화면 버튼이 비활성이고 서버도 `LEGACY_STOP_UNCONFIRMED`로 거절한다(둘 다 같은 규칙). 전환은 한 단위씩이며 일괄 승인 API는 없다. `p_activate=false`는 “승인만 먼저” 경로다.
+- **검증**: INTEGRATION — 중지 미확인 거절(업무·항목·감사 불변), 비교 없음·출처 미확인 거절과 확인 후 통과, 승인 성공(업무 open·감사 warning·효과 키 기록), 중복 승인 시 업무 수·버전·승인 감사 불변, 승인만→활성 2단계, 다른 업무의 효과 키 충돌 거절, 버전 불일치·사유 없음·비밀 사유·없는 항목. UNIT — 사유+체크 전까지 버튼 비활성, 호출 인자, `LEGACY_STOP_UNCONFIRMED` 표시.
+
+## D-061 원복은 예약을 되돌리며, 이미 실행된 외부 행동을 취소했다고 말하지 않는다
+
+- **결정**: `v1_rollback_cutover_unit(item_id, reason, expected_version?)`는 사유를 필수로 받고, 중앙 업무가 `open`이면 `blocked`로, `claimed`/`submitted`면 `cancelled`로(임대 토큰 제거) 옮기며, `done`/`failed`/`cancelled`면 **상태를 바꾸지 않고** `taskStateKept=true`로 답한다. 항목은 `rolled_back`이 되고 `rolled_back_at/by/reason`이 남는다. 이미 원복된 항목은 `applied=false`로 아무 것도 바꾸지 않는다. 응답 문구는 “이미 실행된 외부 행동(게시·응모)은 자동으로 취소되지 않습니다”를 포함한다.
+- **이유**: §5.1 “외부 부작용 작업의 취소는 새 실행 금지 및 취소 요청을 의미하며 이미 진행된 외부 행동을 자동 취소하지 않는다”, §14.2 “문제 시 원복”. 원복이 과거를 되돌린 것처럼 보이면 사용자가 실제 게시물·응모를 확인하지 않게 된다.
+- **영향**: 끝난 업무의 결과 보고서는 그대로 남고, 레거시 운영으로 복귀한다. `effect_keys` 행은 지우지 않는다(같은 외부 행동의 재실행을 막는 장치이므로 남겨야 한다).
+- **검증**: INTEGRATION — open→blocked·감사 warning·이유/상태 기록, claimed→cancelled·토큰 제거, done 유지+`taskStateKept`, 중복 원복 무변경, 사유 없음 거절, 원복 후 비교·출처 확인 거절.
+
+## D-062 이관 키는 결정적으로 만들고, 비밀은 어느 산출물에도 옮기지 않는다
+
+- **결정**: `scripts/lib/legacy-mapper.mjs`가 (1) `idempotencyKey = legacy:<sourceSystem>:<sourceId>`, (2) `effectKey = <sourceSystem>:<sourceId>:<actionKind>`(외부 행동이 있는 `respond`·`publish`만, `track`/`none`은 null), (3) `sourceHash = sha256(canonicalJson(legacy))`을 만든다. canonical JSON은 키 정렬이라 같은 행은 항상 같은 해시가 된다. 비밀 모양 문자열은 `[redacted]`로 바꾸고 `SECRET_SHAPE_REDACTED:<field>` 경고를 남긴다. 기한은 `YYYY-MM-DD`를 그날 23:59:59 KST로, `YYYY-MM-DD HH:mm`을 KST 시각으로 해석하고 해석 불가면 `dueAt=null`+경고다. 이 모듈은 네트워크·DB·시계를 쓰지 않는다(배치 키 기본값만 호출 시각 사용).
+- **이유**: 키가 흔들리면 같은 응모를 두 번 가져오고, 외부 행동 두 번으로 이어진다. §14.2·§5.5, AGENTS.md §1(비밀·개인정보 미기록), `MASTER_SPEC.md` §0.5.
+- **영향**: 레거시 스키마가 예상과 달라도(컬럼명·기한 형식) 거절/경고가 남고 조용히 다른 값으로 바뀌지 않는다. 제목·id 길이는 자르지 않고 거절한다(자르면 다른 행의 업무가 된다).
+- **검증**: UNIT 16건 — 키 결정성·키 순서 무관 해시·행동별 키·필드 매핑·검증 거절 4종·비밀 마스킹·기한 5종·행동 추론 6종·배치 집계·중복·비교 3종. CLI 수동 실행 — 5행 → 수집 4/거절 1(경고 2), 비교 일치 4 → exit 0, 한 필드 변경 → 불일치 1 → exit 1.
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
@@ -452,8 +494,8 @@
 | 관리자 Auth 계정 | Supabase Dashboard에서 관리자 계정 생성(초대) | 비밀번호는 에이전트가 다루지 않음 |
 | 실제 앱 실측 일정 | 앱별 예약 확인·로그인 협조 | P0 게이트(1개 앱 왕복) |
 | 기획 담당 | 이명박 외 대체 기획 AI 지정 여부 | 부재 시 PLAN 대기 |
-| `event-entries` 이관 착수 | P8 일정과 방식 | 기존 운영 중단 금지 |
-| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` → P5 `20261211220000_p5_memory_learning_performance.sql` → P6 `20261211230000_p6_admin_ops_notifications.sql` → P7 `20261211235000_p7_quota_retention_backup.sql` 순서로 승인 후 적용 | 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`·`/memory`·`/learning`·P6 15개 메뉴, P7 `/ops`·`/development` 카드가 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3에, P5는 P4의 task·verification 컬럼에, P6는 P4·P5와 `entities.parent_id`에, P7은 P6의 `v1_get_ops_summary`·`v1_get_settings`와 P1·P4의 두 생성 RPC에 의존한다. 절차는 RUNBOOK 2-2b~2-2f |
+| `event-entries` 이관 착수 | ~~P8 일정과 방식~~ **경로 구현·검증됨(PR #9)**, 실제 수집·전환 시점은 사용자 결정 | 기존 운영 중단 금지. 레거시 표 읽기(내보내기)와 레거시 예약 중지는 사용자 손이 필요하다. P8 마이그레이션 적용 전에는 수집 RPC가 없다 |
+| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` → P5 `20261211220000_p5_memory_learning_performance.sql` → P6 `20261211230000_p6_admin_ops_notifications.sql` → P7 `20261211235000_p7_quota_retention_backup.sql` → P8 `20261212000000_p8_legacy_migration_cutover.sql` 순서로 승인 후 적용 | 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`·`/memory`·`/learning`·P6 15개 메뉴, P7 `/ops`·`/development` 카드가 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3에, P5는 P4의 task·verification 컬럼에, P6는 P4·P5와 `entities.parent_id`에, P7은 P6의 `v1_get_ops_summary`·`v1_get_settings`와 P1·P4의 두 생성 RPC에 의존하고, P8은 P7의 `write_gate`(보호 모드)와 P1·P4의 tasks·knowledge에 의존한다. 절차는 RUNBOOK 2-2b~2-2g |
 | P7 백업 실행 주체 | 수동 export를 누가 언제 실행하고 어디(개인 PC/Drive)에 둘지 | 자동 백업은 아직 없다. `/ops`는 “수동 백업 필요”로 표시한다. 암호는 사용자 관리·별도 보관 |
 | P7 보존 정리 적용 | 운영에서 90일 정리를 실제로 적용할지, 기간을 바꿀지 | 기본은 미리보기. 적용은 검증·복원 시험된 백업이 후보보다 나중이어야 한다 |
 | 앱·계정·바인딩 등록 | 실제 앱/계정 label·quota group·capability 확정 후 `/apps` 등록 폼(P5 `v1_register_app_binding`) 또는 기존 SQL 시드 | P5부터 admin 화면 등록 가능. 등록은 candidate/probation만, active 승격은 수습 증거 후 |

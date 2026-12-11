@@ -104,7 +104,7 @@ export function AppShell() {
             <AuroraMark size={38} />
             <span className="brand-text">
               <span className="brand-word">AURORA</span>
-              <span className="brand-sub">PERSONAL AI OS · P6</span>
+              <span className="brand-sub">PERSONAL AI OS · P8</span>
             </span>
           </Link>
           <button type="button" className="icon-btn drawer-close" aria-label="메뉴 닫기" onClick={() => setDrawerOpen(false)}>
@@ -206,7 +206,7 @@ export function AppShell() {
               ☰
             </button>
             <p className="topbar-title">
-              운영센터 <span aria-hidden="true">·</span> P6 15개 메뉴 · 통합 관제·알림
+              운영센터 <span aria-hidden="true">·</span> P8 15개 메뉴 · 이관·전환
             </p>
           </div>
           <div className="topbar-right">
@@ -227,7 +227,7 @@ export function AppShell() {
         </main>
 
         <footer className="footer-note">
-          AURORA P6 · 실제 앱 왕복 검증 전에는 “연결됨”으로 표시하지 않습니다.
+          AURORA P8 · 실제 앱 왕복 검증 전에는 “연결됨”으로 표시하지 않습니다.
         </footer>
       </div>
 
