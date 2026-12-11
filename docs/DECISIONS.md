@@ -370,6 +370,41 @@
 - **영향**: claim 가드가 이미 eos/disabled를 제외하므로 EOS 이후 새 임대는 없다. 인증 자체는 저장하지 않으므로 “폐기”는 재사용 금지 표시와 가용 차단이다. 신규 앱은 수습 업무 증거 없이 active로 등록할 수 없다(등록 API가 거절).
 - **검증**: INTEGRATION — app/account/binding 생성과 `app.registered` event, 비관리자·중복·active 등록 거절, candidate→active 직접 전이 23514, candidate→probation→active, active→eos 후 availability blocked·meta 기록·행 유지·claim 거절·재활성 거절, `/apps` 등록 폼 UNIT(MOCK).
 
+## D-047 관제 지표는 행에서 계산하고, 분모·관측이 없으면 비운다
+
+- **결정**: `v1_get_ops_summary`가 §10.3의 `ready backlog`, `oldest ready age`, `lease timeout rate`, `completion rate`, `retry count`, `approval waiting`, `effect_unknown count`, `verified connection count`, 24시간 이벤트/에러, DB 크기와 무료 한도 밴드를 실제 행에서 계산한다. lease timeout rate는 최근 7일 `task_claimed` 이벤트를 분모로 쓰고, 분모가 0이면 `null`이다. completion rate는 최근 7일 `done/(done+failed)`이며 끝난 업무가 없으면 `measured=false`, `rate=null`이다. DB 크기는 `pg_database_size`가 실패하면 `observed=false`로 두고, 공급자 쿼터(egress·Storage·Edge)는 `unconfirmed`로 명시한다. AI 앱 내부 행동은 `unobservable` 목록으로 따로 적는다.
+- **이유**: §10.3 “허구 퍼센트 금지”, §13.1 “실제 provider 사용량을 조회할 수 없다면 관리자 확인값 또는 명시적인 로컬 추정만 표시”, T27. 비율을 0%로 채우면 장애가 없는 것처럼 읽힌다.
+- **영향**: 모든 지표에 `observedAt`이 붙고, 화면은 “측정값 없음/미관측”을 그대로 표시한다. `limit.db_free_bytes` 정책으로 한도만 조정할 수 있으며 기본 500MB는 2026-12-11 공식 문서 기준이다. 대시보드의 실제 사용량은 이 서버가 읽지 않는다.
+- **검증**: INTEGRATION — 준비 backlog(의존 미완료 제외), oldest age, 임대 만료·활성 수, 7일 claim/lease_expired 비율, 완료율 1/3, 재시도, 승인 대기, effect_unknown, 7일 내 가용 관측 연결 수, 24시간 이벤트/에러, DB 한도·밴드·providerQuota unconfirmed, 장애 목록, 분모 없을 때 null, 비관리자 거절.
+
+## D-048 알림은 조건 fingerprint와 확인 상태로 만든다
+
+- **결정**: `notifications`는 조건의 fingerprint(`approval:<task>`, `failure:<task>`, `effect_unknown:<task>`, `quota:<binding>`, `stale_lease:<task>`, `event:<event>` 등)와 확인 상태를 저장한다. `v1_list_notifications`를 읽을 때 `app_private.notification_candidates()`가 현재 상태에서 조건을 다시 계산해 upsert하며, 같은 fingerprint는 쿨다운(기본 10분, `limit.notification_cooldown_minutes`) 안에서 `occurrence_count`를 늘리지 않는다. 확인·닫기·미루기는 `v1_ack_notification`이 감사 이벤트와 함께 기록하고, 닫힌 행은 같은 조건이 다시 관측되어도 되살리지 않는다. 조건이 사라진 알림은 삭제하지 않고 `stillActive=false`로 보여 준다.
+- **이유**: §12.3 “알림은 동일 사건 fingerprint 및 쿨다운으로 중복 억제”, T27. 생산자(에이전트)가 알림을 쓰게 하면 알림이 없는 장애가 “알림 없음=정상”으로 읽힌다. 조건에서 파생하면 관측된 사실과 알림이 어긋나지 않는다.
+- **영향**: 알림 행은 사용자가 확인한 이력이고, 조건 자체의 원본은 tasks/events/entities다. 방해 금지 시간(기본 22:00–07:00 Asia/Seoul)은 `notification_settings`에 저장하며 웹 알림 센터 표시는 막지 않는다. 이메일·웹푸시는 연결·수신 테스트 전까지 `not_connected`이고 `v1_set_notification_preferences`가 켜기를 `CHANNEL_NOT_CONNECTED`로 거절한다.
+- **검증**: INTEGRATION — 조건에서 알림 생성·중요도 분류, 두 번 읽어도 1건·occurrence 1, 조건 해소 시 stillActive false, 확인 후 재관측 전 reopen 없음, ack/unack/snooze/dismiss와 감사 이벤트, 기본 22–07 시간대, 같은 시작·끝 거절, 잘못된 시간대·채널 거절, 방해 금지 중 일반 알림 억제 수, 비관리자 거절.
+
+## D-049 브리핑은 SQL 사실 집계이며 AI 작성으로 표시하지 않는다
+
+- **결정**: `v1_briefing`은 KST 하루 경계로 전일 완료·실패·신규 보고서·검증·기억 활성화·승인 대기·미확인 알림·무료 자원·오늘 계획을 집계하고 `observation.source='sql_facts'`, `aiGenerated=false`, `aiSummaryAvailable=false`를 함께 돌려준다. 화면은 “SQL 집계 · AI 요약 아님” 배지를 붙인다.
+- **이유**: §12.3 “요약 AI가 부재하면 SQL 집계 기반 임시 브리핑을 표시하며 AI 작성으로 표시하지 않는다”, T27. 요약을 지어내면 사용자가 확인한 사실과 AI 추론을 구분할 수 없다.
+- **영향**: 요약 AI가 연결되기 전까지 브리핑은 목록과 수치뿐이다. 관측 지연은 마지막 이벤트 시각과의 차이로 표시하고, 이벤트가 없으면 `null`이다.
+- **검증**: INTEGRATION — 전일 완료·실패·미완료·오늘 마감·승인 대기 집계, `aiGenerated=false`, AI 요약 아님 문구, 비관리자 거절.
+
+## D-050 워크스페이스·프로젝트·목표 계층과 측정
+
+- **결정**: `entities.parent_id`를 추가해 project는 workspace에, goal은 workspace(또는 project)에 속한다. `v1_create_workspace`/`v1_create_project`/`v1_create_goal`은 admin 전용이고 감사 이벤트를 남긴다. 목표는 `baseline`·`target`·`direction`을 필수로 받고 같으면 거절한다. `goal_measurements`가 날짜·값·근거·기록자를 저장하며, 측정이 없으면 `progress.measured=false`, `percent=null`, `status='unmeasured'`다. 진행률은 `(value-baseline)/(target-baseline)`(감소 방향은 반대)로만 계산하고 0~100%로 자른 표시값과 원래 ratio를 함께 준다.
+- **이유**: §4.2 goal(“사용자가 설정한 목표는 AI가 변경할 수 없음”), §12.1 `/goals` “진행률/미측정”, T28. 측정하지 않은 목표를 0%로 그리면 실적이 나쁜 것처럼 보이고, AI가 목표를 바꿀 수 있으면 기준선이 사라진다.
+- **영향**: 목표·워크스페이스 생성·조회는 admin만 가능하며 에이전트는 목록도 읽지 못한다. 업무의 `goal_id`는 연결용이며 권한에는 쓰지 않는다. 기간은 시작·끝을 함께 주거나 둘 다 비워야 한다.
+- **검증**: INTEGRATION — 워크스페이스/프로젝트 생성·중복·잘못된 식별자·비관리자 거절, 목표 필수값·같은 기준선·방향·반쪽 기간 거절, 측정 전 미측정, 증가 0.5·감소 0.75·달성 100%, 미래 측정 거절, 비관리자 거절, 목록의 워크스페이스 이름과 측정 횟수.
+
+## D-051 15개 메뉴 셸: 로컬 표시 설정과 미동작 버튼 0
+
+- **결정**: `src/app/navigation.ts`의 15개 §12.1 메뉴를 사이드바 그룹(오늘·일·기록·연결·시스템)으로 보여 주고, `/planning`·`/learning`·`/agent`는 도구 그룹으로 남긴다. 테마(라이트/다크/시스템), 메뉴 즐겨찾기, 홈 위젯 순서·숨김은 `localStorage`(`aurora.preferences.v1`)에만 저장하고 `data-theme`으로 적용한다. 모바일은 드로어 + 하단 5개 내비게이션을 쓴다. 모든 버튼은 onClick 또는 submit이어야 하며, 이를 `tests/unit/preferences.test.ts`가 소스에서 검사한다.
+- **이유**: §12.1 “PC 사이드바/모바일 반응형, 라이트/다크/시스템 테마, 대시보드 위젯 순서/숨김, 메뉴 즐겨찾기, 검색·페이지네이션, 화면 모든 버튼에 실제 기능 또는 명확한 비활성 사유”, T23 “미동작 버튼 0”.
+- **영향**: 표시 설정은 서버 정책이 아니며 다른 기기·다른 사용자에게 적용되지 않는다. 권한·정책은 여전히 서버 RPC가 판단하고, 비관리자에게는 화면이 거절 사유와 실제 역할을 보여 준다. 즐겨찾기 중복 표시로 같은 메뉴의 링크·별표가 두 곳에 나타날 수 있다(둘 다 실제 동작).
+- **검증**: UNIT — 15개 메뉴 1회씩, 즐겨찾기 추가/해제와 저장, 테마 순환과 `data-theme`, 메뉴 검색 결과·무결과 문구, 드로어 열림/닫힘과 `aria-expanded`, 모든 버튼 onClick/submit 소스 검사, 13개 화면 렌더·주요 RPC 호출(브리핑 배지, 미측정 목표, 측정 기록, 알림 확인, 승인 payload 해시, 내보내기 활성 조건, 테마·긴급 정지).
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
@@ -382,7 +417,7 @@
 | 실제 앱 실측 일정 | 앱별 예약 확인·로그인 협조 | P0 게이트(1개 앱 왕복) |
 | 기획 담당 | 이명박 외 대체 기획 AI 지정 여부 | 부재 시 PLAN 대기 |
 | `event-entries` 이관 착수 | P8 일정과 방식 | 기존 운영 중단 금지 |
-| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` → P5 `20261211220000_p5_memory_learning_performance.sql` 순서로 승인 후 적용 | 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`·`/memory`·`/learning`이 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3에, P5는 P4의 task·verification 컬럼에 의존한다. 절차는 RUNBOOK 2-2b~2-2d |
+| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` → P5 `20261211220000_p5_memory_learning_performance.sql` → P6 `20261211230000_p6_admin_ops_notifications.sql` 순서로 승인 후 적용 | 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`·`/memory`·`/learning`·P6 15개 메뉴가 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3에, P5는 P4의 task·verification 컬럼에, P6는 P4·P5와 `entities.parent_id`에 의존한다. 절차는 RUNBOOK 2-2b~2-2e |
 | 앱·계정·바인딩 등록 | 실제 앱/계정 label·quota group·capability 확정 후 `/apps` 등록 폼(P5 `v1_register_app_binding`) 또는 기존 SQL 시드 | P5부터 admin 화면 등록 가능. 등록은 candidate/probation만, active 승격은 수습 증거 후 |
 | P3 재시도 예산 | 기본 2회 유지 vs 정책으로 증설 | `limit.task_retry_attempts`. 변경은 사용자 |
 | 만료 임대 회수 Cron | Supabase Cron 등록 승인(5분 간격) | `v1_reclaim_expired_leases_scheduler`는 service_role 전용. RUNBOOK 2-3 |

@@ -91,6 +91,9 @@ beforeEach(async () => {
   await db.exec(`
     truncate table
       app_private.events,
+      app_private.notifications,
+      app_private.notification_settings,
+      app_private.goal_measurements,
       app_private.learning_proposals,
       app_private.evaluations,
       app_private.knowledge,
@@ -126,9 +129,12 @@ const TABLES = [
   'entities',
   'evaluations',
   'events',
+  'goal_measurements',
   'idempotency_keys',
   'knowledge',
   'learning_proposals',
+  'notification_settings',
+  'notifications',
   'policies',
   'reports',
   'tasks',
@@ -3649,5 +3655,1087 @@ describe('P5 security boundary', () => {
     )
     expect(proposed.ok).toBe(false)
     expect(proposed.code).toBe('UNAUTHENTICATED')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P6 — admin operations centre, alerting, briefing, workspaces and goals
+// INTEGRATION on the same PGlite engine (never REAL-APP). The fixtures below are
+// local to this block so the P1–P5 helpers keep their contracts.
+// ---------------------------------------------------------------------------
+async function p6Task(options: {
+  title: string
+  status?: string
+  kind?: string
+  priority?: number
+  createdAt?: string
+  finishedAt?: string
+  dueAt?: string
+  dependsOn?: string[]
+  failureCode?: string | null
+  verificationLevel?: number
+  risk?: string
+  claimedByAgent?: boolean
+  lockedUntil?: string
+  approvalRequestedAt?: string
+}): Promise<string> {
+  const status = options.status ?? 'open'
+  const claimed = status === 'claimed'
+  const depends = options.dependsOn?.length
+    ? `array[${options.dependsOn.map((id) => `'${id}'::uuid`).join(',')}]`
+    : `'{}'::uuid[]`
+  const approvalRequested = options.approvalRequestedAt ?? ''
+
+  const rows = await query<{ id: string }>(
+    `insert into app_private.tasks
+       (title, kind, status, priority, created_at, finished_at, due_at, depends_on,
+        failure_code, failure_reported_at, verification_level, risk,
+        claimed_by, locked_until, approval_requested_at, approval_expires_at,
+        approval_payload_hash)
+     values (
+       '${options.title}',
+       '${options.kind ?? 'EXECUTE'}',
+       '${status}',
+       ${options.priority ?? 50},
+       coalesce(nullif('${options.createdAt ?? ''}', '')::timestamptz, now()),
+       nullif('${options.finishedAt ?? ''}', '')::timestamptz,
+       nullif('${options.dueAt ?? ''}', '')::timestamptz,
+       ${depends},
+       ${options.failureCode ? `'${options.failureCode}'` : 'null'},
+       case when '${options.failureCode ?? ''}' = '' then null else now() end,
+       ${options.verificationLevel ?? 0},
+       '${options.risk ?? 'LOW'}',
+       ${claimed ? `(select id from app_private.entities where auth_user_id = '${AGENT_UID}')` : 'null'},
+       nullif('${options.lockedUntil ?? ''}', '')::timestamptz,
+       nullif('${approvalRequested}', '')::timestamptz,
+       case when '${approvalRequested}' = '' then null else now() + interval '1 day' end,
+       case when '${approvalRequested}' = '' then null else 'abcdef0123456789abcdef0123456789' end
+     )
+     returning id`,
+  )
+  return rows[0].id
+}
+
+async function p6Binding(options: {
+  name: string
+  lifecycle?: string
+  availability?: string
+  observedAt?: string
+  agentUid?: string | null
+}): Promise<string> {
+  const agent = options.agentUid === null
+    ? 'null'
+    : `(select id from app_private.entities where auth_user_id = '${options.agentUid ?? AGENT_UID}')`
+  const app = await query<{ id: string }>(
+    `insert into app_private.entities (kind, name) values ('app', '${options.name} 앱') returning id`,
+  )
+  const account = await query<{ id: string }>(
+    `insert into app_private.entities (kind, name, app_id)
+     values ('app_account', '${options.name} 계정', '${app[0].id}') returning id`,
+  )
+  const rows = await query<{ id: string }>(
+    `insert into app_private.entities
+       (kind, name, lifecycle, availability, availability_observed_at, agent_id, app_id, app_account_id)
+     values (
+       'binding', '${options.name}', '${options.lifecycle ?? 'active'}',
+       '${options.availability ?? 'unknown'}',
+       nullif('${options.observedAt ?? ''}', '')::timestamptz,
+       ${agent}, '${app[0].id}', '${account[0].id}'
+     )
+     returning id`,
+  )
+  return rows[0].id
+}
+
+async function p6Workspace(slug = 'ops-room'): Promise<string> {
+  const created = await call<{ workspace: { id: string } }>(
+    'admin',
+    'public.v1_create_workspace',
+    `'운영 워크스페이스', '${slug}', '설명'`,
+  )
+  expect(created.ok).toBe(true)
+  return created.data.workspace.id
+}
+
+// ---------------------------------------------------------------------------
+// Reports (§12.1 /reports)
+// ---------------------------------------------------------------------------
+describe('P6 reports', () => {
+  async function insertReport(options: {
+    summary: string
+    kind?: string
+    status?: string
+    created?: string
+    taskId?: string | null
+  }): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `insert into app_private.reports
+         (task_id, author_entity_id, kind, status, summary, body, evidence, metadata, created_at)
+       values (
+         ${options.taskId ? `'${options.taskId}'` : 'null'},
+         (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+         '${options.kind ?? 'result'}',
+         '${options.status ?? 'submitted'}',
+         '${options.summary}',
+         '{"text":"근거 본문 전체"}'::jsonb,
+         '[{"source_url":"https://example.org/a","source_title":"공식 공고","source_type":"official","observed_at":"2026-12-11T06:00:00Z","status":"observed"}]'::jsonb,
+         '{"verdict":"pass"}'::jsonb,
+         coalesce(nullif('${options.created ?? ''}', '')::timestamptz, now())
+       )
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  it('filters by kind, period and task, paginates and returns the full body only on detail', async () => {
+    const taskId = await p6Task({ title: '보고 업무' })
+    const first = await insertReport({ summary: '어제 결과', taskId, created: '2026-12-09T12:00:00Z' })
+    await insertReport({ summary: '오늘 검증', kind: 'verification', created: '2026-12-11T12:00:00Z' })
+    await insertReport({ summary: '오늘 결과', created: '2026-12-11T13:00:00Z' })
+
+    const all = await call<{
+      reports: { summary: string; bodyPreview: string; sources: { url: string }[]; evidenceCount: number }[]
+      total: number
+      count: number
+      nextOffset: number | null
+    }>('admin', 'public.v1_list_reports')
+    expect(all.ok).toBe(true)
+    expect(all.data.total).toBe(3)
+    expect(all.data.count).toBe(3)
+    expect(all.data.reports[0].summary).toBe('오늘 결과')
+    expect(all.data.reports[0].bodyPreview).toContain('근거 본문')
+    expect(all.data.reports[0].sources[0].url).toBe('https://example.org/a')
+    expect(all.data.reports[0].evidenceCount).toBe(1)
+
+    const page = await call<{ total: number; count: number; nextOffset: number | null }>(
+      'admin',
+      'public.v1_list_reports',
+      `null, null, null, null, null, null, null, 1, 1`,
+    )
+    expect(page.data.total).toBe(3)
+    expect(page.data.count).toBe(1)
+    expect(page.data.nextOffset).toBe(2)
+
+    const period = await call<{ reports: { summary: string }[] }>(
+      'admin',
+      'public.v1_list_reports',
+      `null, null, null, null, '2026-12-09T00:00:00Z', '2026-12-10T00:00:00Z'`,
+    )
+    expect(period.data.reports.map((r) => r.summary)).toEqual(['어제 결과'])
+
+    const byTask = await call<{ total: number }>('admin', 'public.v1_list_reports', `null, null, '${taskId}'`)
+    expect(byTask.data.total).toBe(1)
+
+    const detail = await call<{
+      report: { summary: string; body: { text: string }; evidence: unknown[] }
+      taskDetail: { verificationLevelLabel: string } | null
+      revisions: unknown[]
+      answers: unknown
+    }>('admin', 'public.v1_get_report', `'${first}'`)
+    expect(detail.ok).toBe(true)
+    expect(detail.data.report.body.text).toBe('근거 본문 전체')
+    expect(detail.data.report.evidence).toHaveLength(1)
+    expect(detail.data.taskDetail?.verificationLevelLabel).toBe('형식 검사')
+
+    const missing = await call('admin', 'public.v1_get_report', `gen_random_uuid()`)
+    expect(missing.code).toBe('NOT_FOUND')
+  })
+
+  it('refuses a non-admin and invalid filters', async () => {
+    const agent = await call('agent', 'public.v1_list_reports')
+    expect(agent.code).toBe('FORBIDDEN')
+
+    const badKind = await call('admin', 'public.v1_list_reports', `'unknown'`)
+    expect(badKind.code).toBe('VALIDATION_ERROR')
+
+    const badPeriod = await call(
+      'admin',
+      'public.v1_list_reports',
+      `null, null, null, null, '2026-12-11T00:00:00Z', '2026-12-10T00:00:00Z'`,
+    )
+    expect(badPeriod.code).toBe('VALIDATION_ERROR')
+
+    const longQuery = await call(
+      'admin',
+      'public.v1_list_reports',
+      `null, null, null, null, null, null, '${'a'.repeat(101)}'`,
+    )
+    expect(longQuery.code).toBe('VALIDATION_ERROR')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Notifications and quiet hours (§12.3, T27)
+// ---------------------------------------------------------------------------
+describe('P6 notifications', () => {
+  interface NotificationItem {
+    id: string
+    fingerprint: string
+    severity: string
+    category: string
+    state: string
+    occurrenceCount: number
+    lastSeenAt: string
+    ackedAt: string | null
+    reopened: boolean
+    stillActive: boolean
+    requiresAck: boolean
+    snoozed: boolean
+  }
+
+  interface NotificationData {
+    notifications: NotificationItem[]
+    counts: { total: number; unread: number; bySeverity: Record<string, number> }
+    groups: { category: string; count: number }[]
+    quiet: {
+      start: string
+      end: string
+      timezone: string
+      inQuietHours: boolean
+      suppressedCount: number
+      note: string
+    }
+    settings: { quietStart: string; quietEnd: string; version: number }
+    delivery: { webCenter: { state: string }; email: { state: string }; push: { state: string } }
+  }
+
+  it('derives alerts from conditions, classifies importance and suppresses a repeated observation', async () => {
+    await p6Task({
+      title: '승인할 업무',
+      status: 'waiting_approval',
+      risk: 'HIGH',
+      verificationLevel: 4,
+      approvalRequestedAt: '2026-12-11T08:00:00Z',
+    })
+    await p6Task({
+      title: '실패한 업무',
+      status: 'failed',
+      failureCode: 'TRANSIENT_NETWORK',
+      finishedAt: '2026-12-11T09:00:00Z',
+    })
+    await p6Task({ title: '오래 대기', status: 'open', createdAt: '2026-12-09T00:00:00Z' })
+    await p6Binding({ name: '한도 소진 앱', availability: 'quota_exhausted_confirmed', observedAt: '2026-12-11T09:00:00Z' })
+
+    const first = await call<NotificationData>('admin', 'public.v1_list_notifications')
+    expect(first.ok).toBe(true)
+    const byFingerprint = new Map(first.data.notifications.map((n) => [n.fingerprint, n]))
+
+    const approval = [...byFingerprint.values()].find((n) => n.category === 'approval')!
+    expect(approval).toMatchObject({ severity: 'critical', requiresAck: true, state: 'unread' })
+
+    const failure = [...byFingerprint.values()].find((n) => n.category === 'failure')
+    expect(failure).toMatchObject({ severity: 'important', requiresAck: true })
+
+    const backlog = [...byFingerprint.values()].find((n) => n.category === 'queue')
+    expect(backlog).toMatchObject({ severity: 'trend' })
+
+    const quota = [...byFingerprint.values()].find((n) => n.category === 'quota')
+    expect(quota).toMatchObject({ severity: 'important' })
+
+    expect(first.data.counts.bySeverity.critical).toBe(1)
+    expect(first.data.counts.bySeverity.important).toBe(2)
+    expect(first.data.groups.map((g) => g.category)).toContain('approval')
+    expect(first.data.delivery.email.state).toBe('not_connected')
+    expect(first.data.delivery.push.state).toBe('not_connected')
+
+    // A second read inside the cooldown is the same occurrence, not a new one.
+    const second = await call<NotificationData>('admin', 'public.v1_list_notifications')
+    expect(second.data.counts.total).toBe(first.data.counts.total)
+    const same = second.data.notifications.find((n) => n.fingerprint === approval.fingerprint)
+    expect(same?.id).toBe(approval.id)
+    expect(same?.occurrenceCount).toBe(1)
+    expect(same?.lastSeenAt).toBe(approval.lastSeenAt)
+
+    // A condition that clears is shown as no longer active, not deleted.
+    await query(`delete from app_private.tasks where title = '오래 대기'`)
+    const third = await call<NotificationData>('admin', 'public.v1_list_notifications')
+    expect(third.data.notifications.find((n) => n.category === 'queue')?.stillActive).toBe(false)
+  })
+
+  it('acknowledges an alert, records the audit event and reopens only on a new occurrence', async () => {
+    await p6Task({
+      title: '승인할 업무',
+      status: 'waiting_approval',
+      approvalRequestedAt: '2026-12-11T08:00:00Z',
+    })
+    const listed = await call<NotificationData>('admin', 'public.v1_list_notifications')
+    const alert = listed.data.notifications.find((n) => n.category === 'approval')!
+
+    const acked = await call<{ notification: { state: string; ackedAt: string } }>(
+      'admin',
+      'public.v1_ack_notification',
+      `'${alert.id}', 'ack', null, '확인함'`,
+    )
+    expect(acked.ok).toBe(true)
+    expect(acked.data.notification.state).toBe('acknowledged')
+    expect(acked.data.notification.ackedAt).not.toBeNull()
+
+    const again = await call<NotificationData>('admin', 'public.v1_list_notifications')
+    const afterAck = again.data.notifications.find((n) => n.id === alert.id)!
+    expect(afterAck.state).toBe('acknowledged')
+    expect(afterAck.reopened).toBe(false)
+
+    const events = await call<{ events: { eventType: string }[] }>(
+      'admin',
+      'public.v1_list_events',
+      `'notification.acknowledged'`,
+    )
+    expect(events.data.events).toHaveLength(1)
+
+    const unacked = await call<{ notification: { state: string } }>(
+      'admin',
+      'public.v1_ack_notification',
+      `'${alert.id}', 'unack'`,
+    )
+    expect(unacked.data.notification.state).toBe('unread')
+
+    const snoozed = await call<{ notification: { snoozedUntil: string | null } }>(
+      'admin',
+      'public.v1_ack_notification',
+      `'${alert.id}', 'snooze', 30`,
+    )
+    expect(snoozed.data.notification.snoozedUntil).not.toBeNull()
+
+    const dismissed = await call<{ notification: { state: string } }>(
+      'admin',
+      'public.v1_ack_notification',
+      `'${alert.id}', 'dismiss'`,
+    )
+    expect(dismissed.data.notification.state).toBe('dismissed')
+
+    const missing = await call('admin', 'public.v1_ack_notification', `gen_random_uuid(), 'ack'`)
+    expect(missing.code).toBe('NOT_FOUND')
+
+    const finalList = await call<NotificationData>('admin', 'public.v1_list_notifications')
+    expect(finalList.data.notifications.find((n) => n.id === alert.id)?.state).toBe('dismissed')
+  })
+
+  it('stores and validates the quiet window (default 22–07 KST) and refuses an unconnected channel', async () => {
+    const initial = await call<NotificationData>('admin', 'public.v1_list_notifications')
+    expect(initial.data.quiet.start).toBe('22:00')
+    expect(initial.data.quiet.end).toBe('07:00')
+    expect(initial.data.quiet.timezone).toBe('Asia/Seoul')
+    expect(initial.data.quiet.note).toContain('외부 전송은 연결되어 있지 않습니다')
+
+    const updated = await call<{ notifications: { quietStart: string; quietEnd: string; version: number } }>(
+      'admin',
+      'public.v1_set_notification_preferences',
+      `'23:00', '06:30', 'Asia/Seoul', true, '{"web":true,"email":false,"push":false}'::jsonb`,
+    )
+    expect(updated.ok).toBe(true)
+    expect(updated.data.notifications).toMatchObject({ quietStart: '23:00', quietEnd: '06:30', version: 2 })
+
+    const equal = await call('admin', 'public.v1_set_notification_preferences', `'22:00', '22:00'`)
+    expect(equal.code).toBe('VALIDATION_ERROR')
+
+    const badZone = await call('admin', 'public.v1_set_notification_preferences', `null, null, 'Mars/Olympus'`)
+    expect(badZone.code).toBe('VALIDATION_ERROR')
+
+    const emailOn = await call(
+      'admin',
+      'public.v1_set_notification_preferences',
+      `null, null, null, null, '{"web":true,"email":true,"push":false}'::jsonb`,
+    )
+    expect(emailOn.code).toBe('CHANNEL_NOT_CONNECTED')
+
+    const badKey = await call(
+      'admin',
+      'public.v1_set_notification_preferences',
+      `null, null, null, null, '{"sms":true}'::jsonb`,
+    )
+    expect(badKey.code).toBe('VALIDATION_ERROR')
+
+    const agentAttempt = await call('agent', 'public.v1_set_notification_preferences', `'20:00', '08:00'`)
+    expect(agentAttempt.code).toBe('FORBIDDEN')
+  })
+
+  it('keeps critical alerts visible and counts quiet-hour suppression only for low severities', async () => {
+    await p6Task({
+      title: '승인할 업무',
+      status: 'waiting_approval',
+      risk: 'HIGH',
+      approvalRequestedAt: '2026-12-11T08:00:00Z',
+    })
+    await p6Task({ title: '오래 대기', status: 'open', createdAt: '2026-12-09T00:00:00Z' })
+
+    await call(
+      'admin',
+      'public.v1_set_notification_preferences',
+      `'00:00', '23:59', 'Asia/Seoul', true`,
+    )
+
+    const listed = await call<NotificationData>('admin', 'public.v1_list_notifications')
+    expect(listed.data.quiet.inQuietHours).toBe(true)
+    expect(listed.data.quiet.suppressedCount).toBeGreaterThanOrEqual(1)
+    expect(listed.data.counts.bySeverity.critical).toBeGreaterThanOrEqual(1)
+
+    const agentView = await call('agent', 'public.v1_list_notifications')
+    expect(agentView.code).toBe('FORBIDDEN')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Operations summary (§10.3, T27)
+// ---------------------------------------------------------------------------
+describe('P6 operations summary', () => {
+  interface OpsData {
+    observedAt: string
+    tasks: {
+      readyBacklog: number
+      oldestReadyAgeSeconds: number | null
+      queue: {
+        open: number
+        waitingDependency: number
+        waitingApproval: number
+        claimed: number
+        blocked: number
+        staleLeases: number
+        activeLeases: number
+      }
+    }
+    leasing: { claims7d: number; leaseExpired7d: number; timeoutRate: number | null }
+    completion: { measured: boolean; rate: number | null; done7d: number; failed7d: number }
+    retries: { tasksRetried7d: number; retryCount7d: number }
+    approvals: { waiting: number; oldestWaitingSeconds: number | null }
+    effects: { effectUnknownTasks: number; preparedEffects: number }
+    connections: { verified: number; totalBindings: number }
+    events: { last24h: number; errorsLast24h: number; bySeverity: Record<string, number> }
+    freeResources: {
+      db: {
+        observed: boolean
+        observedBytes: number | null
+        limitBytes: number
+        ratio: number | null
+        band: string
+        thresholds: Record<string, number>
+      }
+      providerQuota: { state: string; note: string }
+    }
+    incidents: { type: string; severity: string }[]
+    unobservable: string[]
+  }
+
+  it('computes the queue, lease, completion, approval, effect and connection metrics from rows', async () => {
+    await p6Task({
+      title: '완료 업무',
+      status: 'done',
+      finishedAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+    })
+    await p6Task({
+      title: '실패 업무',
+      status: 'failed',
+      failureCode: 'TRANSIENT_NETWORK',
+      finishedAt: new Date(Date.now() - 86400000).toISOString(),
+    })
+    await p6Task({ title: '준비 업무', status: 'open' })
+    const waiting = await p6Task({ title: '선행 대기', status: 'waiting_dependency' })
+    await p6Task({ title: '의존 업무', status: 'open', dependsOn: [waiting] })
+    await p6Task({
+      title: '승인 업무',
+      status: 'waiting_approval',
+      approvalRequestedAt: new Date(Date.now() - 3600000).toISOString(),
+    })
+    await p6Task({
+      title: '만료 임대',
+      status: 'claimed',
+      lockedUntil: new Date(Date.now() - 3600000).toISOString(),
+    })
+    await p6Task({
+      title: '효과 미확인',
+      status: 'failed',
+      failureCode: 'EXTERNAL_EFFECT_UNKNOWN',
+      finishedAt: new Date().toISOString(),
+    })
+    await p6Binding({
+      name: '가용 앱',
+      availability: 'available_observed',
+      observedAt: new Date().toISOString(),
+    })
+    await p6Binding({ name: '구 앱', lifecycle: 'eos' })
+    await p6Binding({ name: '오래된 관측', availability: 'available_observed', observedAt: '2026-11-01T00:00:00Z' })
+
+    await query(`
+      insert into app_private.events (event_type, severity, payload) values
+        ('task_claimed', 'info', '{}'::jsonb),
+        ('task_claimed', 'info', '{}'::jsonb),
+        ('task_claimed', 'info', '{}'::jsonb),
+        ('task_claimed', 'info', '{}'::jsonb),
+        ('lease_expired', 'warning', '{}'::jsonb),
+        ('approval_granted', 'info', '{}'::jsonb)
+    `)
+
+    const summary = await call<OpsData>('admin', 'public.v1_get_ops_summary')
+    expect(summary.ok).toBe(true)
+    expect(summary.data.tasks.readyBacklog).toBe(1)
+    expect(summary.data.tasks.oldestReadyAgeSeconds).not.toBeNull()
+    expect(summary.data.tasks.queue.open).toBe(2)
+    expect(summary.data.tasks.queue.waitingDependency).toBe(1)
+    expect(summary.data.tasks.queue.waitingApproval).toBe(1)
+    expect(summary.data.tasks.queue.staleLeases).toBe(1)
+    expect(summary.data.leasing.claims7d).toBe(4)
+    expect(summary.data.leasing.leaseExpired7d).toBe(1)
+    expect(summary.data.leasing.timeoutRate).toBeCloseTo(0.25, 4)
+    expect(summary.data.completion.measured).toBe(true)
+    expect(summary.data.completion.rate).toBeCloseTo(1 / 3, 4)
+    expect(summary.data.completion.done7d).toBe(1)
+    expect(summary.data.completion.failed7d).toBe(2)
+    expect(summary.data.approvals.waiting).toBe(1)
+    expect(summary.data.approvals.oldestWaitingSeconds).toBeGreaterThan(0)
+    expect(summary.data.effects.effectUnknownTasks).toBe(1)
+    expect(summary.data.connections.verified).toBe(1)
+    expect(summary.data.connections.totalBindings).toBe(2)
+    expect(summary.data.events.last24h).toBe(6)
+    expect(summary.data.events.errorsLast24h).toBe(1)
+    expect(summary.data.events.bySeverity.warning).toBe(1)
+    expect(summary.data.freeResources.db.limitBytes).toBe(524288000)
+    expect(summary.data.freeResources.db.thresholds.protect).toBe(0.9)
+    expect(summary.data.freeResources.providerQuota.state).toBe('unconfirmed')
+    expect(summary.data.freeResources.providerQuota.note).toContain('Supabase 대시보드')
+    expect(summary.data.incidents.map((i) => i.type)).toEqual(
+      expect.arrayContaining(['effect_unknown', 'stale_lease', 'failed_task']),
+    )
+    expect(summary.data.unobservable.length).toBeGreaterThan(0)
+  })
+
+  it('leaves a rate empty when there is no denominator and refuses a non-admin', async () => {
+    await p6Task({ title: '준비만', status: 'open' })
+
+    const summary = await call<OpsData>('admin', 'public.v1_get_ops_summary')
+    expect(summary.data.leasing.timeoutRate).toBeNull()
+    expect(summary.data.leasing.claims7d).toBe(0)
+    expect(summary.data.completion.measured).toBe(false)
+    expect(summary.data.completion.rate).toBeNull()
+    expect(summary.data.approvals.oldestWaitingSeconds).toBeNull()
+
+    const agent = await call('agent', 'public.v1_get_ops_summary')
+    expect(agent.code).toBe('FORBIDDEN')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Daily briefing (§12.3)
+// ---------------------------------------------------------------------------
+describe('P6 daily briefing', () => {
+  interface BriefingData {
+    forDate: string
+    window: { start: string; end: string; timezone: string }
+    facts: {
+      counts: Record<string, number>
+      completed: { id: string; title: string }[]
+      failures: { id: string; title: string }[]
+      unfinished: { id: string; title: string }[]
+      todayPlan: { id: string; title: string }[]
+      freeResource: { limitBytes: number; band: string }
+    }
+    observation: {
+      source: string
+      aiGenerated: boolean
+      aiSummaryAvailable: boolean
+      observationDelaySeconds: number | null
+      note: string
+    }
+  }
+
+  it('reports yesterday as SQL facts, never as an AI-written summary', async () => {
+    const yesterday = await query<{ iso: string }>(
+      `select ((((now() at time zone 'Asia/Seoul')::date - 1)::timestamp + time '10:00')
+               at time zone 'Asia/Seoul')::text as iso`,
+    )
+    await p6Task({ title: '어제 완료', status: 'done', finishedAt: yesterday[0].iso })
+    await p6Task({
+      title: '어제 실패',
+      status: 'failed',
+      failureCode: 'NO_CONTACT',
+      finishedAt: yesterday[0].iso,
+    })
+    await p6Task({ title: '미완료', status: 'open', createdAt: '2026-12-10T12:00:00Z' })
+    const todayDue = await query<{ iso: string }>(
+      `select (((now() at time zone 'Asia/Seoul')::date::timestamp + time '18:00')
+               at time zone 'Asia/Seoul')::text as iso`,
+    )
+    await p6Task({ title: '오늘 마감', status: 'open', dueAt: todayDue[0].iso })
+    await p6Task({ title: '승인 대기', status: 'waiting_approval', approvalRequestedAt: '2026-12-11T08:00:00Z' })
+    await call('admin', 'public.v1_list_notifications')
+
+    const briefing = await call<BriefingData>('admin', 'public.v1_briefing')
+    expect(briefing.ok).toBe(true)
+    expect(briefing.data.window.timezone).toBe('Asia/Seoul')
+    expect(briefing.data.facts.counts.completed).toBe(1)
+    expect(briefing.data.facts.counts.failures).toBe(1)
+    expect(briefing.data.facts.counts.approvalsWaiting).toBe(1)
+    expect(briefing.data.facts.completed[0].title).toBe('어제 완료')
+    expect(briefing.data.facts.failures[0].title).toBe('어제 실패')
+    expect(briefing.data.facts.unfinished.some((t) => t.title === '미완료')).toBe(true)
+    expect(briefing.data.facts.todayPlan.some((t) => t.title === '오늘 마감')).toBe(true)
+    expect(briefing.data.facts.freeResource.limitBytes).toBe(524288000)
+    expect(briefing.data.observation).toMatchObject({
+      source: 'sql_facts',
+      aiGenerated: false,
+      aiSummaryAvailable: false,
+    })
+    expect(briefing.data.observation.note).toContain('AI가 작성한 요약이 아닙니다')
+
+    const agent = await call('agent', 'public.v1_briefing')
+    expect(agent.code).toBe('FORBIDDEN')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Workspaces, projects and goals (§12.1 /workspaces · /goals)
+// ---------------------------------------------------------------------------
+describe('P6 workspaces and goals', () => {
+  interface GoalData {
+    id: string
+    name: string
+    workspaceName: string
+    baseline: number
+    target: number
+    direction: string
+    measurementCount: number
+    latestMeasurement: { value: number } | null
+    progress: { measured: boolean; percent: number | null; ratio: number | null; status: string; note: string }
+  }
+
+  it('creates a workspace and project, refuses duplicates and invalid input', async () => {
+    const created = await call<{ workspace: { id: string; name: string; handle: string } }>(
+      'admin',
+      'public.v1_create_workspace',
+      `'생활 운영', 'life-admin', '생활 업무'`,
+    )
+    expect(created.ok).toBe(true)
+    expect(created.data.workspace).toMatchObject({ name: '생활 운영', handle: 'life-admin' })
+
+    const auto = await call<{ workspace: { handle: string } }>('admin', 'public.v1_create_workspace', `'자동 식별자'`)
+    expect(auto.data.workspace.handle).toMatch(/^ws-[a-z0-9]{10}$/)
+
+    const duplicate = await call('admin', 'public.v1_create_workspace', `'중복', 'life-admin'`)
+    expect(duplicate.code).toBe('CONFLICT')
+
+    const badSlug = await call('admin', 'public.v1_create_workspace', `'한글 식별자', '한글'`)
+    expect(badSlug.code).toBe('VALIDATION_ERROR')
+
+    const empty = await call('admin', 'public.v1_create_workspace', `'   '`)
+    expect(empty.code).toBe('VALIDATION_ERROR')
+
+    const agent = await call('agent', 'public.v1_create_workspace', `'에이전트', 'agent-ws'`)
+    expect(agent.code).toBe('FORBIDDEN')
+
+    const workspaceId = created.data.workspace.id
+    const project = await call<{ project: { id: string; workspaceId: string; workspaceName: string } }>(
+      'admin',
+      'public.v1_create_project',
+      `'${workspaceId}', '수원 생활', '동네 혜택'`,
+    )
+    expect(project.ok).toBe(true)
+    expect(project.data.project.workspaceName).toBe('생활 운영')
+
+    const wrongParent = await call('admin', 'public.v1_create_project', `gen_random_uuid(), '없는 곳'`)
+    expect(wrongParent.code).toBe('VALIDATION_ERROR')
+
+    const listed = await call<{
+      workspaces: { id: string; projectCount: number; goalCount: number }[]
+      projects: { name: string; workspaceName: string }[]
+      goals: GoalData[]
+      counts: Record<string, number>
+    }>('admin', 'public.v1_list_workspaces_goals')
+    expect(listed.data.counts.workspaces).toBe(2)
+    expect(listed.data.projects[0].workspaceName).toBe('생활 운영')
+    expect(listed.data.workspaces.find((w) => w.id === workspaceId)?.projectCount).toBe(1)
+
+    const agentList = await call('agent', 'public.v1_list_workspaces_goals')
+    expect(agentList.code).toBe('FORBIDDEN')
+  })
+
+  it('creates a goal with a baseline and target and shows it as unmeasured before any measurement', async () => {
+    const workspaceId = await p6Workspace()
+
+    const goal = await call<{ goal: GoalData }>(
+      'admin',
+      'public.v1_create_goal',
+      `'${workspaceId}', '주간 보고 자동화', '설명', '자동 보고 건수', 2, 10, '건', 'increase',
+       null, null, null, '[{"source":"baseline"}]'::jsonb`,
+    )
+    expect(goal.ok).toBe(true)
+    expect(goal.data.goal).toMatchObject({
+      name: '주간 보고 자동화',
+      baseline: 2,
+      target: 10,
+      direction: 'increase',
+      measurementCount: 0,
+      latestMeasurement: null,
+    })
+    expect(goal.data.goal.progress.measured).toBe(false)
+    expect(goal.data.goal.progress.percent).toBeNull()
+    expect(goal.data.goal.progress.status).toBe('unmeasured')
+
+    const sameValue = await call(
+      'admin',
+      'public.v1_create_goal',
+      `'${workspaceId}', '잘못된 목표', null, 'k', 5, 5`,
+    )
+    expect(sameValue.code).toBe('VALIDATION_ERROR')
+
+    const missingBaseline = await call('admin', 'public.v1_create_goal', `'${workspaceId}', '기준선 없음', null, 'k'`)
+    expect(missingBaseline.code).toBe('VALIDATION_ERROR')
+
+    const badDirection = await call(
+      'admin',
+      'public.v1_create_goal',
+      `'${workspaceId}', '방향', null, 'k', 1, 2, null, 'sideways'`,
+    )
+    expect(badDirection.code).toBe('VALIDATION_ERROR')
+
+    const halfPeriod = await call(
+      'admin',
+      'public.v1_create_goal',
+      `'${workspaceId}', '반쪽 기간', null, 'k', 1, 2, null, 'increase', '2026-12-01'`,
+    )
+    expect(halfPeriod.code).toBe('VALIDATION_ERROR')
+
+    const agent = await call(
+      'agent',
+      'public.v1_create_goal',
+      `'${workspaceId}', '에이전트 목표', null, 'k', 1, 2`,
+    )
+    expect(agent.code).toBe('FORBIDDEN')
+  })
+
+  it('records a measurement and computes progress for both directions', async () => {
+    const workspaceId = await p6Workspace()
+    const increase = await call<{ goal: GoalData }>(
+      'admin',
+      'public.v1_create_goal',
+      `'${workspaceId}', '늘리는 목표', null, 'k', 100, 200`,
+    )
+    const increaseId = increase.data.goal.id
+
+    const measured = await call<{ measurement: { value: number }; goal: GoalData }>(
+      'admin',
+      'public.v1_record_goal_measurement',
+      `'${increaseId}', 150, null, '[{"source":"report-1"}]'::jsonb, '중간 측정'`,
+    )
+    expect(measured.ok).toBe(true)
+    expect(measured.data.measurement.value).toBe(150)
+    expect(measured.data.goal.progress).toMatchObject({
+      measured: true,
+      ratio: 0.5,
+      percent: 50,
+      status: 'on_track',
+    })
+    expect(measured.data.goal.measurementCount).toBe(1)
+
+    const decrease = await call<{ goal: GoalData }>(
+      'admin',
+      'public.v1_create_goal',
+      `'${workspaceId}', '줄이는 목표', null, 'k', 100, 0, null, 'decrease'`,
+    )
+    const reduced = await call<{ goal: GoalData }>(
+      'admin',
+      'public.v1_record_goal_measurement',
+      `'${decrease.data.goal.id}', 25`,
+    )
+    expect(reduced.data.goal.progress).toMatchObject({ measured: true, ratio: 0.75, percent: 75 })
+
+    const achieved = await call<{ goal: GoalData }>(
+      'admin',
+      'public.v1_record_goal_measurement',
+      `'${increaseId}', 240`,
+    )
+    expect(achieved.data.goal.progress.percent).toBe(100)
+    expect(achieved.data.goal.progress.status).toBe('achieved')
+    expect(achieved.data.goal.measurementCount).toBe(2)
+    expect(achieved.data.goal.latestMeasurement?.value).toBe(240)
+
+    const future = await call(
+      'admin',
+      'public.v1_record_goal_measurement',
+      `'${increaseId}', 1, now() + interval '3 days'`,
+    )
+    expect(future.code).toBe('VALIDATION_ERROR')
+
+    const none = await call('admin', 'public.v1_record_goal_measurement', `'${increaseId}', null`)
+    expect(none.code).toBe('VALIDATION_ERROR')
+
+    const agent = await call('agent', 'public.v1_record_goal_measurement', `'${increaseId}', 10`)
+    expect(agent.code).toBe('FORBIDDEN')
+
+    const notGoal = await call('admin', 'public.v1_record_goal_measurement', `gen_random_uuid(), 10`)
+    expect(notGoal.code).toBe('VALIDATION_ERROR')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Admin lists: tasks, threads, agents, settings, events (§12.1)
+// ---------------------------------------------------------------------------
+describe('P6 admin lists', () => {
+  interface TaskItem {
+    id: string
+    title: string
+    status: string
+    dependsOn: { id: string; title: string; status: string }[]
+    waitingOn: number
+    claimable: boolean
+    goalTitle: string | null
+    payloadPreview: string
+  }
+
+  it('lists tasks with status/kind filters, readiness, predecessors and pagination', async () => {
+    const first = await p6Task({ title: '첫 업무', priority: 90 })
+    await p6Task({ title: '둘째 업무', priority: 10 })
+    await p6Task({ title: '선행 대기', status: 'waiting_dependency' })
+    await p6Task({ title: '의존 업무', status: 'open', dependsOn: [first], priority: 80 })
+    await p6Task({ title: '계획 업무', kind: 'PLAN', priority: 70 })
+
+    const all = await call<{ tasks: TaskItem[]; total: number; count: number; nextOffset: number | null }>(
+      'admin',
+      'public.v1_list_tasks',
+    )
+    expect(all.ok).toBe(true)
+    expect(all.data.total).toBe(5)
+    expect(all.data.tasks[0].title).toBe('첫 업무')
+    expect(all.data.tasks.find((t) => t.title === '의존 업무')?.dependsOn[0].title).toBe('첫 업무')
+    expect(all.data.tasks.find((t) => t.title === '의존 업무')?.waitingOn).toBe(1)
+    expect(all.data.tasks.find((t) => t.title === '의존 업무')?.claimable).toBe(false)
+    expect(all.data.tasks.find((t) => t.title === '첫 업무')?.claimable).toBe(true)
+
+    const page = await call<{ count: number; total: number; nextOffset: number | null }>(
+      'admin',
+      'public.v1_list_tasks',
+      `null, null, false, null, null, 2, 0`,
+    )
+    expect(page.data.count).toBe(2)
+    expect(page.data.nextOffset).toBe(2)
+
+    const readyOnly = await call<{ tasks: TaskItem[] }>('admin', 'public.v1_list_tasks', `null, null, true`)
+    expect(readyOnly.data.tasks.map((t) => t.title)).not.toContain('의존 업무')
+    expect(readyOnly.data.tasks.map((t) => t.title)).toContain('첫 업무')
+
+    const kind = await call<{ tasks: TaskItem[]; total: number }>('admin', 'public.v1_list_tasks', `null, 'PLAN'`)
+    expect(kind.data.total).toBe(1)
+
+    const search = await call<{ tasks: TaskItem[] }>('admin', 'public.v1_list_tasks', `null, null, false, '의존', null`)
+    expect(search.data.tasks).toHaveLength(1)
+
+    const bad = await call('admin', 'public.v1_list_tasks', `'unknown'`)
+    expect(bad.code).toBe('VALIDATION_ERROR')
+
+    const agent = await call('agent', 'public.v1_list_tasks')
+    expect(agent.code).toBe('FORBIDDEN')
+  })
+
+  it('lists chat threads with their last message, open task count and root task', async () => {
+    const intake = await call<{ thread: { id: string }; task: { id: string } }>(
+      'admin',
+      'public.v1_submit_user_input',
+      `'무료 혜택 조사해줘', null, null, null`,
+    )
+    expect(intake.ok).toBe(true)
+
+    const threads = await call<{
+      threads: {
+        id: string
+        title: string
+        messageCount: number
+        lastMessage: string | null
+        openTasks: number
+        rootTask: { id: string; status: string } | null
+      }[]
+      total: number
+    }>('admin', 'public.v1_list_threads')
+    expect(threads.ok).toBe(true)
+    expect(threads.data.total).toBe(1)
+    expect(threads.data.threads[0].id).toBe(intake.data.thread.id)
+    expect(threads.data.threads[0].messageCount).toBe(1)
+    expect(threads.data.threads[0].lastMessage).toContain('무료 혜택')
+    expect(threads.data.threads[0].openTasks).toBe(1)
+    expect(threads.data.threads[0].rootTask?.id).toBe(intake.data.task.id)
+
+    const filtered = await call<{ total: number }>('admin', 'public.v1_list_threads', `'없는 검색어'`)
+    expect(filtered.data.total).toBe(0)
+
+    const agent = await call('agent', 'public.v1_list_threads')
+    expect(agent.code).toBe('FORBIDDEN')
+  })
+
+  it('returns an agent detail with capabilities, bindings, tasks and memory counts', async () => {
+    const agentId = (await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${AGENT_UID}'`,
+    ))[0].id
+    await query(
+      `update app_private.entities
+          set meta = '{"capabilities":["read_public"],"primaryTasks":["조사"],"secondaryTasks":["정리"]}'::jsonb
+        where id = '${agentId}'`,
+    )
+    await p6Binding({ name: '뉴스 앱', availability: 'available_observed', observedAt: new Date().toISOString() })
+    const task = await p6Task({ title: '조사 업무' })
+    await query(`update app_private.tasks set assigned_to = '${agentId}' where id = '${task}'`)
+    await query(
+      `insert into app_private.knowledge (scope, key, body_md, truth_state, agent_id, scope_entity_id)
+       values ('agent', 'style/report', '보고 형식', 'observed', '${agentId}', '${agentId}')`,
+    )
+
+    const detail = await call<{
+      agent: {
+        id: string
+        name: string
+        capabilities: string[]
+        primaryTasks: string[]
+        instructions: string | null
+      }
+      bindings: { name: string; availability: string }[]
+      recentTasks: { title: string }[]
+      evaluations: unknown[]
+      memory: { total: number; active: number }
+    }>('admin', 'public.v1_get_agent_detail', `'${agentId}'`)
+    expect(detail.ok).toBe(true)
+    expect(detail.data.agent.name).toBe('Agent One')
+    expect(detail.data.agent.capabilities).toContain('read_public')
+    expect(detail.data.agent.primaryTasks).toContain('조사')
+    expect(detail.data.bindings[0].name).toBe('뉴스 앱')
+    expect(detail.data.recentTasks.some((t) => t.title === '조사 업무')).toBe(true)
+    expect(detail.data.memory.total).toBe(1)
+    expect(detail.data.memory.active).toBe(1)
+
+    const missing = await call('admin', 'public.v1_get_agent_detail', `gen_random_uuid()`)
+    expect(missing.code).toBe('NOT_FOUND')
+
+    const agent = await call('agent', 'public.v1_get_agent_detail', `'${agentId}'`)
+    expect(agent.code).toBe('FORBIDDEN')
+  })
+
+  it('returns settings with policy versions, emergency stop state and the free-resource band', async () => {
+    await query(`
+      insert into app_private.policies (policy_key, kind, state, version, data) values
+        ('limit.task_retry_attempts', 'limit', 'active', 1, '{"max":2}'::jsonb),
+        ('limit.task_retry_attempts', 'limit', 'active', 2, '{"max":3}'::jsonb)
+    `)
+
+    const settings = await call<{
+      entity: { name: string; role: string }
+      policies: { policyKey: string; version: number }[]
+      emergencyStop: unknown
+      notifications: { quietStart: string; channels: Record<string, boolean> }
+      delivery: { email: { state: string } }
+      freeResource: { limitBytes: number; band: string }
+      securityNotes: string[]
+    }>('admin', 'public.v1_get_settings')
+    expect(settings.ok).toBe(true)
+    expect(settings.data.entity.name).toBe('Admin')
+    expect(settings.data.policies.filter((p) => p.policyKey === 'limit.task_retry_attempts')).toHaveLength(1)
+    expect(settings.data.policies.find((p) => p.policyKey === 'limit.task_retry_attempts')?.version).toBe(2)
+    expect(settings.data.emergencyStop).toBeNull()
+    expect(settings.data.notifications.quietStart).toBe('22:00')
+    expect(settings.data.notifications.channels.email).toBe(false)
+    expect(settings.data.delivery.email.state).toBe('not_connected')
+    expect(settings.data.freeResource.limitBytes).toBe(524288000)
+    expect(settings.data.securityNotes.length).toBeGreaterThan(0)
+
+    const stopped = await call('admin', 'public.v1_emergency_stop', `'global', null, '점검'`)
+    expect(stopped.ok).toBe(true)
+    const afterStop = await call<{ emergencyStop: { scope: string; version: number } | null }>(
+      'admin',
+      'public.v1_get_settings',
+    )
+    expect(afterStop.data.emergencyStop).toMatchObject({ scope: 'global' })
+
+    await call('admin', 'public.v1_clear_emergency_stop', `'점검 완료'`)
+    const afterClear = await call<{ emergencyStop: unknown }>('admin', 'public.v1_get_settings')
+    expect(afterClear.data.emergencyStop).toBeNull()
+
+    const agent = await call('agent', 'public.v1_get_settings')
+    expect(agent.code).toBe('FORBIDDEN')
+  })
+
+  it('exposes the append-only audit trail with severity and type filters', async () => {
+    await query(`
+      insert into app_private.events (event_type, severity, payload) values
+        ('system.emergency_stop_activated', 'critical', '{"reason":"점검"}'::jsonb),
+        ('task_claimed', 'info', '{}'::jsonb),
+        ('approval_denied', 'warning', '{}'::jsonb)
+    `)
+
+    const all = await call<{ events: { eventType: string; severity: string; actorName: string | null }[]; count: number }>(
+      'admin',
+      'public.v1_list_events',
+    )
+    expect(all.data.count).toBe(3)
+
+    const critical = await call<{ events: { eventType: string }[] }>(
+      'admin',
+      'public.v1_list_events',
+      `null, 'critical'`,
+    )
+    expect(critical.data.events.map((e) => e.eventType)).toEqual(['system.emergency_stop_activated'])
+
+    const typed = await call<{ events: unknown[] }>('admin', 'public.v1_list_events', `'task_claimed'`)
+    expect(typed.data.events).toHaveLength(1)
+
+    const bad = await call('admin', 'public.v1_list_events', `null, 'loud'`)
+    expect(bad.code).toBe('VALIDATION_ERROR')
+
+    const agent = await call('agent', 'public.v1_list_events')
+    expect(agent.code).toBe('FORBIDDEN')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Security boundary (§11, T14)
+// ---------------------------------------------------------------------------
+describe('P6 security boundary', () => {
+  const P6_RPCS = [
+    ['public.v1_list_reports', ''],
+    ['public.v1_get_report', 'gen_random_uuid()'],
+    ['public.v1_list_notifications', ''],
+    ['public.v1_ack_notification', `gen_random_uuid(), 'ack'`],
+    ['public.v1_get_ops_summary', ''],
+    ['public.v1_briefing', ''],
+    ['public.v1_list_workspaces_goals', ''],
+    ['public.v1_create_workspace', `'x', 'x-ws'`],
+    ['public.v1_create_project', `gen_random_uuid(), 'x'`],
+    ['public.v1_create_goal', `gen_random_uuid(), 'x'`],
+    ['public.v1_record_goal_measurement', `gen_random_uuid(), 1`],
+    ['public.v1_list_tasks', ''],
+    ['public.v1_list_threads', ''],
+    ['public.v1_get_agent_detail', 'gen_random_uuid()'],
+    ['public.v1_get_settings', ''],
+    ['public.v1_list_events', ''],
+    ['public.v1_set_notification_preferences', `'22:00', '07:00'`],
+  ] as const
+
+  it('does not expose any P6 RPC to anon', async () => {
+    for (const [fn, args] of P6_RPCS) {
+      await expect(as('anon', '', () => rpc(fn, args))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('keeps the P6 helpers unreachable for authenticated', async () => {
+    for (const helper of [
+      'app_private.notification_candidates()',
+      'app_private.notification_cooldown_minutes()',
+      'app_private.db_size_bytes()',
+      'app_private.db_free_limit_bytes()',
+      'app_private.db_usage_band(0.1)',
+      `app_private.timezone_valid('Asia/Seoul')`,
+      'app_private.ensure_notification_settings(auth.uid())',
+      'app_private.sync_notifications(null)',
+      `app_private.goal_progress('{}'::jsonb, 1)`,
+    ]) {
+      await expect(asAgent(() => query(`select ${helper}`))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('requires a linked entity for every P6 read path', async () => {
+    for (const [fn, args] of P6_RPCS) {
+      const result = await as('authenticated', UNLINKED_UID, () => rpc<Envelope>(fn, args))
+      expect(result.ok).toBe(false)
+      expect(result.code).toBe('UNAUTHENTICATED')
+    }
+  })
+
+  it('answers a viewer with FORBIDDEN instead of leaking admin reads', async () => {
+    const viewer = await call('viewer', 'public.v1_get_ops_summary')
+    expect(viewer.code).toBe('FORBIDDEN')
+    const viewerSettings = await call('viewer', 'public.v1_get_settings')
+    expect(viewerSettings.code).toBe('FORBIDDEN')
   })
 })

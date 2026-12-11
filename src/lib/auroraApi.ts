@@ -1183,6 +1183,729 @@ export const auroraApi = {
 
   listAgents: (client: RpcClient, limit = 50) =>
     callAurora<AgentListData>(client, 'v1_list_agents', { p_limit: limit }),
+
+  // --- P6 admin operations centre ------------------------------------------
+  listReports: (client: RpcClient, filter: ReportFilter = {}) =>
+    callAurora<ReportListData>(client, 'v1_list_reports', {
+      p_kind: filter.kind ?? null,
+      p_status: filter.status ?? null,
+      p_task_id: filter.taskId ?? null,
+      p_thread_id: filter.threadId ?? null,
+      p_from: filter.from ?? null,
+      p_to: filter.to ?? null,
+      p_query: filter.query ?? null,
+      p_limit: filter.limit ?? 25,
+      p_offset: filter.offset ?? 0,
+    }),
+
+  getReport: (client: RpcClient, reportId: string) =>
+    callAurora<ReportDetailData>(client, 'v1_get_report', { p_report_id: reportId }),
+
+  listNotifications: (
+    client: RpcClient,
+    filter: { state?: string | null; severity?: string | null; limit?: number; offset?: number } = {},
+  ) =>
+    callAurora<NotificationListData>(client, 'v1_list_notifications', {
+      p_state: filter.state ?? null,
+      p_severity: filter.severity ?? null,
+      p_limit: filter.limit ?? 25,
+      p_offset: filter.offset ?? 0,
+    }),
+
+  ackNotification: (
+    client: RpcClient,
+    input: { notificationId: string; action: 'ack' | 'unack' | 'dismiss' | 'snooze'; snoozeMinutes?: number | null; note?: string | null },
+  ) =>
+    callAurora<AckNotificationData>(client, 'v1_ack_notification', {
+      p_notification_id: input.notificationId,
+      p_action: input.action,
+      p_snooze_minutes: input.snoozeMinutes ?? null,
+      p_note: input.note ?? null,
+    }),
+
+  getOpsSummary: (client: RpcClient) => callAurora<OpsSummaryData>(client, 'v1_get_ops_summary'),
+
+  getBriefing: (client: RpcClient, forDate?: string | null) =>
+    callAurora<BriefingData>(client, 'v1_briefing', { p_for_date: forDate ?? null }),
+
+  listWorkspacesGoals: (client: RpcClient, kind?: string | null, limit = 100) =>
+    callAurora<WorkspaceGoalListData>(client, 'v1_list_workspaces_goals', {
+      p_kind: kind ?? null,
+      p_limit: limit,
+    }),
+
+  createWorkspace: (client: RpcClient, input: { name: string; slug?: string | null; description?: string | null }) =>
+    callAurora<CreateWorkspaceData>(client, 'v1_create_workspace', {
+      p_name: input.name,
+      p_slug: input.slug ?? null,
+      p_description: input.description ?? null,
+    }),
+
+  createProject: (
+    client: RpcClient,
+    input: { workspaceId: string; name: string; description?: string | null },
+  ) =>
+    callAurora<CreateProjectData>(client, 'v1_create_project', {
+      p_workspace_id: input.workspaceId,
+      p_name: input.name,
+      p_description: input.description ?? null,
+    }),
+
+  createGoal: (client: RpcClient, input: GoalCreateInput) =>
+    callAurora<CreateGoalData>(client, 'v1_create_goal', {
+      p_workspace_id: input.workspaceId,
+      p_title: input.title,
+      p_description: input.description ?? null,
+      p_kpi: input.kpi ?? null,
+      p_baseline: input.baseline,
+      p_target: input.target,
+      p_unit: input.unit ?? null,
+      p_direction: input.direction ?? 'increase',
+      p_period_start: input.periodStart ?? null,
+      p_period_end: input.periodEnd ?? null,
+      p_owner_entity_id: input.ownerEntityId ?? null,
+      p_evidence: input.evidence ?? [],
+    }),
+
+  recordGoalMeasurement: (
+    client: RpcClient,
+    input: { goalId: string; value: number; measuredAt?: string | null; evidence?: unknown[]; note?: string | null },
+  ) =>
+    callAurora<GoalMeasurementData>(client, 'v1_record_goal_measurement', {
+      p_goal_id: input.goalId,
+      p_value: input.value,
+      p_measured_at: input.measuredAt ?? null,
+      p_evidence: input.evidence ?? [],
+      p_note: input.note ?? null,
+    }),
+
+  listAdminTasks: (
+    client: RpcClient,
+    filter: {
+      status?: string | null
+      kind?: string | null
+      readyOnly?: boolean
+      query?: string | null
+      threadId?: string | null
+      limit?: number
+      offset?: number
+    } = {},
+  ) =>
+    callAurora<AdminTaskListData>(client, 'v1_list_tasks', {
+      p_status: filter.status ?? null,
+      p_kind: filter.kind ?? null,
+      p_ready_only: filter.readyOnly ?? false,
+      p_query: filter.query ?? null,
+      p_thread_id: filter.threadId ?? null,
+      p_limit: filter.limit ?? 25,
+      p_offset: filter.offset ?? 0,
+    }),
+
+  listThreads: (client: RpcClient, query?: string | null, limit = 25, offset = 0) =>
+    callAurora<ThreadListData>(client, 'v1_list_threads', {
+      p_query: query ?? null,
+      p_limit: limit,
+      p_offset: offset,
+    }),
+
+  getAgentDetail: (client: RpcClient, agentId: string) =>
+    callAurora<AgentDetailData>(client, 'v1_get_agent_detail', { p_agent_id: agentId }),
+
+  getSettings: (client: RpcClient) => callAurora<SettingsData>(client, 'v1_get_settings'),
+
+  emergencyStop: (
+    client: RpcClient,
+    input: { scope?: 'global' | 'binding'; targetId?: string | null; reason?: string | null },
+  ) =>
+    callAurora<{ stop: { scope: string; targetId: string | null; reason: string | null; version: number; active: boolean } }>(
+      client,
+      'v1_emergency_stop',
+      {
+        p_scope: input.scope ?? 'global',
+        p_target_id: input.targetId ?? null,
+        p_reason: input.reason ?? null,
+      },
+    ),
+
+  clearEmergencyStop: (client: RpcClient, reason?: string | null) =>
+    callAurora<{ clearedVersion: number }>(client, 'v1_clear_emergency_stop', {
+      p_reason: reason ?? null,
+    }),
+
+  listEvents: (
+    client: RpcClient,
+    filter: { eventType?: string | null; severity?: string | null; limit?: number } = {},
+  ) =>
+    callAurora<AuditEventListData>(client, 'v1_list_events', {
+      p_event_type: filter.eventType ?? null,
+      p_severity: filter.severity ?? null,
+      p_limit: filter.limit ?? 50,
+    }),
+
+  setNotificationPreferences: (
+    client: RpcClient,
+    input: {
+      quietStart?: string | null
+      quietEnd?: string | null
+      timezone?: string | null
+      criticalBypass?: boolean | null
+      channels?: Record<string, boolean> | null
+    },
+  ) =>
+    callAurora<{ notifications: NotificationSettingsData }>(
+      client,
+      'v1_set_notification_preferences',
+      {
+        p_quiet_start: input.quietStart ?? null,
+        p_quiet_end: input.quietEnd ?? null,
+        p_timezone: input.timezone ?? null,
+        p_critical_bypass: input.criticalBypass ?? null,
+        p_channels: input.channels ?? null,
+      },
+    ),
 }
 
-export { SCHEMA_NOT_DEPLOYED_MESSAGE, NETWORK_ERROR_MESSAGE }
+// ---------------------------------------------------------------------------
+// P6 — admin operations centre, alerts, briefing, workspaces and goals
+// ---------------------------------------------------------------------------
+
+export type ReportKind =
+  | 'result'
+  | 'checkpoint_summary'
+  | 'verification'
+  | 'rebuttal'
+  | 'correction'
+  | 'briefing'
+  | 'message'
+  | 'finding'
+  | 'notification'
+  | 'evaluation'
+
+export interface ReportSource {
+  url: string | null
+  title: string | null
+  sourceType: string | null
+  observedAt: string | null
+  status: string | null
+}
+
+export interface ReportTaskRef {
+  id: string
+  title: string
+  status: string
+  kind: string
+  risk: string
+  verificationLevel: number
+  verificationRound: number
+}
+
+export interface ReportSummary {
+  id: string
+  kind: ReportKind | (string & {})
+  status: string
+  summary: string
+  authorEntityId: string
+  authorName: string | null
+  taskId: string | null
+  threadId: string | null
+  revisionOf: string | null
+  createdAt: string
+  updatedAt: string
+  task: ReportTaskRef | null
+  evidenceCount: number
+  sources: ReportSource[]
+  bodyPreview: string
+  metadata: Record<string, unknown>
+}
+
+export interface ReportListData {
+  reports: ReportSummary[]
+  count: number
+  total: number
+  offset: number
+  limit: number
+  nextOffset: number | null
+  filters: Record<string, unknown>
+}
+
+export interface ReportDetailData {
+  report: ReportSummary & {
+    body: Record<string, unknown>
+    evidence: unknown
+    metadata: Record<string, unknown>
+  }
+  taskDetail: (ReportTaskRef & {
+    objective: string | null
+    verificationLevelLabel: string
+  }) | null
+  revisions: { id: string; kind: string; summary: string; authorName: string | null; createdAt: string }[]
+  answers: { id: string; kind: string; summary: string; createdAt: string } | null
+}
+
+/** §12.3 severity ladder: urgent, important, normal, trend, auto-recorded. */
+export type NotificationSeverity = 'critical' | 'important' | 'normal' | 'trend' | 'auto'
+
+export interface NotificationItem {
+  id: string
+  fingerprint: string
+  severity: NotificationSeverity | (string & {})
+  category: string
+  title: string
+  summary: string
+  state: 'unread' | 'acknowledged' | 'dismissed' | (string & {})
+  requiresAck: boolean
+  taskId: string | null
+  taskTitle: string | null
+  reportId: string | null
+  occurrenceCount: number
+  firstSeenAt: string
+  lastSeenAt: string
+  ackedAt: string | null
+  snoozedUntil: string | null
+  snoozed: boolean
+  reopened: boolean
+  stillActive: boolean
+  meta: Record<string, unknown>
+}
+
+export interface NotificationSettingsData {
+  quietStart: string
+  quietEnd: string
+  timezone: string
+  criticalBypass: boolean
+  channels: Record<string, boolean>
+  version: number
+  updatedAt: string
+}
+
+export interface NotificationListData {
+  notifications: NotificationItem[]
+  count: number
+  total: number
+  offset: number
+  limit: number
+  nextOffset: number | null
+  counts: {
+    total: number
+    unread: number
+    acknowledged: number
+    dismissed: number
+    bySeverity: Record<NotificationSeverity, number>
+  }
+  groups: { category: string; count: number; unread: number }[]
+  quiet: {
+    start: string
+    end: string
+    timezone: string
+    criticalBypass: boolean
+    inQuietHours: boolean
+    localTime: string
+    suppressedCount: number
+    note: string
+  }
+  settings: NotificationSettingsData
+  delivery: Record<string, { state: string; note?: string }>
+  syncedAt: string
+}
+
+export interface AckNotificationData {
+  action: string
+  notification: {
+    id: string
+    state: string
+    ackedAt: string | null
+    snoozedUntil: string | null
+    occurrenceCount: number
+  }
+}
+
+export type DbUsageBand =
+  | 'normal'
+  | 'tidy_review'
+  | 'long_term_retention'
+  | 'backup_verify'
+  | 'protect'
+  | 'over_limit'
+  | 'unobserved'
+
+export interface OpsIncident {
+  type: string
+  severity: string
+  title: string
+  detail: string
+  taskId?: string
+  bindingId?: string
+  at: string | null
+}
+
+export interface OpsSummaryData {
+  observedAt: string
+  window: { days: number; hours24: number }
+  tasks: {
+    readyBacklog: number
+    oldestReadyAgeSeconds: number | null
+    queue: {
+      open: number
+      waitingDependency: number
+      waitingApproval: number
+      claimed: number
+      submitted: number
+      blocked: number
+      oldestOpenAgeSeconds: number | null
+      staleLeases: number
+      activeLeases: number
+    }
+  }
+  leasing: { claims7d: number; leaseExpired7d: number; timeoutRate: number | null; note: string }
+  completion: { measured: boolean; rate: number | null; done7d: number; failed7d: number; note: string }
+  retries: { tasksRetried7d: number; retryCount7d: number }
+  approvals: { waiting: number; oldestWaitingSeconds: number | null }
+  effects: { effectUnknownTasks: number; preparedEffects: number; note: string }
+  connections: { verified: number; totalBindings: number; windowHours: number; note: string }
+  events: {
+    last24h: number
+    errorsLast24h: number
+    bySeverity: Record<'debug' | 'info' | 'warning' | 'critical', number>
+    lastEventAt: string | null
+  }
+  freeResources: {
+    db: {
+      observed: boolean
+      observedBytes: number | null
+      observedAt: string | null
+      limitBytes: number
+      limitSource: string
+      ratio: number | null
+      percent: number | null
+      band: DbUsageBand | (string & {})
+      thresholds: Record<string, number>
+    }
+    providerQuota: { state: string; note: string }
+    note: string
+  }
+  incidents: OpsIncident[]
+  unobservable: string[]
+}
+
+export interface BriefingTaskItem {
+  id: string
+  title: string
+  status?: string
+  kind?: string
+  failureCode?: string | null
+  dueAt?: string | null
+  priority?: number
+  createdAt?: string
+  finishedAt?: string | null
+  agentName?: string | null
+  oldest?: boolean
+  at?: string
+}
+
+export interface BriefingData {
+  forDate: string
+  window: { start: string; end: string; timezone: string }
+  facts: {
+    counts: {
+      completed: number
+      failures: number
+      newReports: number
+      verifiedReports: number
+      knowledgeActivated: number
+      approvalsWaiting: number
+      unreadCritical: number
+      unreadImportant: number
+    }
+    completed: BriefingTaskItem[]
+    failures: BriefingTaskItem[]
+    unfinished: BriefingTaskItem[]
+    todayPlan: BriefingTaskItem[]
+    freeResource: {
+      observed: boolean
+      observedBytes: number | null
+      limitBytes: number
+      percent: number | null
+      band: DbUsageBand | (string & {})
+    }
+  }
+  observation: {
+    source: string
+    aiGenerated: boolean
+    aiSummaryAvailable: boolean
+    generatedAt: string
+    lastEventAt: string | null
+    observationDelaySeconds: number | null
+    note: string
+  }
+}
+
+export interface WorkspaceSummary {
+  id: string
+  name: string
+  handle: string | null
+  status: string
+  description: string | null
+  createdAt: string
+  projectCount: number
+  goalCount: number
+}
+
+export interface ProjectSummary {
+  id: string
+  name: string
+  handle: string | null
+  status: string
+  workspaceId: string | null
+  workspaceName: string | null
+  description: string | null
+  goalCount: number
+  createdAt: string
+}
+
+export interface GoalProgress {
+  measured: boolean
+  percent: number | null
+  ratio: number | null
+  status: 'achieved' | 'on_track' | 'at_baseline' | 'behind' | 'unmeasured' | (string & {})
+  note: string
+}
+
+export interface GoalSummary {
+  id: string
+  name: string
+  status: string
+  workspaceId: string | null
+  workspaceName: string | null
+  description: string | null
+  kpi: string | null
+  baseline: number | null
+  target: number | null
+  unit: string | null
+  direction: 'increase' | 'decrease' | (string & {})
+  periodStart: string | null
+  periodEnd: string | null
+  ownerEntityId: string | null
+  ownerName: string | null
+  evidence: unknown
+  measurementCount: number
+  latestMeasurement: {
+    id: string
+    value: number
+    measuredAt: string
+    note: string | null
+    evidence: unknown
+    recordedBy: string
+  } | null
+  progress: GoalProgress
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WorkspaceGoalListData {
+  workspaces: WorkspaceSummary[]
+  projects: ProjectSummary[]
+  goals: GoalSummary[]
+  counts: { workspaces: number; projects: number; goals: number }
+  permission: { create: string; change: string; note: string }
+}
+
+export interface CreateWorkspaceData {
+  workspace: { id: string; name: string; handle: string | null; description: string | null; createdAt: string }
+}
+
+export interface CreateProjectData {
+  project: {
+    id: string
+    name: string
+    workspaceId: string
+    workspaceName: string
+    description: string | null
+  }
+}
+
+export interface CreateGoalData {
+  goal: GoalSummary
+}
+
+export interface GoalMeasurementData {
+  measurement: {
+    id: string
+    goalId: string
+    value: number
+    measuredAt: string
+    note: string | null
+    evidence: unknown
+    recordedBy: string
+  }
+  goal: GoalSummary
+}
+
+export interface AdminTaskItem {
+  id: string
+  title: string
+  kind: string
+  status: string
+  priority: number
+  objective: string | null
+  risk: string
+  verificationLevel: number
+  verificationRound: number
+  claimedBy: string | null
+  assignedTo: string | null
+  assignedAgentName: string | null
+  claimedAgentName: string | null
+  lockedUntil: string | null
+  lastHeartbeatAt: string | null
+  attemptCount: number
+  dueAt: string | null
+  finishedAt: string | null
+  parentTaskId: string | null
+  rootTaskId: string | null
+  threadId: string | null
+  goalId: string | null
+  goalTitle: string | null
+  failureCode: string | null
+  failureReportedAt: string | null
+  approvalRequestedAt: string | null
+  approvalExpiresAt: string | null
+  approvalDecision: string | null
+  payloadPreview: string
+  hasCheckpoint: boolean
+  dependsOn: { id: string; title: string; status: string }[]
+  waitingOn: number
+  claimable: boolean
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminTaskListData {
+  tasks: AdminTaskItem[]
+  count: number
+  total: number
+  offset: number
+  limit: number
+  nextOffset: number | null
+}
+
+export interface ThreadListItem {
+  id: string
+  title: string
+  status: string
+  workspaceId: string | null
+  createdAt: string
+  messageCount: number
+  lastMessageAt: string | null
+  lastMessage: string | null
+  openTasks: number
+  rootTask: { id: string; title: string; status: string } | null
+}
+
+export interface ThreadListData {
+  threads: ThreadListItem[]
+  count: number
+  total: number
+  offset: number
+  limit: number
+  nextOffset: number | null
+}
+
+export interface AgentDetailData {
+  agent: {
+    id: string
+    name: string
+    handle: string | null
+    status: string
+    role: string
+    meta: Record<string, unknown>
+    capabilities: string[]
+    primaryTasks: string[]
+    secondaryTasks: string[]
+    instructions: string | null
+    createdAt: string
+  }
+  bindings: BindingSummary[]
+  recentTasks: AdminTaskItem[]
+  evaluations: EvaluationSummary[]
+  memory: { total: number; active: number; disputed: number }
+  permission: Record<string, string>
+}
+
+export interface PolicySummary {
+  policyKey: string
+  kind: string
+  state: string
+  version: number
+  data: Record<string, unknown>
+  approvedBy: string | null
+  expiresAt: string | null
+  createdAt: string
+}
+
+export interface SettingsData {
+  entity: { id: string; name: string; handle: string | null; role: string; status: string }
+  policies: PolicySummary[]
+  emergencyStop: {
+    scope: string
+    targetId: string | null
+    reason: string | null
+    version: number
+    activatedAt: string
+  } | null
+  notifications: NotificationSettingsData
+  delivery: Record<string, { state: string; note?: string }>
+  freeResource: {
+    observed: boolean
+    observedBytes: number | null
+    limitBytes: number
+    percent: number | null
+    band: DbUsageBand | (string & {})
+  }
+  securityNotes: string[]
+}
+
+export interface AuditEvent {
+  id: string
+  eventType: string
+  severity: string
+  actorEntityId: string | null
+  actorName: string | null
+  targetType: string | null
+  targetId: string | null
+  payload: Record<string, unknown>
+  occurredAt: string
+}
+
+export interface AuditEventListData {
+  events: AuditEvent[]
+  count: number
+  limit: number
+  note: string
+}
+
+export interface ReportFilter {
+  kind?: string | null
+  status?: string | null
+  taskId?: string | null
+  threadId?: string | null
+  from?: string | null
+  to?: string | null
+  query?: string | null
+  limit?: number
+  offset?: number
+}
+
+export interface GoalCreateInput {
+  workspaceId: string
+  title: string
+  description?: string | null
+  kpi?: string | null
+  baseline: number
+  target: number
+  unit?: string | null
+  direction?: 'increase' | 'decrease'
+  periodStart?: string | null
+  periodEnd?: string | null
+  ownerEntityId?: string | null
+  evidence?: unknown[]
+}

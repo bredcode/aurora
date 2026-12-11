@@ -1,0 +1,409 @@
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { auroraApi, type MessageKind, type ThreadMessage } from '../../lib/auroraApi'
+import { newRequestId } from '../../lib/requestId'
+import { useEnvelope, useOperator } from '../../lib/useOperator'
+import { formatTime } from '../agent/agentLabels'
+import { messageKindLabel, taskStatusLabel } from '../admin/labels'
+import {
+  AdminGate,
+  ApiFailure,
+  Badge,
+  Empty,
+  Loading,
+  PageHeader,
+  Pager,
+} from '../admin/ui'
+
+const KINDS: { value: MessageKind; label: string }[] = [
+  { value: 'message', label: '메시지' },
+  { value: 'correction', label: '정정' },
+  { value: 'rebuttal', label: '반론' },
+]
+
+/**
+ * `/chat` — one asynchronous conversation for the whole operation (§12.1).
+ *
+ * A new request goes through `v1_submit_user_input` (thread → message → PLAN
+ * task). Replies use `v1_send_message`. Stopping a plan calls `v1_cancel_task`;
+ * asking for re-verification posts a rebuttal to the same thread instead of
+ * silently deciding the result was fine.
+ */
+export function ChatPage() {
+  const operator = useOperator()
+  const [selected, setSelected] = useState<string | null>(null)
+  const [page, setPage] = useState(0)
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const [intake, setIntake] = useState({ text: '', title: '' })
+  const [reply, setReply] = useState<{ text: string; kind: MessageKind; revisionOf: string }>({
+    text: '',
+    kind: 'message',
+    revisionOf: '',
+  })
+  const [stopReason, setStopReason] = useState('')
+
+  const threads = useEnvelope(
+    operator.client,
+    `chat-threads:${query}:${page}`,
+    () => auroraApi.listThreads(operator.client!, query || null, 20, page * 20),
+    { enabled: operator.isAdmin },
+  )
+
+  const activeThread = useMemo(() => {
+    const list = threads.data?.threads ?? []
+    return list.find((thread) => thread.id === selected) ?? list[0] ?? null
+  }, [threads.data, selected])
+
+  const messages = useEnvelope(
+    operator.client,
+    `chat-messages:${activeThread?.id ?? 'none'}`,
+    () => auroraApi.listThreadMessages(operator.client!, activeThread!.id, 100),
+    { enabled: operator.isAdmin && Boolean(activeThread) },
+  )
+
+  const run = async (label: string, action: () => Promise<{ ok: boolean; message: string }>) => {
+    setBusy(label)
+    setMessage(null)
+    setError(null)
+    try {
+      const answer = await action()
+      if (answer.ok) {
+        setMessage(answer.message)
+        threads.reload()
+        messages.reload()
+        return true
+      }
+      setError(answer.message)
+      return false
+    } catch {
+      setError('요청을 보내지 못했습니다.')
+      return false
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const submitIntake = async () => {
+    if (!intake.text.trim()) {
+      setError('요청 내용을 적어 주세요.')
+      return
+    }
+    const requestId = newRequestId()
+    const answer = await run('intake', async () => {
+      const result = await auroraApi.submitUserInput(operator.client!, {
+        text: intake.text.trim(),
+        title: intake.title.trim() || null,
+        requestId,
+      })
+      if (result.ok && result.data) setSelected(result.data.thread.id)
+      return result
+    })
+    if (answer) setIntake({ text: '', title: '' })
+  }
+
+  const sendReply = async (kind: MessageKind = reply.kind, text = reply.text) => {
+    if (!activeThread) {
+      setError('먼저 대화를 선택하거나 새 요청을 보내세요.')
+      return
+    }
+    if (!text.trim()) {
+      setError('보낼 내용을 적어 주세요.')
+      return
+    }
+    const requestId = newRequestId()
+    const sent = await run('reply', () =>
+      auroraApi.sendMessage(operator.client!, {
+        threadId: activeThread.id,
+        text: text.trim(),
+        kind,
+        revisionOf: reply.revisionOf || null,
+        requestId,
+      }),
+    )
+    if (sent) setReply({ text: '', kind: 'message', revisionOf: '' })
+  }
+
+  const stopPlan = async () => {
+    const root = activeThread?.rootTask
+    if (!root) return
+    await run('stop', () =>
+      auroraApi.cancelTask(operator.client!, {
+        taskId: root.id,
+        reason: stopReason.trim() || '관리자가 대화 화면에서 중지',
+        requestId: newRequestId(),
+      }),
+    )
+  }
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="오늘 · 통합 채팅"
+        title="대화"
+        lead={
+          <>
+            요청은 스레드 메시지와 PLAN 업무로 이어집니다. 답변·반론·정정은 같은 스레드에 남고, 중지는 서버의
+            취소 RPC로만 합니다. <Link to="/collaboration">협업 타임라인</Link>에서 하위 업무와 함께 볼 수 있습니다.
+          </>
+        }
+      />
+      <AdminGate operator={operator}>
+        <ApiFailure error={threads.error ?? messages.error} />
+        {message ? (
+          <div className="notice notice--ok" role="status">
+            {message}
+          </div>
+        ) : null}
+        {error ? (
+          <div className="notice notice--warn" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="split">
+          <section className="card" aria-labelledby="thread-list-title">
+            <div className="card-head">
+              <h2 id="thread-list-title" className="card-title">
+                스레드
+              </h2>
+              <Badge tone="badge--muted">{threads.data?.total ?? 0}건</Badge>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="thread-search">
+                스레드 검색
+              </label>
+              <input
+                id="thread-search"
+                className="input"
+                type="search"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setPage(0)
+                }}
+                placeholder="제목으로 찾기"
+              />
+            </div>
+            {threads.loading && !threads.data ? <Loading /> : null}
+            {threads.data && threads.data.threads.length === 0 ? (
+              <Empty>아직 대화가 없습니다. 아래에 새 요청을 적으면 스레드와 PLAN 업무가 만들어집니다.</Empty>
+            ) : null}
+            <ul className="list thread-list">
+              {(threads.data?.threads ?? []).map((thread) => (
+                <li key={thread.id}>
+                  <button
+                    type="button"
+                    className={`thread-button ${activeThread?.id === thread.id ? 'thread-button--active' : ''}`}
+                    onClick={() => setSelected(thread.id)}
+                    aria-pressed={activeThread?.id === thread.id}
+                  >
+                    <span className="thread-title">{thread.title}</span>
+                    <span className="thread-meta">
+                      메시지 {thread.messageCount} · 열린 업무 {thread.openTasks} · {formatTime(thread.lastMessageAt)}
+                    </span>
+                    {thread.lastMessage ? <span className="thread-preview">{thread.lastMessage}</span> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <Pager
+              total={threads.data?.total ?? 0}
+              offset={page * 20}
+              limit={20}
+              nextOffset={threads.data?.nextOffset ?? null}
+              onOffset={(next) => setPage(Math.floor(next / 20))}
+            />
+          </section>
+
+          <section className="card" aria-labelledby="thread-view-title">
+            <div className="card-head">
+              <h2 id="thread-view-title" className="card-title">
+                {activeThread ? activeThread.title : '대화를 선택하세요'}
+              </h2>
+              {activeThread?.rootTask ? (
+                <Badge tone="badge--wait">
+                  {taskStatusLabel(activeThread.rootTask.status)} · {activeThread.rootTask.title}
+                </Badge>
+              ) : null}
+            </div>
+
+            {!activeThread ? (
+              <Empty>왼쪽에서 스레드를 고르면 메시지가 표시됩니다.</Empty>
+            ) : messages.loading && !messages.data ? (
+              <Loading label="메시지를 불러오는 중…" />
+            ) : messages.data && messages.data.messages.length === 0 ? (
+              <Empty>메시지가 없습니다.</Empty>
+            ) : (
+              <ol className="timeline" aria-label="메시지 타임라인">
+                {(messages.data?.messages ?? []).map((item: ThreadMessage) => (
+                  <li key={item.id} className={`timeline-item timeline-item--${item.kind}`}>
+                    <div className="timeline-head">
+                      <strong>{messageKindLabel(item.kind)}</strong>
+                      <span className="muted">
+                        {item.authorName ?? '알 수 없음'} · {formatTime(item.createdAt)}
+                      </span>
+                    </div>
+                    <p className="timeline-text">{item.text}</p>
+                    {item.revisionOf ? <p className="card-meta">정정 대상: {item.revisionOf}</p> : null}
+                    {item.taskId ? (
+                      <Link className="card-meta" to={`/tasks?query=${encodeURIComponent(item.taskId)}`}>
+                        연결 업무 {item.taskId}
+                      </Link>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            )}
+
+            {activeThread ? (
+              <div className="form">
+                <div className="field">
+                  <label className="label" htmlFor="reply-text">
+                    답장 <span className="req">*</span>
+                  </label>
+                  <textarea
+                    id="reply-text"
+                    className="textarea"
+                    value={reply.text}
+                    onChange={(event) => setReply({ ...reply, text: event.target.value })}
+                    placeholder="정정·반론·추가 지시를 적습니다."
+                  />
+                </div>
+                <div className="grid grid-2">
+                  <div className="field">
+                    <label className="label" htmlFor="reply-kind">
+                      종류
+                    </label>
+                    <select
+                      id="reply-kind"
+                      className="select"
+                      value={reply.kind}
+                      onChange={(event) => setReply({ ...reply, kind: event.target.value as MessageKind })}
+                    >
+                      {KINDS.map((kind) => (
+                        <option key={kind.value} value={kind.value}>
+                          {kind.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label" htmlFor="reply-revision">
+                      정정 대상 메시지 (선택)
+                    </label>
+                    <select
+                      id="reply-revision"
+                      className="select"
+                      value={reply.revisionOf}
+                      onChange={(event) => setReply({ ...reply, revisionOf: event.target.value })}
+                    >
+                      <option value="">없음</option>
+                      {(messages.data?.messages ?? []).map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.summary.slice(0, 60)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    onClick={() => void sendReply()}
+                    disabled={busy !== null || !reply.text.trim()}
+                  >
+                    {busy === 'reply' ? '보내는 중…' : '보내기'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void sendReply('rebuttal', reply.text || '이 결과에 대한 재검증을 요청합니다.')}
+                    disabled={busy !== null}
+                  >
+                    재검증 요청
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {activeThread?.rootTask && !['done', 'cancelled', 'failed'].includes(activeThread.rootTask.status) ? (
+              <div className="form stop-box">
+                <h3 className="card-title">계획 중지</h3>
+                <div className="field">
+                  <label className="label" htmlFor="stop-reason">
+                    중지 사유
+                  </label>
+                  <input
+                    id="stop-reason"
+                    className="input"
+                    value={stopReason}
+                    onChange={(event) => setStopReason(event.target.value)}
+                    placeholder="예: 다른 조사로 대체"
+                  />
+                </div>
+                <button type="button" className="btn" onClick={() => void stopPlan()} disabled={busy !== null}>
+                  {busy === 'stop' ? '중지하는 중…' : '계획 중지'}
+                </button>
+                <p className="help">
+                  이미 외부 앱에서 시작된 행동은 이 중지로 멈추지 않습니다. 그 앱에서도 직접 중지해야 합니다.
+                </p>
+              </div>
+            ) : null}
+          </section>
+        </div>
+
+        <section className="card" aria-labelledby="intake-title">
+          <div className="card-head">
+            <h2 id="intake-title" className="card-title">
+              새 요청
+            </h2>
+            <Badge tone="badge--muted">PLAN 업무 생성</Badge>
+          </div>
+          <p className="card-text">
+            자유 텍스트를 보내면 서버가 분류해 PLAN 업무와 스레드를 만듭니다. 여기서는 계획을 직접 승인하지 않고,
+            결과는 업무·검증 화면에서 확인합니다.
+          </p>
+          <div className="form">
+            <div className="field">
+              <label className="label" htmlFor="intake-title-input">
+                제목 (선택)
+              </label>
+              <input
+                id="intake-title-input"
+                className="input"
+                value={intake.title}
+                onChange={(event) => setIntake({ ...intake, title: event.target.value })}
+                placeholder="예: 12월 무료 혜택 조사"
+              />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="intake-text">
+                요청 <span className="req">*</span>
+              </label>
+              <textarea
+                id="intake-text"
+                className="textarea"
+                value={intake.text}
+                onChange={(event) => setIntake({ ...intake, text: event.target.value })}
+                placeholder="하고 싶은 일을 그대로 적으세요."
+              />
+            </div>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => void submitIntake()}
+              disabled={busy !== null || !intake.text.trim()}
+            >
+              {busy === 'intake' ? '접수 중…' : '요청 보내기'}
+            </button>
+          </div>
+        </section>
+      </AdminGate>
+    </>
+  )
+}

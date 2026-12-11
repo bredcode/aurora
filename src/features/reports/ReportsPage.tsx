@@ -1,0 +1,350 @@
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { auroraApi, type ReportSummary } from '../../lib/auroraApi'
+import { useEnvelope, useOperator } from '../../lib/useOperator'
+import { formatTime } from '../agent/agentLabels'
+import {
+  reportKindLabel,
+  reportStatusLabel,
+  verificationLevelLabel,
+} from '../admin/labels'
+import {
+  AdminGate,
+  ApiFailure,
+  Badge,
+  Empty,
+  Loading,
+  PageHeader,
+  Pager,
+} from '../admin/ui'
+import { downloadText, toMarkdown } from '../admin/export'
+
+const KINDS = [
+  'result',
+  'checkpoint_summary',
+  'verification',
+  'rebuttal',
+  'correction',
+  'briefing',
+  'message',
+  'finding',
+  'notification',
+  'evaluation',
+]
+
+const STATUSES = ['draft', 'submitted', 'verified', 'disputed', 'superseded', 'archived']
+
+/**
+ * `/reports` — original, summary, source, verification level, period filter and
+ * export (§12.1).
+ *
+ * The list is bounded; the full body and evidence only arrive when one report is
+ * opened. Export writes exactly what the server returned: a local Markdown or
+ * JSON copy, not a re-summary.
+ */
+export function ReportsPage() {
+  const operator = useOperator()
+  const [filter, setFilter] = useState({ kind: '', status: '', query: '', from: '', to: '' })
+  const [page, setPage] = useState(0)
+  const [selected, setSelected] = useState<string | null>(null)
+  const limit = 20
+
+  const key = useMemo(
+    () => `reports:${filter.kind}:${filter.status}:${filter.query}:${filter.from}:${filter.to}:${page}`,
+    [filter, page],
+  )
+
+  const list = useEnvelope(
+    operator.client,
+    key,
+    () =>
+      auroraApi.listReports(operator.client!, {
+        kind: filter.kind || null,
+        status: filter.status || null,
+        query: filter.query.trim() || null,
+        from: filter.from ? `${filter.from}T00:00:00Z` : null,
+        to: filter.to ? `${filter.to}T23:59:59Z` : null,
+        limit,
+        offset: page * limit,
+      }),
+    { enabled: operator.isAdmin },
+  )
+
+  const detail = useEnvelope(
+    operator.client,
+    `report:${selected ?? 'none'}`,
+    () => auroraApi.getReport(operator.client!, selected!),
+    { enabled: operator.isAdmin && Boolean(selected) },
+  )
+
+  const active: ReportSummary | null =
+    detail.data?.report ?? list.data?.reports.find((report) => report.id === selected) ?? null
+
+  const exportJson = () => {
+    if (!detail.data) return
+    downloadText(`report-${detail.data.report.id}.json`, JSON.stringify(detail.data, null, 2), 'application/json')
+  }
+
+  const exportMarkdown = () => {
+    if (!detail.data) return
+    const report = detail.data.report
+    downloadText(
+      `report-${report.id}.md`,
+      toMarkdown({
+        id: report.id,
+        kind: report.kind,
+        status: report.status,
+        summary: report.summary,
+        createdAt: report.createdAt,
+        authorName: report.authorName,
+        sources: report.sources,
+        bodyPreview: report.bodyPreview,
+        body: report.body,
+        evidence: report.evidence,
+        task: report.task ? { id: report.task.id, title: report.task.title } : null,
+      }),
+      'text/markdown;charset=utf-8',
+    )
+  }
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="기록 · 보고서"
+        title="보고서"
+        lead="원본·요약·출처·검증 수준을 함께 봅니다. 기간과 종류로 거르고, 원본은 JSON 또는 Markdown으로 내려받을 수 있습니다."
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => exportJson()} disabled={!detail.data}>
+              JSON 내보내기
+            </button>
+            <button type="button" className="btn" onClick={() => exportMarkdown()} disabled={!detail.data}>
+              Markdown 내보내기
+            </button>
+          </>
+        }
+      />
+      <AdminGate operator={operator}>
+        <ApiFailure error={list.error ?? detail.error} />
+
+        <section className="card" aria-labelledby="report-filter-title">
+          <h2 id="report-filter-title" className="card-title">
+            필터
+          </h2>
+          <div className="grid grid-2">
+            <div className="field">
+              <label className="label" htmlFor="report-kind">
+                종류
+              </label>
+              <select
+                id="report-kind"
+                className="select"
+                value={filter.kind}
+                onChange={(event) => {
+                  setFilter({ ...filter, kind: event.target.value })
+                  setPage(0)
+                }}
+              >
+                <option value="">전체</option>
+                {KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {reportKindLabel(kind)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="report-status">
+                상태
+              </label>
+              <select
+                id="report-status"
+                className="select"
+                value={filter.status}
+                onChange={(event) => {
+                  setFilter({ ...filter, status: event.target.value })
+                  setPage(0)
+                }}
+              >
+                <option value="">전체</option>
+                {STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {reportStatusLabel(status)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="report-from">
+                시작일
+              </label>
+              <input
+                id="report-from"
+                className="input"
+                type="date"
+                value={filter.from}
+                onChange={(event) => {
+                  setFilter({ ...filter, from: event.target.value })
+                  setPage(0)
+                }}
+              />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="report-to">
+                종료일
+              </label>
+              <input
+                id="report-to"
+                className="input"
+                type="date"
+                value={filter.to}
+                onChange={(event) => {
+                  setFilter({ ...filter, to: event.target.value })
+                  setPage(0)
+                }}
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="report-query">
+              검색
+            </label>
+            <input
+              id="report-query"
+              className="input"
+              value={filter.query}
+              onChange={(event) => {
+                setFilter({ ...filter, query: event.target.value })
+                setPage(0)
+              }}
+              placeholder="요약·본문 검색"
+            />
+          </div>
+        </section>
+
+        {list.loading && !list.data ? <Loading /> : null}
+
+        <div className="split">
+          <section className="card" aria-labelledby="report-list-title">
+            <div className="card-head">
+              <h2 id="report-list-title" className="card-title">
+                목록 {list.data?.total ?? 0}건
+              </h2>
+            </div>
+            {list.data && list.data.reports.length === 0 ? <Empty>조건에 맞는 보고서가 없습니다.</Empty> : null}
+            <ul className="list">
+              {(list.data?.reports ?? []).map((report) => (
+                <li key={report.id}>
+                  <button
+                    type="button"
+                    className={`thread-button ${selected === report.id ? 'thread-button--active' : ''}`}
+                    onClick={() => setSelected(report.id)}
+                    aria-pressed={selected === report.id}
+                  >
+                    <span className="thread-title">
+                      {reportKindLabel(report.kind)} · {report.summary}
+                    </span>
+                    <span className="thread-meta">
+                      {reportStatusLabel(report.status)} · {report.authorName ?? '알 수 없음'} ·{' '}
+                      {formatTime(report.createdAt)} · 출처 {report.sources.length}건
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <Pager
+              total={list.data?.total ?? 0}
+              offset={page * limit}
+              limit={limit}
+              nextOffset={list.data?.nextOffset ?? null}
+              onOffset={(next) => setPage(Math.floor(next / limit))}
+            />
+          </section>
+
+          <section className="card" aria-labelledby="report-detail-title">
+            <div className="card-head">
+              <h2 id="report-detail-title" className="card-title">
+                {active ? active.summary : '보고서를 선택하세요'}
+              </h2>
+              {active ? (
+                <Badge tone={active.status === 'verified' ? 'badge--ok' : 'badge--muted'}>
+                  {reportStatusLabel(active.status)}
+                </Badge>
+              ) : null}
+            </div>
+
+            {!active ? (
+              <Empty>왼쪽 목록에서 보고서를 고르면 원본과 출처가 표시됩니다.</Empty>
+            ) : detail.loading && !detail.data ? (
+              <Loading label="원본을 불러오는 중…" />
+            ) : (
+              <>
+                <div className="chips">
+                  <span className="chip">{reportKindLabel(active.kind)}</span>
+                  <span className="chip">작성 {active.authorName ?? '알 수 없음'}</span>
+                  <span className="chip">{formatTime(active.createdAt)}</span>
+                  {active.task ? (
+                    <Link className="chip" to={`/tasks?query=${encodeURIComponent(active.task.title)}`}>
+                      업무 {active.task.title}
+                    </Link>
+                  ) : null}
+                  {detail.data?.taskDetail ? (
+                    <span className="chip">
+                      검증 {verificationLevelLabel(detail.data.taskDetail.verificationLevel)}
+                    </span>
+                  ) : null}
+                </div>
+
+                <p className="card-text">{active.bodyPreview}</p>
+
+                {detail.data ? (
+                  <details className="details" open>
+                    <summary>본문·증거 원본</summary>
+                    <pre className="pre-block">{JSON.stringify(detail.data.report.body, null, 2)}</pre>
+                    <pre className="pre-block">{JSON.stringify(detail.data.report.evidence, null, 2)}</pre>
+                  </details>
+                ) : null}
+
+                <h3 className="card-title">출처</h3>
+                {active.sources.length === 0 ? (
+                  <Empty>기록된 출처가 없습니다. URL 문자열만으로 원문 열람을 주장하지 않습니다.</Empty>
+                ) : (
+                  <ul className="list">
+                    {active.sources.map((source, index) => (
+                      <li key={`${source.url}-${index}`} className="list-row">
+                        <span>{source.title ?? '제목 없음'}</span>
+                        <span className="muted">{source.url ?? '주소 없음'}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {detail.data?.revisions.length ? (
+                  <>
+                    <h3 className="card-title">이 보고서를 정정한 기록</h3>
+                    <ul className="list">
+                      {detail.data.revisions.map((revision) => (
+                        <li key={revision.id} className="list-row">
+                          <button type="button" className="link-button" onClick={() => setSelected(revision.id)}>
+                            {reportKindLabel(revision.kind)} · {revision.summary}
+                          </button>
+                          <span className="muted">{formatTime(revision.createdAt)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+
+                {detail.data?.answers ? (
+                  <p className="card-meta">
+                    이 정정이 답한 원본: {detail.data.answers.summary} ({formatTime(detail.data.answers.createdAt)})
+                  </p>
+                ) : null}
+              </>
+            )}
+          </section>
+        </div>
+      </AdminGate>
+    </>
+  )
+}

@@ -85,3 +85,58 @@
       radial-gradient(55% 55% at 70% 92%, rgba(46, 230, 200, 0.16), transparent 70%);
   }
 }
+
+/* Explicit choice wins over the operating-system preference (§12.1). The admin
+   chooses 라이트/다크/시스템 in /settings; `data-theme` is set from that local
+   preference only. */
+:root[data-theme='light'] {
+  --bg: var(--mist);
+  --bg-elevated: #ffffff;
+  --bg-subtle: #eef1fb;
+  --ink: #0f1230;
+  --ink-soft: #4b5275;
+  --ink-muted: #6f7695;
+  --line: #dfe4f3;
+  --line-strong: #c7cfe8;
+
+  --violet-ink: #5b2fd6;
+  --teal-ink: #0c7f6d;
+  --pink-ink: #a63c86;
+  --blue-ink: #1f5fae;
+  --danger: #c93a4c;
+  --danger-bg: #fdeef0;
+  --ok: #12855f;
+  --ok-bg: #e7f8f1;
+
+  --shadow-sm: 0 1px 2px rgba(15, 18, 48, 0.05), 0 1px 1px rgba(15, 18, 48, 0.03);
+  --shadow-md: 0 12px 32px rgba(38, 33, 95, 0.08);
+  --gradient-veil: radial-gradient(60% 60% at 12% 0%, rgba(138, 92, 255, 0.22), transparent 70%),
+    radial-gradient(50% 50% at 92% 6%, rgba(255, 179, 232, 0.28), transparent 70%),
+    radial-gradient(55% 55% at 70% 90%, rgba(46, 230, 200, 0.18), transparent 70%);
+}
+
+:root[data-theme='dark'] {
+  --bg: #0b0e21;
+  --bg-elevated: #141935;
+  --bg-subtle: #1b2143;
+  --ink: #eef1ff;
+  --ink-soft: #b9c0e0;
+  --ink-muted: #8f97bd;
+  --line: #262d52;
+  --line-strong: #39416e;
+
+  --violet-ink: #c3adff;
+  --teal-ink: #7ef0dd;
+  --pink-ink: #ffc4ee;
+  --blue-ink: #a6ccff;
+  --danger: #ff8fa0;
+  --danger-bg: #3a1620;
+  --ok: #66e0b6;
+  --ok-bg: #12302a;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 18px 40px rgba(0, 0, 0, 0.45);
+  --gradient-veil: radial-gradient(60% 60% at 8% 0%, rgba(138, 92, 255, 0.28), transparent 70%),
+    radial-gradient(50% 50% at 92% 4%, rgba(255, 179, 232, 0.16), transparent 70%),
+    radial-gradient(55% 55% at 70% 92%, rgba(46, 230, 200, 0.16), transparent 70%);
+}

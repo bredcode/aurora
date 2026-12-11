@@ -1,0 +1,405 @@
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { auroraApi, type AdminTaskItem } from '../../lib/auroraApi'
+import { newRequestId } from '../../lib/requestId'
+import { useEnvelope, useOperator } from '../../lib/useOperator'
+import { formatTime } from '../agent/agentLabels'
+import {
+  taskStatusBadge,
+  taskStatusLabel,
+  verificationLevelLabel,
+} from '../admin/labels'
+import {
+  AdminGate,
+  ApiFailure,
+  Badge,
+  Empty,
+  Loading,
+  PageHeader,
+  Pager,
+  PermissionNote,
+} from '../admin/ui'
+
+const STATUSES = [
+  'waiting_approval',
+  'failed',
+  'blocked',
+  'open',
+  'claimed',
+  'submitted',
+  'waiting_dependency',
+  'done',
+  'cancelled',
+]
+
+const KINDS = ['PLAN', 'EXECUTE', 'VERIFY', 'SYNTHESIZE', 'MAINTENANCE', 'SMOKE']
+
+/**
+ * `/tasks` — the queue with its predecessors, review, cancel and reopen (§12.1).
+ *
+ * Review and cancel call the existing server RPCs; the page never edits a status
+ * directly. A task waiting on a predecessor says which one and is not offered as
+ * ready.
+ */
+export function TasksPage() {
+  const operator = useOperator()
+  const [params, setParams] = useSearchParams()
+  const status = params.get('status') ?? ''
+  const kind = params.get('kind') ?? ''
+  const query = params.get('query') ?? ''
+  const readyOnly = params.get('ready') === '1'
+  const page = Number(params.get('page') ?? '0') || 0
+  const limit = 25
+
+  const [draftQuery, setDraftQuery] = useState(query)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const tasks = useEnvelope(
+    operator.client,
+    `tasks:${status}:${kind}:${query}:${readyOnly}:${page}`,
+    () =>
+      auroraApi.listAdminTasks(operator.client!, {
+        status: status || null,
+        kind: kind || null,
+        readyOnly,
+        query: query || null,
+        limit,
+        offset: page * limit,
+      }),
+    { enabled: operator.isAdmin },
+  )
+
+  const patch = (next: Record<string, string | null>) => {
+    const merged = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(next)) {
+      if (value === null || value === '') merged.delete(key)
+      else merged.set(key, value)
+    }
+    setParams(merged, { replace: true })
+  }
+
+  const applyFilter = () => {
+    patch({ query: draftQuery.trim(), page: null })
+  }
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="일 · 업무"
+        title="업무 대기열"
+        lead="상태·종류·선행·우선순위로 거르고, 완료·재작업·차단·재개·취소를 서버 절차로만 처리합니다. 원본 payload와 마지막 실패 코드를 함께 봅니다."
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => tasks.reload()} disabled={tasks.loading}>
+              {tasks.loading ? '새로고침 중…' : '새로고침'}
+            </button>
+            <Link className="btn btn--ghost" to="/approvals">
+              승인 대기
+            </Link>
+          </>
+        }
+      />
+      <AdminGate operator={operator}>
+        <ApiFailure error={tasks.error} />
+        {notice ? (
+          <div className="notice notice--ok" role="status">
+            {notice}
+          </div>
+        ) : null}
+        {error ? (
+          <div className="notice notice--warn" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        <section className="card" aria-labelledby="task-filter-title">
+          <h2 id="task-filter-title" className="card-title">
+            필터
+          </h2>
+          <div className="grid grid-2">
+            <div className="field">
+              <label className="label" htmlFor="filter-status">
+                상태
+              </label>
+              <select
+                id="filter-status"
+                className="select"
+                value={status}
+                onChange={(event) => patch({ status: event.target.value, page: null })}
+              >
+                <option value="">전체</option>
+                {STATUSES.map((value) => (
+                  <option key={value} value={value}>
+                    {taskStatusLabel(value)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="filter-kind">
+                종류
+              </label>
+              <select
+                id="filter-kind"
+                className="select"
+                value={kind}
+                onChange={(event) => patch({ kind: event.target.value, page: null })}
+              >
+                <option value="">전체</option>
+                {KINDS.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="filter-query">
+                검색
+              </label>
+              <input
+                id="filter-query"
+                className="input"
+                value={draftQuery}
+                onChange={(event) => setDraftQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') applyFilter()
+                }}
+                placeholder="제목·목표"
+              />
+            </div>
+            <div className="field">
+              <span className="label">선행 조건</span>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={readyOnly}
+                  onChange={(event) => patch({ ready: event.target.checked ? '1' : null, page: null })}
+                />
+                지금 가져갈 수 있는 업무만
+              </label>
+            </div>
+          </div>
+          <div className="btn-row">
+            <button type="button" className="btn" onClick={applyFilter}>
+              적용
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => {
+                setDraftQuery('')
+                setParams(new URLSearchParams(), { replace: true })
+              }}
+            >
+              초기화
+            </button>
+          </div>
+        </section>
+
+        {tasks.loading && !tasks.data ? <Loading label="업무를 불러오는 중…" /> : null}
+
+        {tasks.data ? (
+          <section className="card" aria-labelledby="task-table-title">
+            <div className="card-head">
+              <h2 id="task-table-title" className="card-title">
+                업무 {tasks.data.total}건
+              </h2>
+              <Badge tone="badge--muted">
+                {page + 1}페이지 · {tasks.data.count}건 표시
+              </Badge>
+            </div>
+            {tasks.data.tasks.length === 0 ? (
+              <Empty>조건에 맞는 업무가 없습니다. 필터를 줄이거나 새 요청을 /chat에서 보내세요.</Empty>
+            ) : (
+              <div className="task-cards">
+                {tasks.data.tasks.map((task) => (
+                  <TaskCard
+                    key={task.id}
+                    task={task}
+                    client={operator.client!}
+                    onDone={(text) => {
+                      setNotice(text)
+                      setError(null)
+                      tasks.reload()
+                    }}
+                    onError={(text) => {
+                      setError(text)
+                      setNotice(null)
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            <Pager
+              total={tasks.data.total}
+              offset={page * limit}
+              limit={limit}
+              nextOffset={tasks.data.nextOffset}
+              onOffset={(next) => patch({ page: String(Math.floor(next / limit)) })}
+            />
+            <PermissionNote>
+              화면 숨김은 권한이 아닙니다. 검수·취소는 서버가 상태 전이를 검증하고, 이미 외부에서 시작된 행동은
+              취소로 되돌릴 수 없습니다.
+            </PermissionNote>
+          </section>
+        ) : null}
+      </AdminGate>
+    </>
+  )
+}
+
+function TaskCard({
+  task,
+  client,
+  onDone,
+  onError,
+}: {
+  task: AdminTaskItem
+  client: NonNullable<ReturnType<typeof useOperator>['client']>
+  onDone: (text: string) => void
+  onError: (text: string) => void
+}) {
+  const [decision, setDecision] = useState<'done' | 'rework' | 'blocked' | 'reopen'>('done')
+  const [note, setNote] = useState('')
+  const [cancelReason, setCancelReason] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const review = async () => {
+    setBusy('review')
+    try {
+      const answer = await auroraApi.reviewTask(client, {
+        taskId: task.id,
+        decision,
+        note: note.trim() || null,
+        requestId: newRequestId(),
+      })
+      if (answer.ok) onDone(answer.message || '검수 결과를 반영했습니다.')
+      else onError(answer.message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const cancel = async () => {
+    setBusy('cancel')
+    try {
+      const answer = await auroraApi.cancelTask(client, {
+        taskId: task.id,
+        reason: cancelReason.trim() || '관리자가 업무 화면에서 취소',
+        requestId: newRequestId(),
+      })
+      if (answer.ok) onDone(answer.message || '업무를 취소했습니다.')
+      else onError(answer.message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <article className="task-card">
+      <div className="card-head">
+        <div>
+          <h3 className="task-title">{task.title}</h3>
+          <p className="task-meta">
+            <span className="code-inline">{task.kind}</span> · 우선순위 {task.priority} · {verificationLevelLabel(task.verificationLevel)}
+            {task.assignedAgentName ? ` · 담당 ${task.assignedAgentName}` : ''}
+            {task.claimedAgentName ? ` · 실행 ${task.claimedAgentName}` : ''}
+          </p>
+        </div>
+        <Badge tone={taskStatusBadge(task.status)}>{taskStatusLabel(task.status)}</Badge>
+      </div>
+
+      {task.objective ? <p className="card-text">{task.objective}</p> : null}
+
+      <div className="chips">
+        <span className="chip">생성 {formatTime(task.createdAt)}</span>
+        {task.dueAt ? <span className="chip">마감 {formatTime(task.dueAt)}</span> : null}
+        {task.finishedAt ? <span className="chip">종료 {formatTime(task.finishedAt)}</span> : null}
+        {task.attemptCount > 0 ? <span className="chip">시도 {task.attemptCount}</span> : null}
+        {task.failureCode ? <span className="chip chip--warn">실패 코드 {task.failureCode}</span> : null}
+        {task.goalTitle ? <span className="chip">목표 {task.goalTitle}</span> : null}
+        {task.status === 'open' ? (
+          <span className={`chip ${task.claimable ? 'chip--ok' : 'chip--warn'}`}>
+            {task.claimable ? '선점 가능' : `선행 ${task.waitingOn}건 대기`}
+          </span>
+        ) : null}
+      </div>
+
+      {task.dependsOn.length > 0 ? (
+        <div>
+          <h4 className="card-title">선행 작업</h4>
+          <ul className="list">
+            {task.dependsOn.map((dep) => (
+              <li key={dep.id} className="list-row">
+                <span>{dep.title}</span>
+                <Badge tone={taskStatusBadge(dep.status)}>{taskStatusLabel(dep.status)}</Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <details className="details">
+        <summary>원본 payload (앞부분 500자)</summary>
+        <pre className="pre-block">{task.payloadPreview}</pre>
+      </details>
+
+      <div className="row-actions">
+        <div className="field">
+          <label className="label" htmlFor={`review-${task.id}`}>
+            검수 결과
+          </label>
+          <select
+            id={`review-${task.id}`}
+            className="select"
+            value={decision}
+            onChange={(event) => setDecision(event.target.value as typeof decision)}
+          >
+            <option value="done">완료</option>
+            <option value="rework">재작업</option>
+            <option value="blocked">차단</option>
+            <option value="reopen">재개</option>
+          </select>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor={`review-note-${task.id}`}>
+            검수 메모
+          </label>
+          <input
+            id={`review-note-${task.id}`}
+            className="input"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </div>
+        <button type="button" className="btn" onClick={() => void review()} disabled={busy !== null}>
+          {busy === 'review' ? '적용 중…' : '검수 적용'}
+        </button>
+      </div>
+
+      {!['done', 'cancelled', 'failed'].includes(task.status) ? (
+        <details className="details">
+          <summary>업무 취소</summary>
+          <div className="row-actions">
+            <div className="field">
+              <label className="label" htmlFor={`cancel-${task.id}`}>
+                취소 사유
+              </label>
+              <input
+                id={`cancel-${task.id}`}
+                className="input"
+                value={cancelReason}
+                onChange={(event) => setCancelReason(event.target.value)}
+              />
+            </div>
+            <button type="button" className="btn" onClick={() => void cancel()} disabled={busy !== null}>
+              {busy === 'cancel' ? '취소 중…' : '취소'}
+            </button>
+          </div>
+        </details>
+      ) : null}
+    </article>
+  )
+}

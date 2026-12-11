@@ -237,6 +237,49 @@ GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비�
    `select * from app_private.policies where policy_key='policy.learning_experiment_freeze' order by version desc;`로
    확인하고 `state='revoked'`로 해제합니다.
 
+## 2-2e. P6 마이그레이션 적용 (승인 후 1회, P5 다음)
+
+`supabase/migrations/20261211230000_p6_admin_ops_notifications.sql` 한 파일입니다. **P5가 적용된
+프로젝트에서만** 실행하세요. P6는 `entities`에 `parent_id`를, `tasks`에 `goal_id`를 더하고 알림·목표
+측정 테이블과 관리자 조회 RPC를 추가합니다. `ALTER TABLE`이 있으므로 트래픽이 없을 때 실행합니다.
+
+1. 사전 확인(P5가 끝났는지):
+   ```sql
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- 42개
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'entities' and column_name = 'parent_id'; -- 0행(P6 전)
+   select count(*) from app_private.notifications;  -- 테이블이 없으면 0
+   ```
+1. SQL Editor에서 파일 전체 실행 → 오류 없음.
+1. 확인:
+   ```sql
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'tasks' and column_name = 'goal_id'; -- 1행
+   select relname, relrowsecurity from pg_class
+    where relnamespace = 'app_private'::regnamespace and relkind = 'r' order by 1;  -- 13개, 모두 true
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- 59개(P6 17개 추가)
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname in ('v1_get_ops_summary','v1_list_notifications','v1_briefing'); -- 3행
+   ```
+1. PostgREST 스키마 캐시: `notify pgrst, 'reload schema';`
+1. 동작 확인(관리자, 운영 데이터로 1건씩):
+   - `/home`에서 브리핑이 “SQL 집계 · AI 요약 아님” 배지와 함께 뜨고, 완료·실패·승인 수가 실제 행과 맞는지.
+   - `/notifications` 첫 방문 → 조건이 알림으로 생기고, 두 번 방문해도 같은 fingerprint가 1건인지.
+     “확인” 후 `/approvals`의 감사 이력에 `notification.acknowledged`가 남는지.
+   - `/ops`에서 준비 대기·임대 만료·완료율·DB 밴드가 표시되고, claims가 0이면 타임아웃 비율이
+     “측정값 없음”인지.
+   - `/workspaces`에서 워크스페이스 1개 → `/goals`에서 목표 1개(기준선·목표값) → 측정 1회 기록 → 진행률 표시.
+   - `/reports`에서 보고서 1건 열기 → JSON/Markdown 내보내기 파일이 열리는지.
+   - `/settings`에서 테마 라이트/다크 전환, 긴급 정지 켜기 → `/ops`·`/tasks`의 새 선점 차단, 해제.
+1. 실패 시: P6만 되돌리려면 신규 테이블 3개(`notifications`·`notification_settings`·`goal_measurements`),
+   신규 컬럼 2개(`entities.parent_id`·`tasks.goal_id`), P6 RPC·트리거를 제거해야 합니다. 컬럼 제거는
+   기존 행 값 손실이므로 백업 후에만. P6를 되돌려도 P1~P5 기능은 남습니다. 알림 설정 행이 남아 있으면
+   `select * from app_private.notification_settings;`로 확인합니다(비밀 없음).
+1. 운영 팁: 운영 DB에서는 P6 적용 전에 `notification_candidates()`가 조건을 잘못 잡지 않는지
+   `select * from app_private.notification_candidates();`(SQL Editor, service_role)로 먼저 눈으로 확인합니다.
+
 ## 2-3. 만료 임대 회수 Cron (승인 후)
 
 `v1_reclaim_expired_leases_scheduler`는 **service_role 전용**이며 end-user JWT가 없는 호출만 받습니다.
