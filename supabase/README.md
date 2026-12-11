@@ -1,8 +1,8 @@
 # supabase/ — 마이그레이션과 1회 부트스트랩
 
 이 디렉터리는 AURORA의 DB 계약입니다. P1·P2 마이그레이션은 2026-12-11 운영 프로젝트에 적용되어
-admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3·P4 마이그레이션은 아직 적용 전입니다.**
-P4는 P3의 컬럼·함수에 의존하므로 순서를 지켜야 합니다. 적용은 PR 검토·승인 뒤 사용자(또는
+admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3·P4·P5 마이그레이션은 아직 적용 전입니다.**
+P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에 의존하므로 순서를 지켜야 합니다. 적용은 PR 검토·승인 뒤 사용자(또는
 승인받은 사람)가 수행합니다 (AGENTS.md §2).
 
 ## 구성
@@ -14,6 +14,7 @@ P4는 P3의 컬럼·함수에 의존하므로 순서를 지켜야 합니다. 적
 | `migrations/20261211180000_p2_lease_idempotency.sql` | 임대·체크포인트·시도 컬럼, `idempotency_keys`, 상태 전이 트리거, `v1_heartbeat_lease`·`v1_reclaim_expired_leases`(admin)·`_scheduler`(service_role)·`v1_review_task`·`v1_cancel_task`·`v1_task_state_machine`, 한도 함수 |
 | `migrations/20261211190000_p3_worker_failure_bindings.sql` | `tasks.lease_token`·`failure_code`·`failed` 상태, `entities` 바인딩 컬럼(lifecycle·availability·agent/app/app_account·user_disabled), `v1_report_task_failure`·`v1_list_my_bindings`·`v1_list_bindings`·`v1_update_binding_state`·`v1_observe_binding_availability`, 가용성 게이트가 붙은 `v1_claim_task` |
 | `migrations/20261211210000_p4_planning_collab_verification.sql` | `tasks` 계획·의존성·검증·승인 컬럼과 `waiting_dependency`·`waiting_approval` 상태, `reports.thread_id`·`revision_of`·`evidence`, `events.severity`, `effect_keys` 장부, `v1_submit_user_input`·`v1_send_message`·`v1_list_thread_messages`·`v1_submit_plan`·`v1_submit_verification`·`v1_decide_approval`·`v1_list_plan_tasks`·`v1_get_plan_graph`·`v1_list_approvals`·`v1_emergency_stop`·`v1_clear_emergency_stop`·`v1_prepare_effect`·`v1_commit_effect_receipt`, 선행 자동 개방 트리거 |
+| `migrations/20261211220000_p5_memory_learning_performance.sql` | `knowledge` 스코프·유효기간·supersedes·`proposed` 상태, `learning_proposals`·`evaluations` 테이블, `v1_search_knowledge`·`v1_propose_knowledge`·`v1_resolve_knowledge`·`v1_list_knowledge_versions`·`v1_list_knowledge_conflicts`·`v1_submit_learning_proposal`·`v1_evaluate_learning_proposal`·`v1_rollback_learning_proposal`·`v1_list_learning_proposals`·`v1_record_evaluation`·`v1_list_evaluations`·`v1_register_app_binding`·`v1_list_agents`, 바인딩 생애주기 가드 트리거 |
 | `seed/0001_admin_entity.sql.example` | 관리자 Auth 계정과 entities 행을 연결하는 **1회 수동** SQL 템플릿 |
 | `seed/0002_app_bindings.sql.example` | 앱·계정·바인딩을 등록하는 **1회 수동** SQL 템플릿(placeholder 치환) |
 
@@ -29,8 +30,11 @@ P4는 P3의 컬럼·함수에 의존하므로 순서를 지켜야 합니다. 적
    절차·확인 쿼리는 `docs/RUNBOOK.md` 2-2b
 6. (P4) `20261211210000_p4_planning_collab_verification.sql` 전체 실행 — **P3 적용 후에만**. 새 상태·컬럼·
    함수·트리거와 `effect_keys` 장부를 추가합니다. 절차·확인 쿼리는 `docs/RUNBOOK.md` 2-2c
-7. (선택) 앱을 등록할 때 `seed/0002_app_bindings.sql.example`의 `<PLACEHOLDER>`(agent handle·앱 이름·계정
-   label·quota group)를 채워 실행. 등록 후 상태 변경은 `/apps`(admin) 또는 RPC로만 합니다
+7. (P5) `20261211220000_p5_memory_learning_performance.sql` 전체 실행 — **P4 적용 후에만**. 기억 스코프·
+   버전, 학습 제안·평가 테이블과 RPC, 앱 등록 RPC·생애주기 가드를 추가합니다. 절차·확인 쿼리는
+   `docs/RUNBOOK.md` 2-2d
+8. (선택) 앱을 등록할 때 `seed/0002_app_bindings.sql.example`의 `<PLACEHOLDER>`(agent handle·앱 이름·계정
+   label·quota group)를 채워 실행하거나 P5 이후 `/apps` 등록 폼을 사용합니다. 등록 후 상태 변경은 `/apps`(admin) 또는 RPC로만 합니다
 
 마이그레이션은 한 번에 실행하도록 작성되었습니다. 중간에 실패하면 오류 지점을 먼저 확인하고,
 부분 적용 상태로 다시 돌리지 마세요. 되돌릴 때는 `drop schema app_private cascade;`(모든 업무 데이터

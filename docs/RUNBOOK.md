@@ -191,6 +191,52 @@ GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비�
    `select * from app_private.policies where policy_key='system.emergency_stop' order by version desc;`로
    확인하고, 필요하면 `v1_clear_emergency_stop`로 해제합니다.
 
+## 2-2d. P5 마이그레이션 적용 (승인 후 1회, P4 다음)
+
+`supabase/migrations/20261211220000_p5_memory_learning_performance.sql` 한 파일입니다. **P4가 적용된
+프로젝트에서만** 실행하세요. P5는 P4의 `tasks`·`verification`·`effect_keys` 위에서 기억 검색·학습
+제안·평가·앱 등록 함수를 더합니다. `ALTER TABLE app_private.knowledge`가 있으므로 트래픽이 없을 때
+실행합니다.
+
+1. 사전 확인(P4가 끝났는지):
+   ```sql
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- 29개
+   select count(*) from app_private.knowledge;   -- P5 전에는 0건이어야 안전(같은 키 중복 없음)
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'tasks'
+      and column_name in ('depends_on','effect_key','verification_level'); -- 3행
+   ```
+   `app_private.knowledge`에 같은 `(scope, scope_entity_id, key)`의 활성 행이 2건 이상이면 P5의
+   부분 unique 인덱스가 실패합니다. 그 경우 먼저 중복을 정리하고(이력은 남김) 다시 실행합니다.
+1. SQL Editor에서 파일 전체 실행 → 오류 없음.
+1. 확인:
+   ```sql
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'knowledge'
+      and column_name in ('scope_entity_id','valid_from','valid_until','supersedes_id','agent_id','project_id','workspace_id'); -- 7행
+   select relname, relrowsecurity from pg_class
+    where relnamespace = 'app_private'::regnamespace and relkind = 'r' order by 1;  -- 10개, 모두 true
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- 42개(P5 13개 추가)
+   select tgname from pg_trigger where tgname = 'entities_binding_lifecycle_guard';   -- 1행
+   ```
+1. PostgREST 스키마 캐시: `notify pgrst, 'reload schema';`
+1. 연기 확인(관리자, 운영 데이터로 1건씩):
+   - `/memory`에서 “기억 제안”으로 `workspace`/`observed` 기억 1건 → 검색에 표시.
+   - 같은 키로 한 번 더 제안 → `CONFLICT_RECORDED` + `/memory` 충돌함 1건 + `/agent`에 VERIFY 업무.
+   - 충돌함에서 “검증된 사실로 승인” → 활성 버전 1건, 버전 이력 2건, 승인 전 행은 `superseded`.
+   - `/learning`에서 low 위험 제안 등록 → 표본 미달 평가가 `INSUFFICIENT_SAMPLE`인지 확인 → 표본 충족
+     평가로 승격 → `/memory`의 지식 새 버전 확인 → “원복”으로 이전 버전 복귀·실패 사유 보존.
+   - `/learning`에서 6항목 평가 1건 기록(미확인 항목 점수 없이) → 총점·측정 비중 표시.
+   - `/apps`에서 새 앱·계정·바인딩 등록(candidate) → `/apps`의 상태 변경으로 probation → active.
+     active에서 eos로 바꾸면 `availability=blocked`, `meta.authRevokedAt` 기록, 행은 유지.
+1. 실패 시: P5만 되돌리려면 새 테이블 2개(`learning_proposals`·`evaluations`), knowledge 신규 컬럼,
+   P5 RPC·트리거를 제거해야 합니다. 컬럼 제거는 기억 데이터 손실이므로 백업 후에만. P5를 되돌려도
+   P1~P4 기능은 남습니다. 동결 정책이 남아 있으면
+   `select * from app_private.policies where policy_key='policy.learning_experiment_freeze' order by version desc;`로
+   확인하고 `state='revoked'`로 해제합니다.
+
 ## 2-3. 만료 임대 회수 Cron (승인 후)
 
 `v1_reclaim_expired_leases_scheduler`는 **service_role 전용**이며 end-user JWT가 없는 호출만 받습니다.
@@ -236,6 +282,24 @@ select cron.schedule(
 주의: 바인딩이 있는 실행자는 사용 가능한 바인딩이 하나도 없으면 `APP_UNAVAILABLE`/`QUOTA_CONFIRMED`로
 claim이 거절됩니다. 복구는 관리자 관측(`v1_observe_binding_availability`) 또는 상태 변경으로 합니다.
 한도 리셋 시각은 확인 전까지 단정하지 않습니다.
+
+## 2-6. 기억·학습·평가 운영
+
+| 항목 | 확인 | 비고 |
+|---|---|---|
+| 활성 기억 | `select scope, key, truth_state, sensitivity, valid_until from app_private.knowledge where status='active' order by updated_at desc limit 30;` | `secret` 행은 API로 만들 수 없음. 보이면 사고 |
+| 충돌 대기 | `select id, key, meta->'conflict' from app_private.knowledge where status='proposed' order by created_at desc;` | 승인·반려 전에는 활성 사실이 아님 |
+| 버전 이력 | `select id, key, status, supersedes_id, version from app_private.knowledge where key='<key>' order by version desc;` | 원복해도 과거 행은 삭제하지 않음 |
+| 만료 예정 | `select key, valid_until from app_private.knowledge where status='active' and valid_until < now() + interval '14 days' order by valid_until;` | 만료 후 검색에서 기본 제외 |
+| 학습 제안 | `select id, title, state, risk_class, sample_size, failure_reason from app_private.learning_proposals order by created_at desc limit 20;` | `rolled_back`도 이력으로 남김 |
+| 동결 정책 | `select * from app_private.policies where policy_key='policy.learning_experiment_freeze' order by version desc limit 3;` | `frozen=true`+만료 전이면 평가 거절 |
+| 평가 | `select subject_agent_id, total_score, measured_weight, coverage, sample_size from app_private.evaluations order by period_end desc limit 20;` | coverage가 낮으면 순위 비교 금지 |
+| 생애주기 | `select name, lifecycle, availability, meta->>'authRevokedAt' from app_private.entities where kind='binding' order by lifecycle;` | eos는 종결, 되살리지 않음 |
+| 감사 | `select event_type, severity, target_id, created_at from app_private.events where event_type like 'knowledge.%' or event_type like 'learning_proposal.%' or event_type like 'evaluation.%' or event_type='app.registered' order by created_at desc limit 30;` | 승인·반려·원복·EOS 근거 |
+
+주의: 기억 제안이 `POLICY_PROTECTED`로 거절되면 활성 사용자 지시와 같은 키이거나 user/global 스코프를
+실행자가 만들려 한 경우입니다. 지시 변경은 관리자(`v1_propose_knowledge`에 `p_truth_state='user_directive'`
+또는 명시적 `p_supersedes_id`)로만 합니다. `SECRET_NOT_STORED`는 정상 동작이며 볼트를 사용해야 합니다.
 
 ## 3. 비밀 유출 의심
 

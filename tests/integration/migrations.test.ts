@@ -91,6 +91,8 @@ beforeEach(async () => {
   await db.exec(`
     truncate table
       app_private.events,
+      app_private.learning_proposals,
+      app_private.evaluations,
       app_private.knowledge,
       app_private.reports,
       app_private.tasks,
@@ -122,9 +124,11 @@ afterAll(async () => {
 const TABLES = [
   'effect_keys',
   'entities',
+  'evaluations',
   'events',
   'idempotency_keys',
   'knowledge',
+  'learning_proposals',
   'policies',
   'reports',
   'tasks',
@@ -2784,5 +2788,866 @@ describe('P4 security boundary', () => {
     )
     expect(messages.ok).toBe(false)
     expect(messages.code).toBe('UNAUTHENTICATED')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P5 — memory, learning, evaluation and app lifecycle
+// ---------------------------------------------------------------------------
+
+async function entityIdFor(uid: string): Promise<string> {
+  const rows = await query<{ id: string }>(
+    `select id from app_private.entities where auth_user_id = '${uid}'`,
+  )
+  return rows[0].id
+}
+
+const ACTOR_AGENT_ID = () => entityIdFor(AGENT_UID)
+
+interface KnowledgeRow {
+  id: string
+  scope: string
+  key: string
+  truthState: string
+  sensitivity: string
+  status: string
+  bodyMd: string
+  supersedesId: string | null
+  version: number
+  expired: boolean
+}
+
+async function proposeKnowledge(
+  actor: Actor,
+  over: {
+    scope?: string
+    key?: string
+    body?: string
+    title?: string | null
+    truthState?: string
+    sensitivity?: string
+    scopeEntityId?: string | null
+    validFrom?: string | null
+    validUntil?: string | null
+    sourceReportId?: string | null
+    supersedesId?: string | null
+    requestId?: string | null
+    agentId?: string | null
+  } = {},
+): Promise<Envelope<{ knowledge: KnowledgeRow; conflict: boolean; verifyTaskId: string | null }>> {
+  const scope = over.scope ?? 'workspace'
+  const key = over.key ?? 'benefit/depot'
+  const body = over.body ?? '창고 토요일 수령은 공식 공지로 확인되지 않았다.'
+  const title = over.title ?? null
+  const truth = over.truthState ?? 'observed'
+  const sensitivity = over.sensitivity ?? 'internal'
+  const scopeEntity = over.scopeEntityId ?? null
+  const validFrom = over.validFrom ?? null
+  const validUntil = over.validUntil ?? null
+  const source = over.sourceReportId ?? null
+  const supersedes = over.supersedesId ?? null
+  const request = over.requestId ?? null
+  const agentId = over.agentId ?? null
+
+  return call(
+    actor,
+    'public.v1_propose_knowledge',
+    [
+      `'${scope}'`,
+      `'${key}'`,
+      `'${body.replaceAll("'", "''")}'`,
+      title === null ? 'null' : `'${title.replaceAll("'", "''")}'`,
+      `'${truth}'`,
+      `'${sensitivity}'`,
+      'null',
+      scopeEntity === null ? 'null' : `'${scopeEntity}'::uuid`,
+      'null',
+      agentId === null ? 'null' : `'${agentId}'::uuid`,
+      validFrom === null ? 'null' : `'${validFrom}'::timestamptz`,
+      validUntil === null ? 'null' : `'${validUntil}'::timestamptz`,
+      source === null ? 'null' : `'${source}'::uuid`,
+      supersedes === null ? 'null' : `'${supersedes}'::uuid`,
+      request === null ? 'null' : `'${request}'::uuid`,
+    ].join(', '),
+  )
+}
+
+async function searchKnowledge(
+  actor: Actor,
+  args = 'null, null, null, false, 12, 0, 12288, null, null',
+): Promise<
+  Envelope<{
+    items: KnowledgeRow[]
+    count: number
+    total: number
+    truncated: boolean
+    nextOffset: number | null
+    usedBytes: number
+    budgetBytes: number
+  }>
+> {
+  return call(actor, 'public.v1_search_knowledge', args)
+}
+
+describe('P5 knowledge recall and versioning', () => {
+  it('stores a proposal and returns it through the layered search', async () => {
+    const created = await proposeKnowledge('agent')
+    expect(created.ok).toBe(true)
+    expect(created.data.knowledge.status).toBe('active')
+    expect(created.data.knowledge.truthState).toBe('observed')
+
+    const searched = await searchKnowledge('agent')
+    expect(searched.ok).toBe(true)
+    expect(searched.data.count).toBe(1)
+    expect(searched.data.items[0].key).toBe('benefit/depot')
+    expect(searched.data.items[0].bodyMd).toContain('토요일')
+    expect(searched.data.budgetBytes).toBe(12288)
+  })
+
+  it('orders an approved user directive before an observation', async () => {
+    await proposeKnowledge('agent', { key: 'benefit/observed', truthState: 'observed' })
+    const directive = await proposeKnowledge('admin', {
+      key: 'policy/shipping',
+      truthState: 'user_directive',
+      scope: 'user',
+      body: '배송지 자동 제출은 확인 후에만 한다.',
+    })
+    expect(directive.ok).toBe(true)
+
+    const searched = await searchKnowledge('agent')
+    expect(searched.data.items.map((item) => item.key)).toEqual(['policy/shipping', 'benefit/observed'])
+    expect(searched.data.items[0].truthState).toBe('user_directive')
+  })
+
+  it('refuses a user directive, a global policy and a secret from an agent', async () => {
+    const directive = await proposeKnowledge('agent', { truthState: 'user_directive' })
+    expect(directive.ok).toBe(false)
+    expect(directive.code).toBe('POLICY_PROTECTED')
+
+    const global = await proposeKnowledge('agent', { scope: 'global' })
+    expect(global.ok).toBe(false)
+    expect(global.code).toBe('POLICY_PROTECTED')
+
+    const secret = await proposeKnowledge('agent', { sensitivity: 'secret' })
+    expect(secret.ok).toBe(false)
+    expect(secret.code).toBe('SECRET_NOT_STORED')
+
+    const rows = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.knowledge`,
+    )
+    expect(rows[0].count).toBe(0)
+  })
+
+  it('keeps a restricted memory to its owner and never to another executor', async () => {
+    const agentId = await ACTOR_AGENT_ID()
+    const created = await proposeKnowledge('agent', {
+      scope: 'agent',
+      key: 'agent/private-note',
+      sensitivity: 'restricted',
+      scopeEntityId: agentId,
+      agentId,
+    })
+    expect(created.ok).toBe(true)
+
+    const mine = await searchKnowledge('agent')
+    expect(mine.data.count).toBe(1)
+
+    const theirs = await searchKnowledge('agent2')
+    expect(theirs.data.count).toBe(0)
+  })
+
+  it('excludes an expired memory by default and marks it stale when requested', async () => {
+    const created = await proposeKnowledge('agent', {
+      key: 'benefit/old-notice',
+      validFrom: '2026-11-01T00:00:00Z',
+      validUntil: '2026-12-01T00:00:00Z',
+    })
+    expect(created.ok).toBe(true)
+
+    const fresh = await searchKnowledge('agent')
+    expect(fresh.data.count).toBe(0)
+    expect(fresh.data.total).toBe(0)
+
+    const stale = await searchKnowledge('agent', 'null, null, null, true, 12, 0, 12288, null, null')
+    expect(stale.data.count).toBe(1)
+    expect(stale.data.items[0].expired).toBe(true)
+  })
+
+  it('stops at the packet budget and offers the next page', async () => {
+    for (let index = 0; index < 5; index += 1) {
+      await proposeKnowledge('agent', {
+        key: `bulk/${index}`,
+        body: 'x'.repeat(3000),
+      })
+    }
+
+    const first = await searchKnowledge('agent', 'null, null, null, false, 20, 0, 4096, null, null')
+    expect(first.data.count).toBe(1)
+    expect(first.data.total).toBe(5)
+    expect(first.data.truncated).toBe(true)
+    expect(first.data.nextOffset).toBe(1)
+    expect(first.data.usedBytes).toBeLessThanOrEqual(4096)
+
+    const second = await searchKnowledge('agent', 'null, null, null, false, 20, 1, 4096, null, null')
+    expect(second.data.count).toBe(1)
+    expect(second.data.items[0].key).toBe('bulk/3')
+  })
+
+  it('records a conflict as disputed, opens a VERIFY task and never overwrites silently', async () => {
+    const first = await proposeKnowledge('admin', {
+      key: 'depot/hours',
+      body: '평일 09:00-18:00',
+      truthState: 'verified_fact',
+    })
+    expect(first.ok).toBe(true)
+
+    const conflicting = await proposeKnowledge('agent', {
+      key: 'depot/hours',
+      body: '토요일도 09:00-13:00',
+    })
+    expect(conflicting.ok).toBe(true)
+    expect(conflicting.code).toBe('CONFLICT_RECORDED')
+    expect(conflicting.data.conflict).toBe(true)
+    expect(conflicting.data.knowledge.status).toBe('proposed')
+    expect(conflicting.data.knowledge.truthState).toBe('disputed')
+
+    const active = await query<{ body_md: string; status: string }>(
+      `select body_md, status from app_private.knowledge where id = '${first.data.knowledge.id}'`,
+    )
+    expect(active[0]).toMatchObject({ body_md: '평일 09:00-18:00', status: 'active' })
+
+    const verify = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.tasks
+        where kind = 'VERIFY' and payload ->> 'source' = 'knowledge_conflict'`,
+    )
+    expect(verify[0].count).toBe(1)
+
+    const search = await searchKnowledge('agent', `null, null, null, false, 12, 0, 12288, null, null`)
+    expect(search.data.count).toBe(1)
+    expect(search.data.items[0].truthState).toBe('verified_fact')
+
+    const conflicts = await call<{ count: number }>('admin', 'public.v1_list_knowledge_conflicts')
+    expect(conflicts.data.count).toBe(1)
+
+    const approved = await call<{ knowledge: KnowledgeRow; decision: string }>(
+      'admin',
+      'public.v1_resolve_knowledge',
+      `'${conflicting.data.knowledge.id}', 'accept', 'verified_fact', '공식 공지 확인'`,
+    )
+    expect(approved.ok).toBe(true)
+    expect(approved.data.knowledge.status).toBe('active')
+    expect(approved.data.knowledge.truthState).toBe('verified_fact')
+
+    const after = await query<{ status: string; version: number }>(
+      `select status, version from app_private.knowledge
+        where key = 'depot/hours' and status = 'superseded'`,
+    )
+    expect(after).toHaveLength(1)
+    expect(after[0].status).toBe('superseded')
+
+    const versions = await call<{ count: number; versions: KnowledgeRow[] }>(
+      'admin',
+      'public.v1_list_knowledge_versions',
+      `'workspace', 'depot/hours'`,
+    )
+    expect(versions.data.count).toBe(2)
+    expect(versions.data.versions[0].status).toBe('active')
+    expect(versions.data.versions[1].status).toBe('superseded')
+  })
+
+  it('restores an earlier version without destroying the newer one', async () => {
+    const first = await proposeKnowledge('admin', {
+      key: 'depot/contact',
+      body: '대표번호 02-000-0000',
+      truthState: 'verified_fact',
+    })
+    const second = await proposeKnowledge('admin', {
+      key: 'depot/contact',
+      body: '대표번호 02-111-1111',
+      truthState: 'verified_fact',
+      supersedesId: first.data.knowledge.id,
+    })
+    expect(second.ok).toBe(true)
+
+    const restored = await call<{ knowledge: KnowledgeRow }>(
+      'admin',
+      'public.v1_resolve_knowledge',
+      `'${first.data.knowledge.id}', 'restore', null, '이전 번호가 맞음'`,
+    )
+    expect(restored.ok).toBe(true)
+    expect(restored.data.knowledge.id).toBe(first.data.knowledge.id)
+    expect(restored.data.knowledge.status).toBe('active')
+
+    const active = await query<{ body_md: string }>(
+      `select body_md from app_private.knowledge
+        where key = 'depot/contact' and status = 'active'`,
+    )
+    expect(active).toHaveLength(1)
+    expect(active[0].body_md).toBe('대표번호 02-000-0000')
+
+    const history = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.knowledge where key = 'depot/contact'`,
+    )
+    expect(history[0].count).toBe(2)
+  })
+
+  it('protects an active user directive from an executor supersede', async () => {
+    const directive = await proposeKnowledge('admin', {
+      key: 'policy/never-auto-submit',
+      truthState: 'user_directive',
+      scope: 'user',
+      body: '외부 폼은 확인 없이 제출하지 않는다.',
+    })
+
+    const attempt = await proposeKnowledge('agent', {
+      key: 'policy/never-auto-submit',
+      scope: 'user',
+      truthState: 'observed',
+      supersedesId: directive.data.knowledge.id,
+    })
+    expect(attempt.ok).toBe(false)
+    expect(attempt.code).toBe('POLICY_PROTECTED')
+  })
+
+  it('requires a task id for a task-scope memory', async () => {
+    const missing = await proposeKnowledge('agent', { scope: 'task', key: 'task/checkpoint' })
+    expect(missing.ok).toBe(false)
+    expect(missing.code).toBe('VALIDATION_ERROR')
+    expect(String((missing.data as { field?: string }).field)).toBe('p_scope_entity_id')
+  })
+
+  it('requires a source report before an executor claims a verified fact', async () => {
+    const noSource = await proposeKnowledge('agent', { truthState: 'verified_fact' })
+    expect(noSource.ok).toBe(false)
+    expect(noSource.code).toBe('VALIDATION_ERROR')
+    expect(String((noSource.data as { field?: string }).field)).toBe('p_source_report_id')
+  })
+})
+
+describe('P5 learning proposals', () => {
+  async function seededKnowledge(): Promise<string> {
+    const created = await proposeKnowledge('admin', {
+      key: 'procedure/benefit-scan',
+      body: '후보 목록을 먼저 확인하고 공고 원문을 연다.',
+      truthState: 'verified_fact',
+    })
+    expect(created.ok).toBe(true)
+    return created.data.knowledge.id
+  }
+
+  async function submitProposal(
+    actor: Actor,
+    over: { riskClass?: string; targetKnowledgeId?: string | null; minSample?: number } = {},
+  ): Promise<Envelope<{ proposal: { id: string; state: string; autoPromotable: boolean } }>> {
+    const target = over.targetKnowledgeId ?? null
+    return call(
+      actor,
+      'public.v1_submit_learning_proposal',
+      [
+        `'research_method'`,
+        `'공고 확인 순서 개선'`,
+        `'원문 확인 단계를 앞당기면 유효 공고 비율이 오른다.'`,
+        `'${over.riskClass ?? 'low'}'`,
+        `'{"metric":"valid_notice_rate","value":0.5}'::jsonb`,
+        `'{"minSampleSize":${over.minSample ?? 3},"method":"fixed_set"}'::jsonb`,
+        `'{"minCandidate":0.7}'::jsonb`,
+        `'{"maxRegression":0.05}'::jsonb`,
+        `'knowledge-v1'`,
+        target === null ? 'null' : `'${target}'::uuid`,
+        target === null ? 'null' : `'공고 원문을 먼저 열고 후보를 정리한다.'`,
+        'null',
+        'null',
+        'null',
+      ].join(', '),
+    )
+  }
+
+  const passMetrics = (candidate = 0.8) =>
+    `'[{"name":"valid_notice_rate","baseline":0.5,"candidate":${candidate},"higherIsBetter":true}]'::jsonb`
+
+  it('requires a baseline, a sample, criteria and a rollback version', async () => {
+    const missingSample = await call(
+      'admin',
+      'public.v1_submit_learning_proposal',
+      `'procedure', '제목', '근거', 'low', '{"metric":"x","value":1}'::jsonb, '{}'::jsonb,
+       '{"min":1}'::jsonb, '{"max":1}'::jsonb, 'v1'`,
+    )
+    expect(missingSample.ok).toBe(false)
+    expect(missingSample.code).toBe('VALIDATION_ERROR')
+
+    const missingRollback = await call(
+      'admin',
+      'public.v1_submit_learning_proposal',
+      `'procedure', '제목', '근거', 'low', '{"metric":"x","value":1}'::jsonb,
+       '{"minSampleSize":2}'::jsonb, '{"min":1}'::jsonb, '{"max":1}'::jsonb, ' '`,
+    )
+    expect(missingRollback.ok).toBe(false)
+    expect(missingRollback.code).toBe('VALIDATION_ERROR')
+    expect(String(missingRollback.data.field)).toBe('p_rollback_version')
+  })
+
+  it('waits for the minimum sample before promoting anything', async () => {
+    const target = await seededKnowledge()
+    const created = await submitProposal('admin', { targetKnowledgeId: target })
+
+    const tooEarly = await call(
+      'admin',
+      'public.v1_evaluate_learning_proposal',
+      `'${created.data.proposal.id}', 2, ${passMetrics()}, null, null`,
+    )
+    expect(tooEarly.ok).toBe(false)
+    expect(tooEarly.code).toBe('INSUFFICIENT_SAMPLE')
+    expect(tooEarly.data).toMatchObject({ requiredSampleSize: 3, actualSampleSize: 2 })
+
+    const row = await query<{ state: string }>(
+      `select state from app_private.learning_proposals where id = '${created.data.proposal.id}'`,
+    )
+    expect(row[0].state).toBe('evaluating')
+  })
+
+  it('promotes a low-risk proposal that passes and links the new knowledge version', async () => {
+    const target = await seededKnowledge()
+    const created = await submitProposal('admin', { targetKnowledgeId: target })
+
+    const evaluated = await call<{
+      outcome: string
+      appliedKnowledgeId: string | null
+      proposal: { state: string; sampleSize: number }
+    }>('admin', 'public.v1_evaluate_learning_proposal', `'${created.data.proposal.id}', 5, ${passMetrics()}, '표본 5건', null`)
+
+    expect(evaluated.ok).toBe(true)
+    expect(evaluated.data.outcome).toBe('promoted')
+    expect(evaluated.data.proposal.state).toBe('promoted')
+    expect(evaluated.data.proposal.sampleSize).toBe(5)
+    expect(evaluated.data.appliedKnowledgeId).toBeTruthy()
+
+    const active = await query<{ body_md: string }>(
+      `select body_md from app_private.knowledge
+        where key = 'procedure/benefit-scan' and status = 'active'`,
+    )
+    expect(active[0].body_md).toContain('먼저')
+
+    const old = await query<{ status: string }>(
+      `select status from app_private.knowledge where id = '${target}'`,
+    )
+    expect(old[0].status).toBe('superseded')
+  })
+
+  it('rolls a promoted change back and keeps the failure reason', async () => {
+    const target = await seededKnowledge()
+    const created = await submitProposal('admin', { targetKnowledgeId: target })
+    await call(
+      'admin',
+      'public.v1_evaluate_learning_proposal',
+      `'${created.data.proposal.id}', 5, ${passMetrics()}, null, null`,
+    )
+
+    const rolled = await call<{
+      proposal: { id: string; state: string; failureReason: string | null }
+      restoredKnowledgeId: string | null
+    }>('admin', 'public.v1_rollback_learning_proposal', `'${created.data.proposal.id}', '회귀 확인', null`)
+
+    expect(rolled.ok).toBe(true)
+    expect(rolled.data.proposal.state).toBe('rolled_back')
+    expect(rolled.data.proposal.failureReason).toBe('회귀 확인')
+    expect(rolled.data.restoredKnowledgeId).toBe(target)
+
+    const active = await query<{ id: string }>(
+      `select id from app_private.knowledge
+        where key = 'procedure/benefit-scan' and status = 'active'`,
+    )
+    expect(active).toEqual([{ id: target }])
+
+    const rows = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.knowledge where key = 'procedure/benefit-scan'`,
+    )
+    expect(rows[0].count).toBe(2)
+  })
+
+  it('does not auto-promote a security or a cost change', async () => {
+    const created = await submitProposal('admin', { riskClass: 'security' })
+    expect(created.data.proposal.autoPromotable).toBe(false)
+
+    const asAgent = await call(
+      'admin',
+      'public.v1_evaluate_learning_proposal',
+      `'${created.data.proposal.id}', 5, ${passMetrics()}, null, null`,
+    )
+    expect(asAgent.ok).toBe(true)
+    expect(asAgent.data.outcome).toBe('promoted_with_approval')
+
+    const byAgent = await submitProposal('agent', { riskClass: 'cost' })
+    const agentTry = await call(
+      'agent',
+      'public.v1_evaluate_learning_proposal',
+      `'${byAgent.data.proposal.id}', 5, ${passMetrics()}, null, null`,
+    )
+    expect(agentTry.ok).toBe(false)
+    expect(agentTry.code).toBe('MANUAL_APPROVAL_REQUIRED')
+  })
+
+  it('blocks evaluation while the experiment freeze policy is active', async () => {
+    const created = await submitProposal('admin')
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data, expires_at)
+       values ('policy.learning_experiment_freeze', 'rule', 'active', 1,
+               '{"frozen":true,"reason":"연말 동결"}'::jsonb, now() + interval '1 day')`,
+    )
+
+    const frozen = await call(
+      'admin',
+      'public.v1_evaluate_learning_proposal',
+      `'${created.data.proposal.id}', 5, ${passMetrics()}, null, null`,
+    )
+    expect(frozen.ok).toBe(false)
+    expect(frozen.code).toBe('EXPERIMENT_FROZEN')
+    expect(frozen.data).toMatchObject({ reason: 'EXPERIMENT_FROZEN' })
+
+    const row = await query<{ state: string }>(
+      `select state from app_private.learning_proposals where id = '${created.data.proposal.id}'`,
+    )
+    expect(row[0].state).toBe('proposed')
+  })
+
+  it('refuses an executor proposal against an approved user directive', async () => {
+    const directive = await proposeKnowledge('admin', {
+      key: 'policy/never-auto-submit',
+      truthState: 'user_directive',
+      scope: 'user',
+      body: '외부 폼은 확인 없이 제출하지 않는다.',
+    })
+    expect(directive.ok).toBe(true)
+
+    const attempt = await call(
+      'agent',
+      'public.v1_submit_learning_proposal',
+      `'directive', '지시 완화', '간단히 처리하자', 'low',
+       '{"metric":"time","value":10}'::jsonb, '{"minSampleSize":3}'::jsonb,
+       '{"min":1}'::jsonb, '{"max":1}'::jsonb, 'v1',
+       '${directive.data.knowledge.id}'::uuid, '확인 없이 제출한다', null, null, null`,
+    )
+    expect(attempt.ok).toBe(false)
+    expect(attempt.code).toBe('POLICY_PROTECTED')
+
+    const adminAttempt = await call(
+      'admin',
+      'public.v1_submit_learning_proposal',
+      `'directive', '지시 갱신', '관리자 승인 갱신', 'low',
+       '{"metric":"time","value":10}'::jsonb, '{"minSampleSize":3}'::jsonb,
+       '{"min":1}'::jsonb, '{"max":1}'::jsonb, 'v1',
+       '${directive.data.knowledge.id}'::uuid, '확인 후 제출한다', null, null, null`,
+    )
+    expect(adminAttempt.ok).toBe(true)
+    expect((adminAttempt.data as { proposal: { autoPromotable: boolean; riskClass: string } }).proposal).toMatchObject({
+      autoPromotable: false,
+      riskClass: 'user_goal',
+    })
+  })
+
+  it('refuses self-review as the only promotion evidence', async () => {
+    const created = await submitProposal('agent', { riskClass: 'low' })
+    const self = await call(
+      'agent',
+      'public.v1_evaluate_learning_proposal',
+      `'${created.data.proposal.id}', 5, ${passMetrics()}, null, null`,
+    )
+    expect(self.ok).toBe(false)
+    expect(self.code).toBe('MANUAL_APPROVAL_REQUIRED')
+    expect(self.data.selfReview).toBe(true)
+  })
+
+  it('rejects a proposal when the measured result regressed', async () => {
+    const target = await seededKnowledge()
+    const created = await submitProposal('admin', { targetKnowledgeId: target })
+
+    const regressed = await call<{
+      regressions: { name: string }[]
+      proposal: { state: string; failureReason: string | null }
+      restoredKnowledgeId: string | null
+    }>(
+      'admin',
+      'public.v1_evaluate_learning_proposal',
+      `'${created.data.proposal.id}', 5, ${passMetrics(0.2)}, '표본에서 악화', null`,
+    )
+
+    expect(regressed.ok).toBe(false)
+    expect(regressed.code).toBe('REGRESSION')
+    expect(regressed.data.proposal.state).toBe('rejected')
+    expect(regressed.data.proposal.failureReason).toBe('표본에서 악화')
+    expect(regressed.data.regressions[0].name).toBe('valid_notice_rate')
+  })
+})
+
+describe('P5 performance evaluations', () => {
+  const item = (key: string, score: number | null, measurement = 'measured') =>
+    `{"key":"${key}","score":${score === null ? 'null' : score},"measurement":"${measurement}"}`
+
+  function items(overrides: Record<string, string> = {}): string {
+    const base: Record<string, string> = {
+      accuracy: item('accuracy', 20),
+      goal_contribution: item('goal_contribution', 18, 'estimated'),
+      leverage: item('leverage', null, 'unmeasured'),
+      success_rate: item('success_rate', 8),
+      free_resource_efficiency: item('free_resource_efficiency', 9, 'estimated'),
+      user_time_saved: item('user_time_saved', null, 'unmeasured'),
+    }
+    return `'[${Object.entries({ ...base, ...overrides }).map(([, value]) => value).join(',')}]'::jsonb`
+  }
+
+  async function record(actor: Actor, itemsJson = items(), subject?: string) {
+    const agentId = subject ?? (await ACTOR_AGENT_ID())
+    return call(
+      actor,
+      'public.v1_record_evaluation',
+      `'${agentId}', '2026-12-01T00:00:00Z', '2026-12-08T00:00:00Z', ${itemsJson}, 12,
+       '["표본 12건"]'::jsonb, '주간 평가', null`,
+    )
+  }
+
+  it('records six weighted items and excludes an unmeasured item from the total', async () => {
+    const recorded = await record('admin')
+    expect(recorded.ok).toBe(true)
+
+    const evaluation = (recorded.data as {
+      evaluation: {
+        totalScore: number
+        measuredWeight: number
+        coverage: number
+        items: { key: string; weight: number; score: number | null; measurement: string }[]
+      }
+    }).evaluation
+
+    expect(evaluation.totalScore).toBe(55)
+    expect(evaluation.measuredWeight).toBe(70)
+    expect(evaluation.coverage).toBe(0.7)
+    expect(evaluation.items.find((entry) => entry.key === 'leverage')).toMatchObject({
+      weight: 20,
+      score: null,
+      measurement: 'unmeasured',
+    })
+  })
+
+  it('refuses a score on an unmeasured item, a missing item and an over-weight score', async () => {
+    const scored = await record('admin', items({ leverage: item('leverage', 0, 'unmeasured') }))
+    expect(scored.ok).toBe(false)
+    expect(scored.code).toBe('VALIDATION_ERROR')
+    expect(String((scored.data as { reason?: string }).reason)).toBe('UNMEASURED_SCORE')
+
+    const missing = await call(
+      'admin',
+      'public.v1_record_evaluation',
+      `'${await ACTOR_AGENT_ID()}', '2026-12-01T00:00:00Z', '2026-12-08T00:00:00Z',
+       '[{"key":"accuracy","score":20,"measurement":"measured"}]'::jsonb, 3, '[]'::jsonb, null, null`,
+    )
+    expect(missing.ok).toBe(false)
+
+    const over = await record('admin', items({ accuracy: item('accuracy', 30) }))
+    expect(over.ok).toBe(false)
+    expect(over.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('lets only the owner record an evaluation and shows an agent only its own', async () => {
+    const refused = await record('agent')
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('FORBIDDEN')
+
+    await record('admin')
+
+    const agentView = await call<{ count: number }>('agent', 'public.v1_list_evaluations')
+    expect(agentView.data.count).toBe(1)
+
+    const otherView = await call<{ count: number }>('agent2', 'public.v1_list_evaluations')
+    expect(otherView.data.count).toBe(0)
+
+    const adminView = await call<{ count: number; weights: Record<string, number> }>(
+      'admin',
+      'public.v1_list_evaluations',
+    )
+    expect(adminView.data.count).toBe(1)
+    expect(adminView.data.weights.accuracy).toBe(25)
+  })
+})
+
+describe('P5 app registration and lifecycle', () => {
+  async function register(actor: Actor = 'admin', bindingOver: Record<string, unknown> = {}) {
+    const agentId = await ACTOR_AGENT_ID()
+    const binding = {
+      agentId,
+      lifecycle: 'candidate',
+      mode: 'web_pull',
+      priority: 20,
+      capabilities: ['read_public'],
+      scheduleEvidence: 'not_tested',
+      ...bindingOver,
+    }
+    return call<{
+      app: { id: string; name: string; handle: string; created: boolean }
+      account: { id: string; name: string; created: boolean }
+      binding: { id: string; lifecycle: string }
+    }>(
+      actor,
+      'public.v1_register_app_binding',
+      `'{"name":"새 앱","handle":"new-app","provider":"Example","url":"https://example.com",
+          "freePolicyUrl":"https://example.com/free","freePolicyCheckedAt":"2026-12-11"}'::jsonb,
+       '{"label":"계정 1","quotaGroup":"q9","resetRule":"daily"}'::jsonb,
+       '${JSON.stringify(binding).replaceAll("'", "''")}'::jsonb,
+       null`,
+    )
+  }
+
+  it('registers a new app, account and candidate binding for an admin', async () => {
+    const created = await register()
+    expect(created.ok).toBe(true)
+    expect(created.data.app.created).toBe(true)
+    expect(created.data.account.created).toBe(true)
+    expect(created.data.binding.lifecycle).toBe('candidate')
+
+    const events = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.events where event_type = 'app.registered'`,
+    )
+    expect(events[0].count).toBe(1)
+
+    const registry = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.entities
+        where kind in ('app', 'app_account', 'binding')`,
+    )
+    expect(registry[0].count).toBe(3)
+  })
+
+  it('refuses a non-admin, a duplicate binding and a direct active binding', async () => {
+    const nonAdmin = await register('agent')
+    expect(nonAdmin.ok).toBe(false)
+    expect(nonAdmin.code).toBe('FORBIDDEN')
+
+    await register()
+    const duplicate = await register()
+    expect(duplicate.ok).toBe(false)
+    expect(duplicate.code).toBe('CONFLICT')
+    expect(String((duplicate.data as { reason?: string }).reason)).toBe('BINDING_EXISTS')
+
+    const active = await register('admin', { lifecycle: 'active' })
+    expect(active.ok).toBe(false)
+    expect(active.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('walks candidate → probation → active and refuses candidate → active', async () => {
+    const created = await register()
+    const bindingId = created.data.binding.id
+
+    await expect(
+      call('admin', 'public.v1_update_binding_state', `'${bindingId}', 'active', null, '건너뛰기'`),
+    ).rejects.toMatchObject({ code: '23514' })
+
+    const probation = await call<{ binding: { lifecycle: string } }>(
+      'admin',
+      'public.v1_update_binding_state',
+      `'${bindingId}', 'probation', null, '수습 시작'`,
+    )
+    expect(probation.ok).toBe(true)
+    expect(probation.data.binding.lifecycle).toBe('probation')
+
+    const active = await call<{ binding: { lifecycle: string } }>(
+      'admin',
+      'public.v1_update_binding_state',
+      `'${bindingId}', 'active', null, '수습 통과'`,
+    )
+    expect(active.ok).toBe(true)
+    expect(active.data.binding.lifecycle).toBe('active')
+  })
+
+  it('revokes the connection on EOS, blocks claims and keeps the entity history', async () => {
+    const created = await register()
+    const bindingId = created.data.binding.id
+
+    await call('admin', 'public.v1_update_binding_state', `'${bindingId}', 'probation'`)
+    await call('admin', 'public.v1_update_binding_state', `'${bindingId}', 'active'`)
+
+    const eos = await call<{ binding: { lifecycle: string; availability: string } }>(
+      'admin',
+      'public.v1_update_binding_state',
+      `'${bindingId}', 'eos', null, '공식 종료 공지'`,
+    )
+    expect(eos.ok).toBe(true)
+    expect(eos.data.binding.lifecycle).toBe('eos')
+    expect(eos.data.binding.availability).toBe('blocked')
+
+    const row = await query<{ meta: Record<string, unknown>; status: string }>(
+      `select meta, status from app_private.entities where id = '${bindingId}'`,
+    )
+    expect(row[0].meta.authRevokedAt).toBeTruthy()
+    expect(row[0].meta.eosAt).toBeTruthy()
+    expect(row[0].status).toBe('active')
+
+    const taskId = await createTask('EOS 이후 업무')
+    const refused = await claimTask(taskId)
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('APP_UNAVAILABLE')
+
+    const revive = await call('admin', 'public.v1_update_binding_state', `'${bindingId}', 'active', null, null, null, null, true`)
+    expect(revive.ok).toBe(false)
+    expect((revive.data as { reason?: string }).reason).toBe('BINDING_EOS_TERMINAL')
+  })
+
+  it('lists agents for the registration form', async () => {
+    const listed = await call<{ count: number; agents: { id: string; name: string }[] }>(
+      'admin',
+      'public.v1_list_agents',
+    )
+    expect(listed.ok).toBe(true)
+    expect(listed.data.count).toBe(2)
+    expect(listed.data.agents.map((agent) => agent.name).sort()).toEqual(['Agent One', 'Agent Two'])
+  })
+})
+
+describe('P5 security boundary', () => {
+  it('does not expose the P5 RPCs to anon', async () => {
+    const calls: [string, string][] = [
+      ['public.v1_search_knowledge', `null, null, null, false, 12, 0, 12288, null, null`],
+      ['public.v1_propose_knowledge', `'workspace', 'k', 'body'`],
+      ['public.v1_resolve_knowledge', `null, 'accept'`],
+      ['public.v1_list_knowledge_versions', `'workspace', 'k'`],
+      ['public.v1_list_knowledge_conflicts', `25`],
+      ['public.v1_submit_learning_proposal', `'procedure', 't', 'r', 'low', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 'v1'`],
+      ['public.v1_evaluate_learning_proposal', `null, 1, '[]'::jsonb`],
+      ['public.v1_rollback_learning_proposal', `null, 'r'`],
+      ['public.v1_list_learning_proposals', `null`],
+      ['public.v1_record_evaluation', `null, null, null, '[]'::jsonb`],
+      ['public.v1_list_evaluations', `null`],
+      ['public.v1_register_app_binding', `'{}'::jsonb, '{}'::jsonb, '{}'::jsonb`],
+      ['public.v1_list_agents', `50`],
+    ]
+
+    for (const [fn, args] of calls) {
+      await expect(as('anon', '', () => rpc(fn, args))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('keeps the P5 helpers unreachable for authenticated', async () => {
+    await expect(
+      asAgent(() => query(`select app_private.knowledge_scope_rank('user')`)),
+    ).rejects.toMatchObject({ code: '42501' })
+    await expect(
+      asAgent(() => query(`select * from app_private.learning_proposals`)),
+    ).rejects.toMatchObject({ code: '42501' })
+    await expect(
+      asAgent(() => query(`select * from app_private.evaluations`)),
+    ).rejects.toMatchObject({ code: '42501' })
+    await expect(
+      asAgent(() => query(`select app_private.learning_freeze_state()`)),
+    ).rejects.toMatchObject({ code: '42501' })
+  })
+
+  it('requires a linked entity for every P5 RPC', async () => {
+    const unlinked = await as('authenticated', UNLINKED_UID, () =>
+      rpc<Envelope>('public.v1_search_knowledge'),
+    )
+    expect(unlinked.ok).toBe(false)
+    expect(unlinked.code).toBe('UNAUTHENTICATED')
+
+    const proposed = await as('authenticated', UNLINKED_UID, () =>
+      rpc<Envelope>('public.v1_propose_knowledge', `'workspace', 'k', 'body'`),
+    )
+    expect(proposed.ok).toBe(false)
+    expect(proposed.code).toBe('UNAUTHENTICATED')
   })
 })

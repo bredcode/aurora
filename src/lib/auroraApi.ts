@@ -433,6 +433,323 @@ export interface ApprovalListData {
   count: number
 }
 
+// ---------------------------------------------------------------------------
+// P5 — memory, learning, evaluations and app registration
+// ---------------------------------------------------------------------------
+
+export type KnowledgeScope = 'user' | 'global' | 'workspace' | 'project' | 'agent' | 'task'
+
+export type KnowledgeTruthState =
+  | 'user_directive'
+  | 'verified_fact'
+  | 'observed'
+  | 'inference'
+  | 'unverified'
+  | 'disputed'
+  | 'deprecated'
+
+export type KnowledgeSensitivity = 'public' | 'internal' | 'restricted' | 'sensitive'
+
+export interface KnowledgeItem {
+  id: string
+  scope: KnowledgeScope | (string & {})
+  scopeEntityId: string | null
+  key: string
+  title: string | null
+  bodyMd: string
+  truthState: KnowledgeTruthState | (string & {})
+  sensitivity: string
+  confidence: number | null
+  status: 'proposed' | 'active' | 'superseded' | 'archived' | (string & {})
+  validFrom: string
+  validUntil: string | null
+  expired: boolean
+  /** Set by v1_search_knowledge: a future-dated memory is not yet valid. */
+  notYetValid?: boolean
+  supersedesId: string | null
+  sourceReportId: string | null
+  workspaceId: string | null
+  projectId: string | null
+  agentId: string | null
+  resolvedAt: string | null
+  resolvedBy: string | null
+  metadata: Record<string, unknown>
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface KnowledgeSearchData {
+  items: KnowledgeItem[]
+  count: number
+  total: number
+  offset: number
+  limit: number
+  nextOffset: number | null
+  truncated: boolean
+  budgetBytes: number
+  usedBytes: number
+  /** True when the first row alone is larger than the initial budget. */
+  overBudget?: boolean
+  scopes: string[] | null
+  truthStates: string[] | null
+  includeExpired: boolean
+  budgetPolicy: { maxItems: number; maxBytes: number }
+}
+
+export interface KnowledgeProposalData {
+  knowledge: KnowledgeItem
+  conflict: boolean
+  conflictWith: {
+    knowledgeId: string
+    existingTruthState: string
+    proposedTruthState: string
+    existingVersion: number
+  } | null
+  verifyTaskId: string | null
+  supersededId: string | null
+}
+
+export interface KnowledgeResolutionData {
+  decision: 'accept' | 'reject' | 'deprecate' | 'restore' | (string & {})
+  knowledge: KnowledgeItem
+}
+
+export interface KnowledgeHistoryData {
+  scope: string
+  key: string
+  versions: KnowledgeItem[]
+  count: number
+}
+
+export interface KnowledgeConflictData {
+  conflicts: KnowledgeItem[]
+  count: number
+}
+
+export interface KnowledgeSearchInput {
+  scopes?: string[] | null
+  query?: string | null
+  truthStates?: string[] | null
+  includeExpired?: boolean
+  limit?: number
+  offset?: number
+  budgetBytes?: number
+  projectId?: string | null
+  agentId?: string | null
+}
+
+export interface KnowledgeProposeInput {
+  scope: KnowledgeScope
+  key: string
+  bodyMd: string
+  title?: string | null
+  truthState?: KnowledgeTruthState
+  sensitivity?: KnowledgeSensitivity
+  confidence?: number | null
+  scopeEntityId?: string | null
+  projectId?: string | null
+  agentId?: string | null
+  validFrom?: string | null
+  validUntil?: string | null
+  sourceReportId?: string | null
+  supersedesId?: string | null
+  requestId?: string | null
+}
+
+export type LearningRiskClass = 'low' | 'security' | 'cost' | 'user_goal' | 'core_code' | 'approval_policy'
+
+export type LearningProposalState =
+  | 'proposed'
+  | 'evaluating'
+  | 'promoted'
+  | 'rejected'
+  | 'rolled_back'
+
+export interface LearningFreezeState {
+  frozen: boolean
+  until?: string | null
+  reason?: string | null
+  policyId?: string
+  policyVersion?: number
+}
+
+export interface LearningMetric {
+  name: string
+  baseline: number
+  candidate: number
+  higherIsBetter?: boolean
+  tolerance?: number
+}
+
+export interface LearningProposal {
+  id: string
+  kind: string
+  title: string
+  rationale: string
+  riskClass: LearningRiskClass | (string & {})
+  state: LearningProposalState | (string & {})
+  targetEntityId: string | null
+  targetKnowledgeId: string | null
+  proposedBodyMd: string | null
+  baseline: Record<string, unknown>
+  sample: Record<string, unknown>
+  successCriteria: Record<string, unknown>
+  failureCriteria: Record<string, unknown>
+  rollbackVersion: string
+  rollbackKnowledgeId: string | null
+  appliedKnowledgeId: string | null
+  sampleSize: number | null
+  metrics: LearningMetric[]
+  failureReason: string | null
+  autoPromotable: boolean
+  proposedBy: string
+  proposedByName: string | null
+  decidedBy: string | null
+  evaluatedAt: string | null
+  promotedAt: string | null
+  rolledBackAt: string | null
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface LearningProposalData {
+  proposal: LearningProposal
+  freeze?: LearningFreezeState
+}
+
+export interface LearningProposalListData {
+  proposals: LearningProposal[]
+  count: number
+  freeze: LearningFreezeState
+}
+
+export interface LearningEvaluationData {
+  outcome: 'promoted' | 'promoted_with_approval' | 'manual_approval_required' | 'regression' | (string & {})
+  proposal: LearningProposal
+  autoPromotable: boolean
+  selfReview: boolean
+  appliedKnowledgeId: string | null
+  reportId: string | null
+}
+
+export interface LearningRegressionData {
+  reason: 'REGRESSION' | (string & {})
+  proposal: LearningProposal
+  regressions: LearningMetric[]
+  restoredKnowledgeId: string | null
+  reportId: string | null
+}
+
+export interface LearningSubmitInput {
+  kind: string
+  title: string
+  rationale: string
+  riskClass: LearningRiskClass
+  baseline: Record<string, unknown>
+  sample: Record<string, unknown>
+  successCriteria: Record<string, unknown>
+  failureCriteria: Record<string, unknown>
+  rollbackVersion: string
+  targetKnowledgeId?: string | null
+  proposedBodyMd?: string | null
+  rollbackKnowledgeId?: string | null
+  targetEntityId?: string | null
+  requestId?: string | null
+}
+
+export type EvaluationMeasurement = 'measured' | 'estimated' | 'unmeasured'
+
+export interface EvaluationItem {
+  key: string
+  label: string
+  weight: number
+  score: number | null
+  measurement: EvaluationMeasurement | (string & {})
+  evidence?: unknown
+}
+
+export interface EvaluationSummary {
+  id: string
+  subjectAgentId: string
+  subjectName: string | null
+  evaluatorEntityId: string
+  evaluatorName: string | null
+  periodStart: string
+  periodEnd: string
+  items: EvaluationItem[]
+  totalScore: number | null
+  maxScore: number
+  measuredWeight: number
+  coverage: number
+  sampleSize: number | null
+  evidence: unknown[]
+  note: string | null
+  version: number
+  createdAt: string
+}
+
+export interface EvaluationListData {
+  evaluations: EvaluationSummary[]
+  count: number
+  weights: Record<string, number>
+}
+
+export interface EvaluationInput {
+  subjectAgentId: string
+  periodStart: string
+  periodEnd: string
+  items: { key: string; score: number | null; measurement: EvaluationMeasurement; evidence?: unknown }[]
+  sampleSize?: number | null
+  evidence?: unknown[]
+  note?: string | null
+  requestId?: string | null
+}
+
+export interface AgentSummary {
+  id: string
+  name: string
+  handle: string | null
+  kind: string
+  status: string
+}
+
+export interface AgentListData {
+  agents: AgentSummary[]
+  count: number
+}
+
+export interface AppRegistrationInput {
+  app: {
+    name: string
+    handle: string
+    provider?: string | null
+    url?: string | null
+    freePolicyUrl?: string | null
+    freePolicyCheckedAt?: string | null
+    eosEvidence?: string | null
+  }
+  account: { label: string; quotaGroup?: string | null; resetRule?: string | null; known?: boolean }
+  binding: {
+    name?: string | null
+    agentId: string
+    lifecycle: 'candidate' | 'probation'
+    mode?: 'web_pull' | 'scheduled' | 'manual' | 'api'
+    priority?: number
+    capabilities?: string[]
+    scheduleEvidence?: string | null
+  }
+  requestId?: string | null
+}
+
+export interface AppRegistrationData {
+  app: { id: string; name: string; handle: string | null; meta: Record<string, unknown>; created: boolean }
+  account: { id: string; name: string; created: boolean }
+  binding: BindingSummary
+  lifecycle: string
+}
+
 const SCHEMA_NOT_DEPLOYED_MESSAGE =
   'DB에 v1 RPC가 아직 없습니다. supabase/migrations 적용 전이면 마이그레이션을 먼저 적용해야 합니다.'
 const NETWORK_ERROR_MESSAGE = '서버에 연결하지 못했습니다. 네트워크와 Supabase 주소를 확인하세요.'
@@ -723,6 +1040,149 @@ export const auroraApi = {
 
   listApprovals: (client: RpcClient, limit = 25) =>
     callAurora<ApprovalListData>(client, 'v1_list_approvals', { p_limit: limit }),
+
+  searchKnowledge: (client: RpcClient, input: KnowledgeSearchInput = {}) =>
+    callAurora<KnowledgeSearchData>(client, 'v1_search_knowledge', {
+      p_scopes: input.scopes ?? null,
+      p_query: input.query ?? null,
+      p_truth_states: input.truthStates ?? null,
+      p_include_expired: input.includeExpired ?? false,
+      p_limit: input.limit ?? 12,
+      p_offset: input.offset ?? 0,
+      p_budget_bytes: input.budgetBytes ?? 12288,
+      p_project_id: input.projectId ?? null,
+      p_agent_id: input.agentId ?? null,
+    }),
+
+  proposeKnowledge: (client: RpcClient, input: KnowledgeProposeInput) =>
+    callAurora<KnowledgeProposalData>(client, 'v1_propose_knowledge', {
+      p_scope: input.scope,
+      p_key: input.key,
+      p_body_md: input.bodyMd,
+      p_title: input.title ?? null,
+      p_truth_state: input.truthState ?? 'observed',
+      p_sensitivity: input.sensitivity ?? 'internal',
+      p_confidence: input.confidence ?? null,
+      p_scope_entity_id: input.scopeEntityId ?? null,
+      p_project_id: input.projectId ?? null,
+      p_agent_id: input.agentId ?? null,
+      p_valid_from: input.validFrom ?? null,
+      p_valid_until: input.validUntil ?? null,
+      p_source_report_id: input.sourceReportId ?? null,
+      p_supersedes_id: input.supersedesId ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  resolveKnowledge: (
+    client: RpcClient,
+    input: {
+      knowledgeId: string
+      decision: 'accept' | 'reject' | 'deprecate' | 'restore'
+      truthState?: string | null
+      note?: string | null
+      requestId?: string | null
+    },
+  ) =>
+    callAurora<KnowledgeResolutionData>(client, 'v1_resolve_knowledge', {
+      p_knowledge_id: input.knowledgeId,
+      p_decision: input.decision,
+      p_truth_state: input.truthState ?? null,
+      p_note: input.note ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  listKnowledgeVersions: (
+    client: RpcClient,
+    input: { scope: string; key: string; scopeEntityId?: string | null; limit?: number },
+  ) =>
+    callAurora<KnowledgeHistoryData>(client, 'v1_list_knowledge_versions', {
+      p_scope: input.scope,
+      p_key: input.key,
+      p_scope_entity_id: input.scopeEntityId ?? null,
+      p_limit: input.limit ?? 20,
+    }),
+
+  listKnowledgeConflicts: (client: RpcClient, limit = 25) =>
+    callAurora<KnowledgeConflictData>(client, 'v1_list_knowledge_conflicts', { p_limit: limit }),
+
+  submitLearningProposal: (client: RpcClient, input: LearningSubmitInput) =>
+    callAurora<LearningProposalData>(client, 'v1_submit_learning_proposal', {
+      p_kind: input.kind,
+      p_title: input.title,
+      p_rationale: input.rationale,
+      p_risk_class: input.riskClass,
+      p_baseline: input.baseline,
+      p_sample: input.sample,
+      p_success_criteria: input.successCriteria,
+      p_failure_criteria: input.failureCriteria,
+      p_rollback_version: input.rollbackVersion,
+      p_target_knowledge_id: input.targetKnowledgeId ?? null,
+      p_proposed_body_md: input.proposedBodyMd ?? null,
+      p_rollback_knowledge_id: input.rollbackKnowledgeId ?? null,
+      p_target_entity_id: input.targetEntityId ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  evaluateLearningProposal: (
+    client: RpcClient,
+    input: { proposalId: string; sampleSize: number; metrics: LearningMetric[]; note?: string | null; requestId?: string | null },
+  ) =>
+    callAurora<LearningEvaluationData>(client, 'v1_evaluate_learning_proposal', {
+      p_proposal_id: input.proposalId,
+      p_sample_size: input.sampleSize,
+      p_metrics: input.metrics,
+      p_note: input.note ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  rollbackLearningProposal: (
+    client: RpcClient,
+    input: { proposalId: string; reason: string; requestId?: string | null },
+  ) =>
+    callAurora<LearningProposalData & { restoredKnowledgeId: string | null }>(
+      client,
+      'v1_rollback_learning_proposal',
+      {
+        p_proposal_id: input.proposalId,
+        p_reason: input.reason,
+        p_request_id: input.requestId ?? null,
+      },
+    ),
+
+  listLearningProposals: (client: RpcClient, state?: string | null, limit = 25) =>
+    callAurora<LearningProposalListData>(client, 'v1_list_learning_proposals', {
+      p_state: state ?? null,
+      p_limit: limit,
+    }),
+
+  recordEvaluation: (client: RpcClient, input: EvaluationInput) =>
+    callAurora<{ evaluation: EvaluationSummary }>(client, 'v1_record_evaluation', {
+      p_subject_agent_id: input.subjectAgentId,
+      p_period_start: input.periodStart,
+      p_period_end: input.periodEnd,
+      p_items: input.items,
+      p_sample_size: input.sampleSize ?? null,
+      p_evidence: input.evidence ?? [],
+      p_note: input.note ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  listEvaluations: (client: RpcClient, subjectAgentId?: string | null, limit = 20) =>
+    callAurora<EvaluationListData>(client, 'v1_list_evaluations', {
+      p_subject_agent_id: subjectAgentId ?? null,
+      p_limit: limit,
+    }),
+
+  registerAppBinding: (client: RpcClient, input: AppRegistrationInput) =>
+    callAurora<AppRegistrationData>(client, 'v1_register_app_binding', {
+      p_app: input.app,
+      p_account: input.account,
+      p_binding: input.binding,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  listAgents: (client: RpcClient, limit = 50) =>
+    callAurora<AgentListData>(client, 'v1_list_agents', { p_limit: limit }),
 }
 
 export { SCHEMA_NOT_DEPLOYED_MESSAGE, NETWORK_ERROR_MESSAGE }

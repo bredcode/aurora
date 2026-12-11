@@ -6,6 +6,8 @@ import { LoginPage } from '../features/auth/LoginPage'
 import { AgentPage } from '../features/agent/AgentPage'
 import { AppsPage } from '../features/apps/AppsPage'
 import { PlanningPage } from '../features/planning/PlanningPage'
+import { MemoryPage } from '../features/memory/MemoryPage'
+import { LearningPage } from '../features/learning/LearningPage'
 
 export function App() {
   return (
@@ -17,6 +19,8 @@ export function App() {
           <Route path="agent" element={<AgentPage />} />
           <Route path="apps" element={<AppsPage />} />
           <Route path="planning" element={<PlanningPage />} />
+          <Route path="memory" element={<MemoryPage />} />
+          <Route path="learning" element={<LearningPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

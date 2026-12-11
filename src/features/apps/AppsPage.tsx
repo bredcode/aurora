@@ -5,6 +5,7 @@ import { ENV_ISSUE_MESSAGE, resolvePublicEnv } from '../../lib/env'
 import { getSupabaseClient } from '../../lib/supabase'
 import {
   auroraApi,
+  type AgentSummary,
   type BindingSummary,
   type BindingVocabulary,
   type EntitySummary,
@@ -35,7 +36,7 @@ const FALLBACK_VOCABULARY: BindingVocabulary = {
   terminalLifecycle: ['eos'],
 }
 
-type Busy = null | 'load' | 'update'
+type Busy = null | 'load' | 'update' | 'register'
 
 interface UpdateForm {
   bindingId: string
@@ -51,6 +52,42 @@ const EMPTY_FORM: UpdateForm = {
   availability: '',
   reason: '',
   confirmUserReenable: false,
+}
+
+interface RegisterForm {
+  appName: string
+  appHandle: string
+  provider: string
+  url: string
+  freePolicyUrl: string
+  freePolicyCheckedAt: string
+  accountLabel: string
+  quotaGroup: string
+  resetRule: string
+  agentId: string
+  lifecycle: 'candidate' | 'probation'
+  mode: 'web_pull' | 'scheduled' | 'manual' | 'api'
+  priority: string
+  capabilities: string
+  scheduleEvidence: string
+}
+
+const EMPTY_REGISTER: RegisterForm = {
+  appName: '',
+  appHandle: '',
+  provider: '',
+  url: '',
+  freePolicyUrl: '',
+  freePolicyCheckedAt: '',
+  accountLabel: '',
+  quotaGroup: '',
+  resetRule: '',
+  agentId: '',
+  lifecycle: 'candidate',
+  mode: 'web_pull',
+  priority: '50',
+  capabilities: '',
+  scheduleEvidence: '',
 }
 
 /**
@@ -84,6 +121,8 @@ export function AppsPage() {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState<UpdateForm>(EMPTY_FORM)
+  const [agents, setAgents] = useState<AgentSummary[]>([])
+  const [registerForm, setRegisterForm] = useState<RegisterForm>(EMPTY_REGISTER)
 
   useEffect(() => {
     if (!client) return
@@ -163,6 +202,25 @@ export function AppsPage() {
         setAllNote(null)
       }
 
+      if (who.data.entity.role === 'admin') {
+        const agentList = await auroraApi.listAgents(client as NonNullable<typeof client>)
+        if (!active) return
+
+        if (agentList.ok) {
+          const nextAgents = agentList.data?.agents ?? []
+          setAgents(nextAgents)
+          setRegisterForm((prev) =>
+            prev.agentId && nextAgents.some((agent) => agent.id === prev.agentId)
+              ? prev
+              : { ...prev, agentId: nextAgents[0]?.id ?? '' },
+          )
+        } else {
+          setAgents([])
+        }
+      } else {
+        setAgents([])
+      }
+
       setBusy(null)
     }
 
@@ -185,6 +243,68 @@ export function AppsPage() {
 
   function update<K extends keyof UpdateForm>(key: K, value: UpdateForm[K]) {
     setForm((prev) => ({ ...prev, [key]: value }))
+  }
+
+  function updateRegister<K extends keyof RegisterForm>(key: K, value: RegisterForm[K]) {
+    setRegisterForm((prev) => ({ ...prev, [key]: value }))
+  }
+
+  async function handleRegister() {
+    if (!client) return
+
+    setBusy('register')
+    setMessage(null)
+    setError(null)
+
+    const result = await auroraApi.registerAppBinding(client, {
+      app: {
+        name: registerForm.appName.trim(),
+        handle: registerForm.appHandle.trim(),
+        provider: registerForm.provider.trim() || null,
+        url: registerForm.url.trim() || null,
+        freePolicyUrl: registerForm.freePolicyUrl.trim() || null,
+        freePolicyCheckedAt: registerForm.freePolicyCheckedAt.trim() || null,
+      },
+      account: {
+        label: registerForm.accountLabel.trim(),
+        quotaGroup: registerForm.quotaGroup.trim() || null,
+        resetRule: registerForm.resetRule.trim() || null,
+      },
+      binding: {
+        agentId: registerForm.agentId,
+        lifecycle: registerForm.lifecycle,
+        mode: registerForm.mode,
+        priority: Number(registerForm.priority),
+        capabilities: registerForm.capabilities
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean),
+        scheduleEvidence: registerForm.scheduleEvidence.trim() || null,
+      },
+      requestId: newRequestId(),
+    })
+
+    setBusy(null)
+
+    if (result.ok && result.data) {
+      setMessage(
+        `${result.message} ${result.data.app.name} / ${result.data.account.name} → ${result.data.binding.name} ` +
+          `(${result.data.lifecycle})`,
+      )
+      setRegisterForm((prev) => ({
+        ...prev,
+        appName: '',
+        appHandle: '',
+        accountLabel: '',
+        capabilities: '',
+        scheduleEvidence: '',
+      }))
+      await reload()
+      return
+    }
+
+    setError(`${result.message} (${result.code})`)
+    await reload()
   }
 
   async function reload() {
@@ -337,6 +457,251 @@ export function AppsPage() {
                 ))}
               </ul>
             ) : null}
+          </section>
+
+          <section className="card" aria-labelledby="register-binding-title">
+            <div className="card-head">
+              <h2 className="card-title" id="register-binding-title">
+                새 앱·계정·바인딩 등록
+              </h2>
+              <span className="badge badge--ok">admin 전용</span>
+            </div>
+            <p className="card-text">
+              새 앱은 후보(candidate)나 수습(probation)으로만 등록합니다. 무료 정책 확인일과 예약 증거를
+              함께 남기고, 저위험 업무로 검증한 뒤 active로 올립니다. 인증 정보 본문은 저장하지 않습니다.
+            </p>
+
+            <div className="grid grid-2">
+              <div className="field">
+                <label className="label" htmlFor="register-app-name">
+                  앱 이름
+                </label>
+                <input
+                  id="register-app-name"
+                  className="input"
+                  value={registerForm.appName}
+                  maxLength={120}
+                  onChange={(event) => updateRegister('appName', event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="register-app-handle">
+                  안정 식별자(handle)
+                </label>
+                <input
+                  id="register-app-handle"
+                  className="input"
+                  value={registerForm.appHandle}
+                  maxLength={32}
+                  placeholder="예: new-app"
+                  onChange={(event) => updateRegister('appHandle', event.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-2">
+              <div className="field">
+                <label className="label" htmlFor="register-provider">
+                  제공사
+                </label>
+                <input
+                  id="register-provider"
+                  className="input"
+                  value={registerForm.provider}
+                  onChange={(event) => updateRegister('provider', event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="register-url">
+                  공식 URL
+                </label>
+                <input
+                  id="register-url"
+                  className="input"
+                  value={registerForm.url}
+                  onChange={(event) => updateRegister('url', event.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-2">
+              <div className="field">
+                <label className="label" htmlFor="register-free-policy">
+                  무료 정책 출처
+                </label>
+                <input
+                  id="register-free-policy"
+                  className="input"
+                  value={registerForm.freePolicyUrl}
+                  onChange={(event) => updateRegister('freePolicyUrl', event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="register-free-checked">
+                  무료 정책 확인일
+                </label>
+                <input
+                  id="register-free-checked"
+                  className="input"
+                  type="date"
+                  value={registerForm.freePolicyCheckedAt}
+                  onChange={(event) => updateRegister('freePolicyCheckedAt', event.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-2">
+              <div className="field">
+                <label className="label" htmlFor="register-account">
+                  계정 label
+                </label>
+                <input
+                  id="register-account"
+                  className="input"
+                  value={registerForm.accountLabel}
+                  maxLength={120}
+                  onChange={(event) => updateRegister('accountLabel', event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="register-quota">
+                  quota group
+                </label>
+                <input
+                  id="register-quota"
+                  className="input"
+                  value={registerForm.quotaGroup}
+                  onChange={(event) => updateRegister('quotaGroup', event.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="register-reset">
+                한도 초기화 규칙 (아는 경우만)
+              </label>
+              <input
+                id="register-reset"
+                className="input"
+                value={registerForm.resetRule}
+                onChange={(event) => updateRegister('resetRule', event.target.value)}
+              />
+            </div>
+
+            <div className="grid grid-2">
+              <div className="field">
+                <label className="label" htmlFor="register-agent">
+                  에이전트
+                </label>
+                <select
+                  id="register-agent"
+                  className="select"
+                  value={registerForm.agentId}
+                  onChange={(event) => updateRegister('agentId', event.target.value)}
+                  disabled={agents.length === 0}
+                >
+                  {agents.length === 0 ? <option value="">등록된 에이전트 없음</option> : null}
+                  {agents.map((agent) => (
+                    <option key={agent.id} value={agent.id}>
+                      {agent.name} ({agent.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="register-lifecycle">
+                  초기 lifecycle
+                </label>
+                <select
+                  id="register-lifecycle"
+                  className="select"
+                  value={registerForm.lifecycle}
+                  onChange={(event) =>
+                    updateRegister('lifecycle', event.target.value as RegisterForm['lifecycle'])
+                  }
+                >
+                  <option value="candidate">후보 (candidate)</option>
+                  <option value="probation">수습 (probation)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-2">
+              <div className="field">
+                <label className="label" htmlFor="register-mode">
+                  연결 방식
+                </label>
+                <select
+                  id="register-mode"
+                  className="select"
+                  value={registerForm.mode}
+                  onChange={(event) => updateRegister('mode', event.target.value as RegisterForm['mode'])}
+                >
+                  <option value="web_pull">웹 가져오기 (web_pull)</option>
+                  <option value="scheduled">예약 (scheduled)</option>
+                  <option value="manual">수동 (manual)</option>
+                  <option value="api">API</option>
+                </select>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="register-priority">
+                  우선순위
+                </label>
+                <input
+                  id="register-priority"
+                  className="input"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={registerForm.priority}
+                  onChange={(event) => updateRegister('priority', event.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="register-capabilities">
+                능력 (쉼표 구분)
+              </label>
+              <input
+                id="register-capabilities"
+                className="input"
+                value={registerForm.capabilities}
+                placeholder="예: read_public, submit_form"
+                onChange={(event) => updateRegister('capabilities', event.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="register-schedule">
+                예약 증거
+              </label>
+              <input
+                id="register-schedule"
+                className="input"
+                value={registerForm.scheduleEvidence}
+                maxLength={200}
+                placeholder="예: not_tested"
+                onChange={(event) => updateRegister('scheduleEvidence', event.target.value)}
+              />
+            </div>
+
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => void handleRegister()}
+                disabled={
+                  busy !== null ||
+                  agents.length === 0 ||
+                  !registerForm.appName.trim() ||
+                  !registerForm.appHandle.trim() ||
+                  !registerForm.accountLabel.trim()
+                }
+              >
+                {busy === 'register' ? '등록 중…' : '등록'}
+              </button>
+            </div>
           </section>
 
           <section className="card" aria-labelledby="update-binding-title">
