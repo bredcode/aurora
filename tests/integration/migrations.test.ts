@@ -6218,3 +6218,30 @@ describe('P8 security boundary and protect mode', () => {
     expect(tasks[0].n).toBe(1)
   })
 })
+
+
+describe('A02 server-side claim selection', () => {
+  it('filters required capabilities for explicit and next claim and resumes an existing lease', async () => {
+    const complex = await createTask('complex')
+    const easy = await createTask('easy')
+    await query(`update app_private.tasks set priority=100, required_capabilities=array['deep_analysis'] where id='${complex}'`)
+    const denied = await claimTask(complex,'agent')
+    expect(denied.ok).toBe(false)
+    const next = await call('agent','public.v1_claim_next_task')
+    expect(next.ok).toBe(true)
+    expect(next.data).toMatchObject({ task: { id: easy } })
+    const again = await call('agent','public.v1_claim_next_task')
+    expect(again.data).toMatchObject({ task: { id: easy }, reconnected: true })
+    await query(`update app_private.entities set meta=meta || '{"capabilities":["deep_analysis"]}'::jsonb where auth_user_id='${AGENT2_UID}'`)
+    const skilled = await call('agent2','public.v1_claim_next_task')
+    expect(skilled.ok).toBe(true)
+    expect(skilled.data).toMatchObject({ task: { id: complex } })
+  })
+  it('rejects an unskilled candidate when no other task exists', async () => {
+    const task = await createTask('skill only')
+    await query(`update app_private.tasks set required_capabilities=array['deep_analysis'] where id='${task}'`)
+    const next = await call('agent','public.v1_claim_next_task')
+    expect(next.ok).toBe(false)
+    expect(next.code).toBe('NO_ELIGIBLE_TASK')
+  })
+})

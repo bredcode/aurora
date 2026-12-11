@@ -360,18 +360,18 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     setDraftMessage('이 계정·업무의 로컬 임시 결과를 지웠습니다(로컬). 서버 임대는 그대로 남아 있습니다.')
   }
 
-  async function claimTask(target: TaskSummary) {
+  async function claimTask(target: TaskSummary | null) {
     if (!client) return
     setBusy('claim')
     setActionError(null)
     setActionMessage(null)
 
-    const key = `claim:${target.id}`
-    const result = await auroraApi.claimTask(client, target.id, { requestId: takeRequestId(key) })
-    // A claim answer is final for this click: the server's lease rules (and the
-    // stored request) already prevent a second lease, so the next click is a
-    // new attempt with its own id.
-    clearRequest(key)
+    const key = `claim:${target?.id ?? 'next'}`
+    const id = takeRequestId(key)
+    const result = target ? await auroraApi.claimTask(client, target.id, { requestId: id })
+      : await auroraApi.claimNextTask(client, id)
+    // Keep the same request ID when transport outcome is unknown.
+    if (!['NETWORK_ERROR','RPC_ERROR','INVALID_RESPONSE','RETRY_LATER'].includes(result.code)) clearRequest(key)
     setBusy(null)
 
     if (result.ok && result.data?.task) {
@@ -403,13 +403,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   }
 
   async function handleClaimNext() {
-    const next = tasks.find((task) => task.status === 'open')
-    if (!next) {
-      setActionMessage(null)
-      setActionError('가져올 수 있는 대기(open) 업무가 없습니다.')
-      return
-    }
-    await claimTask(next)
+    await claimTask(null)
   }
 
   async function handleSubmit() {
@@ -746,7 +740,6 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     canWork &&
     selectedTask?.status === 'claimed' &&
     (role === 'admin' || selectedTask.claimedBy === entity?.id)
-  const hasOpenTask = tasks.some((task) => task.status === 'open')
   // The token is bound to the selected task; picking another task hides it.
   const leaseToken = selectedTask && lease?.taskId === selectedTask.id ? lease.token : null
   const taskFields = taskBriefFields(selectedTask?.payload)
@@ -964,7 +957,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
               type="button"
               className="btn"
               onClick={handleClaimNext}
-              disabled={!canWork || !hasOpenTask || busy !== null || !!serverReason}
+              disabled={!canWork || busy !== null || !!serverReason}
               aria-describedby="claim-reason"
             >
               다음 업무

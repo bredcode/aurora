@@ -188,3 +188,5 @@
 - [ ] 배포 대상 URL과 Supabase ref가 의도한 것
 - [ ] 롤백 대상(직전 배포) 확인
 - [ ] 사용자에게 배포 사실·주소·중지 방법 보고
+
+- [ ] A02(#11): 실제 PostgreSQL 다중 연결 11/100 요청, capability·quota group·account 동시 제한 및 서버 next claim 실측. 초기 점수는 미측정 중립값 사용, A06 이후 성과 환류 검증.

@@ -837,6 +837,9 @@ export const auroraApi = {
       p_request_id: options.requestId ?? null,
     }),
 
+  claimNextTask: (client: RpcClient, requestId: string | null = null) =>
+    callAurora<ClaimData>(client, 'v1_claim_next_task', { p_request_id: requestId }),
+
   heartbeatLease: (client: RpcClient, input: HeartbeatInput) =>
     callAurora<HeartbeatData>(client, 'v1_heartbeat_lease', {
       p_task_id: input.taskId,

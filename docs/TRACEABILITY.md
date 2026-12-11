@@ -97,6 +97,10 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정 | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음 |
 | D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 185 · INTEGRATION 190 · 합계 375 · **REAL-APP 0** |
 
+## A02 후속 구현 (검증 전)
+
+#11: 서버 next claim, 명시 능력 필터, 공유 계정/그룹 잠금 및 초기 순위. 실제 다중 연결 11/100 부하, workspace membership, 검증자 역할·고위험 자격, A06 성과 환류·주업무 보호 미완. CI 전 IMPLEMENTED_UNTESTED.
+
 ## T01~T30 — 테스트 시나리오 매핑
 
 | ID | 시나리오(§15) | 검증 위치 | 상태 |
