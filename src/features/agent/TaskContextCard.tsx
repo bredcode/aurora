@@ -35,7 +35,7 @@ export function TaskContextCard({ client, taskId, leaseToken, enabled }: {
   }, [client, taskId, leaseToken, enabled, refresh])
   async function copy() {
     if (!data || !enabled) return
-    try { setCopied(await copyText(contextText(data))) } catch { setCopied(false) }
+    try { setCopied((await copyText(contextText(data))) === 'copied') } catch { setCopied(false) }
   }
   const renderItems = (items: TaskContextItem[]) => items.length === 0 ? <p className="help">자동 제공 가능한 자료 없음</p> : items.map((v) => (
     <article className="card" key={v.id}>
