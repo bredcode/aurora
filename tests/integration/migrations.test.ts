@@ -2988,10 +2988,15 @@ describe('P5 knowledge recall and versioning', () => {
   })
 
   it('stops at the packet budget and offers the next page', async () => {
+    // Distinct valid_from values make the page order deterministic. Rows
+    // created inside the same timestamp are ordered by key, so relying on
+    // insertion order here made this test depend on the clock (seen in CI:
+    // valid_from ties turned the second page into bulk/2).
     for (let index = 0; index < 5; index += 1) {
       await proposeKnowledge('agent', {
         key: `bulk/${index}`,
         body: 'x'.repeat(3000),
+        validFrom: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString(),
       })
     }
 
