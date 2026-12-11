@@ -98,6 +98,9 @@ beforeEach(async () => {
       app_private.notification_settings,
       app_private.goal_measurements,
       app_private.learning_proposals,
+      app_private.legacy_migration_comparisons,
+      app_private.legacy_migration_items,
+      app_private.legacy_migration_batches,
       app_private.evaluations,
       app_private.knowledge,
       app_private.reports,
@@ -139,6 +142,9 @@ const TABLES = [
   'idempotency_keys',
   'knowledge',
   'learning_proposals',
+  'legacy_migration_batches',
+  'legacy_migration_comparisons',
+  'legacy_migration_items',
   'notification_settings',
   'notifications',
   'policies',
@@ -5433,5 +5439,782 @@ describe('P7 security boundary', () => {
         code: '42501',
       })
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P8 — legacy `event-entries` migration (§14.2, T26)
+//
+// The path under test: read-only import (tasks parked in `blocked`) → field-level
+// shadow comparison → per-unit cutover that needs a human "legacy stopped"
+// confirmation → rollback. The legacy side is never written from here; these
+// tests assert that a re-import creates no second task and a second approval
+// creates no second external action.
+// ---------------------------------------------------------------------------
+
+interface LegacyImportData {
+  batch: { id: string; batchKey: string; stage: string; version: number }
+  imported: number
+  duplicate: number
+  sourceChanged: number
+  refused: number
+  items: { sourceId: string; outcome: string; reason?: string; itemId?: string; taskId?: string }[]
+  readOnly: boolean
+  legacyTouched: boolean
+  note: string
+}
+
+interface LegacyItemData {
+  id: string
+  sourceId: string
+  stage: string
+  sourceVerified: boolean
+  sourceHash: string
+  effectKey: string | null
+  taskId: string | null
+  taskStatus: string | null
+  version: number
+  canApprove: boolean
+  approveBlockers: string[]
+  latestComparison: { result: string; fieldsCompared: number; fieldsMatched: number; differences: { field: string }[] } | null
+}
+
+interface LegacyListData {
+  batches: {
+    id: string
+    batchKey: string
+    stage: string
+    counts: Record<string, number>
+    items: LegacyItemData[]
+  }[]
+  count: number
+  totalBatches: number
+  totalItems: number
+  totals: Record<string, number>
+  note: string
+}
+
+function legacyRow(overrides: Record<string, unknown> = {}) {
+  const sourceId = String(overrides.sourceId ?? 'evt-0001')
+  return {
+    sourceId,
+    title: `레거시 업무 ${sourceId}`,
+    sourceVerified: true,
+    actionKind: 'respond',
+    effectKey: `event-entries:${sourceId}:respond`,
+    dueAt: '2026-12-20',
+    url: `https://example.org/campaign/${sourceId}`,
+    category: '체험단·응모',
+    status: '신청완료',
+    legacy: {
+      id: sourceId,
+      title: `레거시 업무 ${sourceId}`,
+      url: `https://example.org/campaign/${sourceId}`,
+      deadline: '2026-12-20',
+      status: '신청완료',
+      category: '체험단·응모',
+    },
+    ...overrides,
+  }
+}
+
+async function importLegacy(
+  items: Record<string, unknown>[],
+  options: { batchKey?: string; sourceSystem?: string; note?: string | null; requestId?: string } = {},
+) {
+  const batchKey = options.batchKey ?? 'event-entries-20261212'
+  const sourceSystem = options.sourceSystem ?? 'event-entries'
+  const note = options.note === undefined ? 'null' : options.note === null ? 'null' : `'${options.note}'`
+  const requestId = options.requestId ? `'${options.requestId}'::uuid` : 'null'
+  return call<LegacyImportData>(
+    'admin',
+    'public.v1_import_legacy_batch',
+    `'${batchKey}', '${sourceSystem}', '${JSON.stringify(items)}'::jsonb, null, ${note}, ${requestId}`,
+  )
+}
+
+const MATCH_FIELDS = (overrides: Partial<Record<'title' | 'url' | 'deadline' | 'category' | 'status', string>> = {}) => [
+  { field: 'title', legacy: overrides.title ?? '레거시 업무 evt-0001', aurora: overrides.title ?? '레거시 업무 evt-0001' },
+  { field: 'url', legacy: overrides.url ?? 'https://example.org/campaign/evt-0001', aurora: overrides.url ?? 'https://example.org/campaign/evt-0001' },
+  { field: 'deadline', legacy: overrides.deadline ?? '2026-12-20', aurora: overrides.deadline ?? '2026-12-20' },
+  { field: 'category', legacy: overrides.category ?? '체험단·응모', aurora: overrides.category ?? '체험단·응모' },
+  { field: 'status', legacy: overrides.status ?? '신청완료', aurora: overrides.status ?? '신청완료' },
+]
+
+async function firstItemId(batchKey = 'event-entries-20261212'): Promise<string> {
+  const rows = await query<{ id: string }>(
+    `select i.id
+       from app_private.legacy_migration_items i
+       join app_private.legacy_migration_batches b on b.id = i.batch_id
+      where b.batch_key = '${batchKey}'
+      order by i.source_id
+      limit 1`,
+  )
+  return rows[0].id
+}
+
+async function compareFirstItem(fields = MATCH_FIELDS()) {
+  const itemId = await firstItemId()
+  return call<{ comparison: { result: string; fieldsCompared: number; fieldsMatched: number; differences: { field: string }[] }; item: LegacyItemData }>(
+    'admin',
+    'public.v1_record_shadow_comparison',
+    `'${itemId}', '${JSON.stringify(fields)}'::jsonb, null, null`,
+  )
+}
+
+interface LegacyCutoverData {
+  item: LegacyItemData
+  applied: boolean
+  alreadyActive?: boolean
+  alreadyRolledBack?: boolean
+  taskStatus: string | null
+  taskStateKept?: boolean
+  note: string
+  reason?: string
+  blockers?: string[]
+  latestComparison?: { result: string; fieldsMatched: number; fieldsCompared: number } | null
+}
+
+async function approveFirstItem(options: { legacyStopped?: boolean; reason?: string; activate?: boolean } = {}) {
+  const itemId = await firstItemId()
+  const stopped = options.legacyStopped === false ? 'false' : 'true'
+  const reason = options.reason ?? '레거시 예약 22:00 중지 확인'
+  const activate = options.activate === false ? 'false' : 'true'
+  return call<LegacyCutoverData>(
+    'admin',
+    'public.v1_approve_cutover_unit',
+    `'${itemId}', '${reason}', ${stopped}, ${activate}, null, null`,
+  )
+}
+
+describe('P8 legacy import is read-only', () => {
+  it('imports a batch into parked tasks and observed memory', async () => {
+    const result = await importLegacy([
+      legacyRow({ sourceId: 'evt-0001' }),
+      legacyRow({ sourceId: 'evt-0002', sourceVerified: false }),
+    ])
+
+    expect(result.ok).toBe(true)
+    expect(result.data.imported).toBe(2)
+    expect(result.data.duplicate).toBe(0)
+    expect(result.data.refused).toBe(0)
+    expect(result.data.readOnly).toBe(true)
+    expect(result.data.legacyTouched).toBe(false)
+    expect(result.data.batch.stage).toBe('imported_readonly')
+
+    const tasks = await query<{ status: string; title: string; due_at: string | null }>(
+      `select status, title, due_at from app_private.tasks order by title`,
+    )
+    expect(tasks).toHaveLength(2)
+    // Parked, not claimable: the pull queue only looks at `open`.
+    expect(tasks.every((task) => task.status === 'blocked')).toBe(true)
+    expect(tasks[0].due_at).not.toBeNull()
+
+    const knowledge = await query<{ scope: string; truth_state: string; meta: { legacy: { sourceId: string } } }>(
+      `select scope, truth_state, meta from app_private.knowledge order by key`,
+    )
+    expect(knowledge).toHaveLength(2)
+    expect(knowledge.every((row) => row.scope === 'workspace')).toBe(true)
+    expect(knowledge.every((row) => row.truth_state === 'observed')).toBe(true)
+
+    const event = await query<{ severity: string; payload: { imported: number } }>(
+      `select severity, payload from app_private.events where event_type = 'migration.batch_imported'`,
+    )
+    expect(event).toHaveLength(1)
+    expect(event[0].severity).toBe('info')
+    expect(event[0].payload.imported).toBe(2)
+  })
+
+  it('does not create a second task on a re-import and never overwrites a changed row', async () => {
+    await importLegacy([legacyRow({ sourceId: 'evt-0001' })])
+
+    const again = await importLegacy([legacyRow({ sourceId: 'evt-0001' })])
+    expect(again.data.imported).toBe(0)
+    expect(again.data.duplicate).toBe(1)
+    expect(again.data.note).toContain('이미 수집된 항목')
+
+    const tasksAfterDuplicate = await query<{ n: number }>('select count(*)::integer as n from app_private.tasks')
+    const knowledgeAfterDuplicate = await query<{ n: number }>('select count(*)::integer as n from app_private.knowledge')
+    expect(tasksAfterDuplicate[0].n).toBe(1)
+    expect(knowledgeAfterDuplicate[0].n).toBe(1)
+
+    // The legacy row changed: the first import is kept and the change is reported.
+    const changed = await importLegacy([
+      legacyRow({ sourceId: 'evt-0001', title: '레거시 업무가 바뀜', legacy: { id: 'evt-0001', title: '바뀐 제목' } }),
+    ])
+    expect(changed.data.imported).toBe(0)
+    expect(changed.data.sourceChanged).toBe(1)
+    expect(changed.data.items[0].outcome).toBe('source_changed')
+
+    const stored = await query<{ title: string; source_hash: string; legacy_snapshot: { title: string }; stage: string }>(
+      `select t.title, i.source_hash, i.legacy_snapshot, i.stage
+         from app_private.legacy_migration_items i
+         join app_private.tasks t on t.id = i.task_id`,
+    )
+    expect(stored).toHaveLength(1)
+    expect(stored[0].title).toBe('레거시 업무 evt-0001')
+    expect(stored[0].legacy_snapshot.title).toBe('레거시 업무 evt-0001')
+  })
+
+  it('appends new rows to the same batch instead of opening a second one', async () => {
+    const first = await importLegacy([legacyRow({ sourceId: 'evt-0001' })])
+    const second = await importLegacy([legacyRow({ sourceId: 'evt-0002' })])
+
+    expect(second.data.batch.id).toBe(first.data.batch.id)
+    const batches = await query<{ n: number }>('select count(*)::integer as n from app_private.legacy_migration_batches')
+    const items = await query<{ n: number }>('select count(*)::integer as n from app_private.legacy_migration_items')
+    expect(batches[0].n).toBe(1)
+    expect(items[0].n).toBe(2)
+  })
+
+  it('refuses a unit that would duplicate an outside action or break the shape', async () => {
+    await importLegacy([legacyRow({ sourceId: 'evt-0001' })])
+
+    const result = await importLegacy([
+      // Same external action key as evt-0001, different legacy row.
+      legacyRow({ sourceId: 'evt-0009', effectKey: 'event-entries:evt-0001:respond', legacy: { id: 'evt-0009' } }),
+      legacyRow({ sourceId: 'evt-0010', effectKey: null }),
+      legacyRow({ sourceId: 'evt-0011', title: '' }),
+      legacyRow({ sourceId: 'evt-0012', actionKind: 'publish', effectKey: null }),
+      legacyRow({ sourceId: 'evt-0013', dueAt: '날짜 미정' }),
+      legacyRow({ sourceId: 'evt-0014', legacy: { id: 'evt-0014', note: 'ghp_abcdefghijklmnop' } }),
+    ])
+
+    expect(result.ok).toBe(true)
+    expect(result.data.imported).toBe(0)
+    expect(result.data.refused).toBe(6)
+    expect(result.data.items.map((row) => row.reason)).toEqual([
+      'EFFECT_KEY_TAKEN',
+      'EFFECT_KEY_REQUIRED',
+      'TITLE_REQUIRED',
+      'EFFECT_KEY_REQUIRED',
+      'DUE_AT_INVALID',
+      'SOURCE_LOOKS_LIKE_SECRET',
+    ])
+
+    const tasks = await query<{ n: number }>('select count(*)::integer as n from app_private.tasks')
+    expect(tasks[0].n).toBe(1)
+  })
+
+  it('validates the batch shape and keeps secrets out of the note', async () => {
+    expect((await importLegacy([], { batchKey: 'empty' })).code).toBe('VALIDATION_ERROR')
+    expect((await importLegacy([legacyRow()], { batchKey: 'bad key!' })).code).toBe('VALIDATION_ERROR')
+    expect((await importLegacy([legacyRow()], { sourceSystem: 'Event Entries' })).code).toBe('VALIDATION_ERROR')
+    expect((await importLegacy([legacyRow()], { note: 'ghp_abcdefghijklmnop' })).code).toBe('VALIDATION_ERROR')
+
+    const tooMany = Array.from({ length: 201 }, (_, index) => legacyRow({ sourceId: `evt-${index}` }))
+    expect((await importLegacy(tooMany)).code).toBe('VALIDATION_ERROR')
+  })
+})
+
+describe('P8 shadow comparison', () => {
+  it('records a match and moves the unit to compared', async () => {
+    await importLegacy([legacyRow()])
+
+    const result = await compareFirstItem()
+    expect(result.ok).toBe(true)
+    expect(result.data.comparison.result).toBe('match')
+    expect(result.data.comparison.fieldsCompared).toBe(5)
+    expect(result.data.comparison.fieldsMatched).toBe(5)
+    expect(result.data.item.stage).toBe('shadow_compared')
+    expect(result.data.item.canApprove).toBe(true)
+
+    const batch = await query<{ stage: string }>('select stage from app_private.legacy_migration_batches')
+    expect(batch[0].stage).toBe('shadow_compared')
+
+    const event = await query<{ event_type: string }>(`select event_type from app_private.events where event_type = 'migration.shadow_compared'`)
+    expect(event).toHaveLength(1)
+  })
+
+  it('counts mismatches itself and names the differing fields', async () => {
+    await importLegacy([legacyRow()])
+
+    const result = await compareFirstItem([
+      ...MATCH_FIELDS(),
+      { field: 'deadline', legacy: '2026-12-20', aurora: '2026-12-21' },
+      { field: 'status', legacy: '신청완료', aurora: '예약' },
+    ])
+
+    expect(result.data.comparison.result).toBe('mismatch')
+    expect(result.data.comparison.fieldsCompared).toBe(7)
+    expect(result.data.comparison.fieldsMatched).toBe(5)
+    expect(result.data.comparison.differences.map((entry) => entry.field).sort()).toEqual(['deadline', 'status'])
+    // A mismatch does not promote the unit.
+    expect(result.data.item.stage).toBe('imported_readonly')
+    expect(result.data.item.canApprove).toBe(false)
+    expect(result.data.item.approveBlockers).toContain('SHADOW_MISMATCH_OPEN')
+  })
+
+  it('uses the latest comparison as the gate', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+    await compareFirstItem([{ field: 'status', legacy: '신청완료', aurora: '취소' }])
+
+    const itemId = await firstItemId()
+    const list = await call<LegacyListData>('admin', 'public.v1_list_migration_batches', '25, null, true')
+    const item = list.data.batches[0].items[0]
+    expect(item.id).toBe(itemId)
+    expect(item.latestComparison?.result).toBe('mismatch')
+    expect(item.canApprove).toBe(false)
+
+    const refused = await approveFirstItem()
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('SHADOW_MISMATCH_OPEN')
+  })
+
+  it('validates comparison fields and refuses a secret value', async () => {
+    await importLegacy([legacyRow()])
+    const itemId = await firstItemId()
+
+    const empty = await call('admin', 'public.v1_record_shadow_comparison', `'${itemId}', '[]'::jsonb`)
+    expect(empty.code).toBe('VALIDATION_ERROR')
+
+    const badName = await call(
+      'admin',
+      'public.v1_record_shadow_comparison',
+      `'${itemId}', '[{"field":"제목","legacy":"a","aurora":"a"}]'::jsonb`,
+    )
+    expect(badName.code).toBe('VALIDATION_ERROR')
+
+    const objectValue = await call(
+      'admin',
+      'public.v1_record_shadow_comparison',
+      `'${itemId}', '[{"field":"title","legacy":{"a":1},"aurora":"a"}]'::jsonb`,
+    )
+    expect(objectValue.code).toBe('VALIDATION_ERROR')
+
+    const secret = await call(
+      'admin',
+      'public.v1_record_shadow_comparison',
+      `'${itemId}', '[{"field":"title","legacy":"ghp_abcdefghijklmnop","aurora":"a"}]'::jsonb`,
+    )
+    expect(secret.code).toBe('VALIDATION_ERROR')
+
+    const tooMany = Array.from({ length: 41 }, () => ({ field: 'title', legacy: 'a', aurora: 'a' }))
+    const overLimit = await call(
+      'admin',
+      'public.v1_record_shadow_comparison',
+      `'${itemId}', '${JSON.stringify(tooMany)}'::jsonb`,
+    )
+    expect(overLimit.code).toBe('VALIDATION_ERROR')
+
+    const missingItem = await call(
+      'admin',
+      'public.v1_record_shadow_comparison',
+      `gen_random_uuid(), '[{"field":"title","legacy":"a","aurora":"a"}]'::jsonb`,
+    )
+    expect(missingItem.code).toBe('NOT_FOUND')
+  })
+})
+
+describe('P8 per-unit cutover', () => {
+  it('refuses without the legacy stop confirmation and changes nothing', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+
+    const refused = await approveFirstItem({ legacyStopped: false })
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('LEGACY_STOP_UNCONFIRMED')
+    expect(refused.data.reason).toBe('LEGACY_STOP_UNCONFIRMED')
+
+    const task = await query<{ status: string }>('select status from app_private.tasks')
+    const item = await query<{ stage: string; cutover_approved_at: string | null }>(
+      'select stage, cutover_approved_at from app_private.legacy_migration_items',
+    )
+    expect(task[0].status).toBe('blocked')
+    expect(item[0].stage).toBe('shadow_compared')
+    expect(item[0].cutover_approved_at).toBeNull()
+
+    const approved = await query<{ n: number }>(
+      `select count(*)::integer as n from app_private.events where event_type = 'migration.cutover_approved'`,
+    )
+    expect(approved[0].n).toBe(0)
+  })
+
+  it('refuses a unit with no comparison and a unit whose source was not verified', async () => {
+    await importLegacy([legacyRow({ sourceId: 'evt-0001' }), legacyRow({ sourceId: 'evt-0002', sourceVerified: false })])
+
+    const uncompared = await approveFirstItem()
+    expect(uncompared.ok).toBe(false)
+    expect(uncompared.code).toBe('SHADOW_COMPARISON_REQUIRED')
+
+    // Compare the unverified unit: a match alone is not enough.
+    const rows = await query<{ id: string }>(
+      `select id from app_private.legacy_migration_items order by source_id`,
+    )
+    const secondId = rows[1].id
+    await call(
+      'admin',
+      'public.v1_record_shadow_comparison',
+      `'${secondId}', '${JSON.stringify(MATCH_FIELDS())}'::jsonb`,
+    )
+    const unverified = await call(
+      'admin',
+      'public.v1_approve_cutover_unit',
+      `'${secondId}', '레거시 중지 확인', true, true, null`,
+    )
+    expect(unverified.code).toBe('SOURCE_NOT_VERIFIED')
+
+    // The same unit can be confirmed, and only then does it pass the gate.
+    const verified = await call<{ item: LegacyItemData }>(
+      'admin',
+      'public.v1_set_legacy_source_verified',
+      `'${secondId}', true, '원본 표에서 확인'`,
+    )
+    expect(verified.ok).toBe(true)
+    expect(verified.data.item.sourceVerified).toBe(true)
+    expect(verified.data.item.approveBlockers).toEqual([])
+  })
+
+  it('activates exactly one unit, and a second approval creates no second action', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+
+    const first = await approveFirstItem()
+    expect(first.ok).toBe(true)
+    expect(first.data.applied).toBe(true)
+    expect(first.data.item.stage).toBe('active_in_aurora')
+    expect(first.data.taskStatus).toBe('open')
+
+    const event = await query<{ severity: string; payload: { legacyStopped: boolean; reason: string; effectKey: string } }>(
+      `select severity, payload from app_private.events where event_type = 'migration.cutover_approved'`,
+    )
+    expect(event).toHaveLength(1)
+    expect(event[0].severity).toBe('warning')
+    expect(event[0].payload.legacyStopped).toBe(true)
+    expect(event[0].payload.reason).toBe('레거시 예약 22:00 중지 확인')
+    expect(event[0].payload.effectKey).toBe('event-entries:evt-0001:respond')
+
+    const tasksBefore = await query<{ n: number }>('select count(*)::integer as n from app_private.tasks')
+    const versionBefore = await query<{ version: number }>('select version from app_private.legacy_migration_items')
+
+    const second = await approveFirstItem()
+    expect(second.ok).toBe(true)
+    expect(second.data.applied).toBe(false)
+    expect(second.data.alreadyActive).toBe(true)
+
+    const tasksAfter = await query<{ n: number }>('select count(*)::integer as n from app_private.tasks')
+    const versionAfter = await query<{ version: number }>('select version from app_private.legacy_migration_items')
+    const approvals = await query<{ n: number }>(
+      `select count(*)::integer as n from app_private.events where event_type = 'migration.cutover_approved'`,
+    )
+    expect(tasksAfter[0].n).toBe(tasksBefore[0].n)
+    expect(versionAfter[0].version).toBe(versionBefore[0].version)
+    expect(approvals[0].n).toBe(1)
+
+    const replays = await query<{ n: number }>(
+      `select count(*)::integer as n from app_private.events where event_type = 'migration.cutover_replayed'`,
+    )
+    expect(replays[0].n).toBe(1)
+  })
+
+  it('approves without activating, then activates in a second call', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+
+    const approvedOnly = await approveFirstItem({ activate: false })
+    expect(approvedOnly.data.applied).toBe(true)
+    expect(approvedOnly.data.item.stage).toBe('cutover_approved')
+    expect(approvedOnly.data.taskStatus).toBe('blocked')
+
+    const activated = await approveFirstItem()
+    expect(activated.data.item.stage).toBe('active_in_aurora')
+    expect(activated.data.taskStatus).toBe('open')
+  })
+
+  it('refuses when another task already holds the outside-action key', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+
+    const otherTask = await p6Task({ title: '다른 업무' })
+    await query(
+      `insert into app_private.effect_keys (effect_key, task_id, action_hash, prepared_by)
+       values ('event-entries:evt-0001:respond', '${otherTask}', '${'a'.repeat(32)}',
+               (select id from app_private.entities where auth_user_id = '${ADMIN_UID}'))`,
+    )
+
+    const list = await call<LegacyListData>('admin', 'public.v1_list_migration_batches')
+    expect(list.data.batches[0].items[0].approveBlockers).toContain('EFFECT_KEY_TAKEN')
+
+    const refused = await approveFirstItem()
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('CONFLICT')
+    expect(refused.data.blockers).toContain('EFFECT_KEY_TAKEN')
+    expect(refused.data.latestComparison?.result).toBe('match')
+
+    const task = await query<{ status: string }>(
+      `select status from app_private.tasks where id = (select task_id from app_private.legacy_migration_items)`,
+    )
+    expect(task[0].status).toBe('blocked')
+  })
+
+  it('refuses a stale expected version and a reason that carries a secret', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+    const itemId = await firstItemId()
+
+    const stale = await call(
+      'admin',
+      'public.v1_approve_cutover_unit',
+      `'${itemId}', '레거시 중지 확인', true, true, 99`,
+    )
+    expect(stale.code).toBe('CONFLICT')
+    expect(stale.data.reason).toBe('VERSION_MISMATCH')
+
+    const noReason = await call('admin', 'public.v1_approve_cutover_unit', `'${itemId}', '', true, true`)
+    expect(noReason.code).toBe('VALIDATION_ERROR')
+
+    const secretReason = await call(
+      'admin',
+      'public.v1_approve_cutover_unit',
+      `'${itemId}', 'ghp_abcdefghijklmnop', true, true`,
+    )
+    expect(secretReason.code).toBe('VALIDATION_ERROR')
+
+    const missing = await call('admin', 'public.v1_approve_cutover_unit', `gen_random_uuid(), '이유', true, true`)
+    expect(missing.code).toBe('NOT_FOUND')
+  })
+})
+
+describe('P8 rollback', () => {
+  it('parks the central task again and marks the unit rolled back', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+    await approveFirstItem()
+
+    const itemId = await firstItemId()
+    const rolled = await call<LegacyCutoverData>(
+      'admin',
+      'public.v1_rollback_cutover_unit',
+      `'${itemId}', '게시 문구 오류', null, null`,
+    )
+
+    expect(rolled.ok).toBe(true)
+    expect(rolled.data.applied).toBe(true)
+    expect(rolled.data.item.stage).toBe('rolled_back')
+    expect(rolled.data.taskStatus).toBe('blocked')
+
+    const task = await query<{ status: string }>('select status from app_private.tasks')
+    expect(task[0].status).toBe('blocked')
+
+    const event = await query<{ severity: string; payload: { reason: string; taskStatusAfter: string } }>(
+      `select severity, payload from app_private.events where event_type = 'migration.cutover_rolled_back'`,
+    )
+    expect(event).toHaveLength(1)
+    expect(event[0].severity).toBe('warning')
+    expect(event[0].payload.reason).toBe('게시 문구 오류')
+    expect(event[0].payload.taskStatusAfter).toBe('blocked')
+
+    const again = await call('admin', 'public.v1_rollback_cutover_unit', `'${itemId}', '다시 원복'`)
+    expect(again.ok).toBe(true)
+    expect(again.data.applied).toBe(false)
+    expect(again.data.alreadyRolledBack).toBe(true)
+  })
+
+  it('cancels a claimed task so a late result cannot be accepted', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+    await approveFirstItem()
+
+    await query(
+      `update app_private.tasks
+          set status = 'claimed',
+              claimed_by = (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+              locked_until = now() + interval '20 minutes'`,
+    )
+
+    const itemId = await firstItemId()
+    const rolled = await call<LegacyCutoverData>(
+      'admin',
+      'public.v1_rollback_cutover_unit',
+      `'${itemId}', '레거시로 되돌림'`,
+    )
+    expect(rolled.data.taskStatus).toBe('cancelled')
+
+    const task = await query<{ status: string; lease_token: string | null }>(
+      'select status, lease_token from app_private.tasks',
+    )
+    expect(task[0].status).toBe('cancelled')
+    expect(task[0].lease_token).toBeNull()
+  })
+
+  it('does not pretend an ended task was undone', async () => {
+    await importLegacy([legacyRow()])
+    await compareFirstItem()
+    await approveFirstItem()
+
+    await query(
+      `update app_private.tasks
+          set status = 'claimed',
+              claimed_by = (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+              locked_until = now() + interval '20 minutes'`,
+    )
+    await query(`update app_private.tasks set status = 'submitted'`)
+    await query(`update app_private.tasks set status = 'done', finished_at = now()`)
+
+    const itemId = await firstItemId()
+    const rolled = await call<LegacyCutoverData>(
+      'admin',
+      'public.v1_rollback_cutover_unit',
+      `'${itemId}', '결과가 잘못됨'`,
+    )
+    expect(rolled.ok).toBe(true)
+    expect(rolled.data.taskStatus).toBe('done')
+    expect(rolled.data.taskStateKept).toBe(true)
+    expect(rolled.data.note).toContain('이미 실행된 외부 행동')
+
+    const item = await query<{ stage: string }>('select stage from app_private.legacy_migration_items')
+    expect(item[0].stage).toBe('rolled_back')
+  })
+
+  it('requires a reason and refuses a rolled-back unit for new comparisons', async () => {
+    await importLegacy([legacyRow()])
+    const itemId = await firstItemId()
+
+    const noReason = await call('admin', 'public.v1_rollback_cutover_unit', `'${itemId}', ''`)
+    expect(noReason.code).toBe('VALIDATION_ERROR')
+
+    await call('admin', 'public.v1_rollback_cutover_unit', `'${itemId}', '레거시로 되돌림'`)
+    const compareAfter = await call(
+      'admin',
+      'public.v1_record_shadow_comparison',
+      `'${itemId}', '${JSON.stringify(MATCH_FIELDS())}'::jsonb`,
+    )
+    expect(compareAfter.code).toBe('CONFLICT')
+
+    const verifyAfter = await call('admin', 'public.v1_set_legacy_source_verified', `'${itemId}', true`)
+    expect(verifyAfter.code).toBe('CONFLICT')
+  })
+})
+
+describe('P8 migration list', () => {
+  it('reports per-stage counts, the latest comparison and the exact blockers', async () => {
+    await importLegacy([
+      legacyRow({ sourceId: 'evt-0001' }),
+      legacyRow({ sourceId: 'evt-0002' }),
+      legacyRow({ sourceId: 'evt-0003', sourceVerified: false }),
+    ])
+
+    await compareFirstItem()
+    const rows = await query<{ id: string }>(`select id from app_private.legacy_migration_items order by source_id`)
+    await call(
+      'admin',
+      'public.v1_record_shadow_comparison',
+      `'${rows[1].id}', '${JSON.stringify([{ field: 'status', legacy: '신청완료', aurora: '취소' }])}'::jsonb`,
+    )
+    await approveFirstItem()
+
+    const list = await call<LegacyListData>('admin', 'public.v1_list_migration_batches', '25, null, true')
+    expect(list.ok).toBe(true)
+    expect(list.data.totalBatches).toBe(1)
+    expect(list.data.totalItems).toBe(3)
+    expect(list.data.totals.items).toBe(3)
+    expect(list.data.note).toContain('레거시 예약')
+
+    const batch = list.data.batches[0]
+    expect(batch.counts.total).toBe(3)
+    expect(batch.counts.activeInAurora).toBe(1)
+    expect(batch.counts.mismatched).toBe(1)
+    expect(batch.counts.sourceVerified).toBe(2)
+    expect(batch.counts.readyForCutover).toBe(0)
+
+    const bySource = new Map(batch.items.map((item) => [item.sourceId ?? '', item]))
+    const unverified = [...batch.items].find((item) => item.approveBlockers.includes('SOURCE_NOT_VERIFIED'))!
+    expect(unverified).toBeDefined()
+    expect([...bySource.keys()]).toHaveLength(3)
+
+    // Without items the answer stays small but counts are the same.
+    const countsOnly = await call<LegacyListData>('admin', 'public.v1_list_migration_batches', '25, null, false')
+    expect(countsOnly.data.batches[0].items).toHaveLength(0)
+    expect(countsOnly.data.batches[0].counts.total).toBe(3)
+
+    const unknown = await call('admin', 'public.v1_list_migration_batches', `25, gen_random_uuid(), true`)
+    expect(unknown.data.count).toBe(0)
+    expect(unknown.data.totalBatches).toBe(0)
+  })
+})
+
+describe('P8 security boundary and protect mode', () => {
+  const P8_RPCS = [
+    ['public.v1_import_legacy_batch', `'b', 'event-entries', '[]'::jsonb`],
+    ['public.v1_record_shadow_comparison', `gen_random_uuid(), '[]'::jsonb`],
+    ['public.v1_approve_cutover_unit', `gen_random_uuid(), 'x', true`],
+    ['public.v1_rollback_cutover_unit', `gen_random_uuid(), 'x'`],
+    ['public.v1_set_legacy_source_verified', `gen_random_uuid(), true`],
+    ['public.v1_list_migration_batches', ''],
+  ] as const
+
+  it('does not expose any P8 RPC to anon', async () => {
+    for (const [fn, args] of P8_RPCS) {
+      await expect(as('anon', '', () => rpc(fn, args))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('requires a linked entity and refuses viewer and agent roles', async () => {
+    for (const [fn, args] of P8_RPCS) {
+      const unlinked = await as('authenticated', UNLINKED_UID, () => rpc<Envelope>(fn, args))
+      expect(unlinked.code).toBe('UNAUTHENTICATED')
+
+      const viewer = await call('viewer', fn, args)
+      expect(viewer.code).toBe('FORBIDDEN')
+
+      const agent = await call('agent', fn, args)
+      expect(agent.code).toBe('FORBIDDEN')
+    }
+  })
+
+  it('keeps the P8 tables and helpers closed', async () => {
+    for (const table of ['legacy_migration_batches', 'legacy_migration_items', 'legacy_migration_comparisons']) {
+      await expect(asAgent(() => query(`select * from app_private.${table}`))).rejects.toMatchObject({ code: '42501' })
+      await expect(as('anon', '', () => query(`select * from app_private.${table}`))).rejects.toMatchObject({
+        code: '42501',
+      })
+    }
+
+    for (const helper of [
+      `app_private.legacy_item_idempotency_key('event-entries', 'evt-1')`,
+      `app_private.legacy_timestamp('2026-12-20')`,
+      'app_private.legacy_batch_stage(gen_random_uuid())',
+      'app_private.legacy_latest_comparison(gen_random_uuid())',
+    ]) {
+      await expect(asAdmin(() => query(`select ${helper}`))).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('blocks a read-only import while protect mode is on', async () => {
+    const on = await call('admin', 'public.v1_set_protect_mode', `true, '용량 확인'`)
+    expect(on.ok).toBe(true)
+
+    const blocked = await importLegacy([legacyRow()])
+    expect(blocked.ok).toBe(false)
+    expect(blocked.code).toBe('PROTECT_MODE')
+
+    const tasks = await query<{ n: number }>('select count(*)::integer as n from app_private.tasks')
+    expect(tasks[0].n).toBe(0)
+
+    const event = await query<{ n: number }>(
+      `select count(*)::integer as n from app_private.events where event_type = 'protect_mode_blocked'`,
+    )
+    expect(event[0].n).toBe(1)
+
+    await call('admin', 'public.v1_set_protect_mode', `false, null`)
+    const allowed = await importLegacy([legacyRow()])
+    expect(allowed.ok).toBe(true)
+    expect(allowed.data.imported).toBe(1)
+  })
+
+  it('answers the same request_id once and replays the stored answer', async () => {
+    const requestId = '99999999-9999-4999-8999-999999999999'
+    const first = await importLegacy([legacyRow()], { requestId })
+    expect(first.ok).toBe(true)
+    expect(first.replayed).toBeUndefined()
+
+    const replay = await importLegacy([legacyRow()], { requestId })
+    expect(replay.ok).toBe(true)
+    expect(replay.replayed).toBe(true)
+    expect(replay.data.imported).toBe(1)
+
+    const tasks = await query<{ n: number }>('select count(*)::integer as n from app_private.tasks')
+    expect(tasks[0].n).toBe(1)
   })
 })

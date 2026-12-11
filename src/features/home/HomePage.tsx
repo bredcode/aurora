@@ -67,7 +67,7 @@ export function HomePage() {
   return (
     <>
       <section className="page-head" aria-labelledby="home-title">
-        <p className="page-eyebrow">AURORA · P6 관리자 운영센터</p>
+        <p className="page-eyebrow">AURORA · P8 관리자 운영센터</p>
         <h1 id="home-title" className="page-title">
           오늘의 운영 상태
         </h1>
@@ -311,9 +311,9 @@ export function HomePage() {
               <Badge tone="badge--ok">준비됨</Badge>
             </div>
             <p className="card-text">
-              <span className="code-inline">bredcode/aurora</span> (Private). PR #1~#6(P0~P5)이{' '}
-              <code>main</code>에 머지되어 있고, 이번 PR은 P6 관리자 15개 메뉴·통합 관제·알림·보고를
-              올립니다.
+              <span className="code-inline">bredcode/aurora</span> (Private). PR #1~#8(P0~P7)이{' '}
+              <code>main</code>에 머지되어 있고, 이번 PR(#9)은 P8 이관·비교 운전·단위 전환/원복과 D01~D30
+              30개 추적표를 올립니다.
             </p>
             <p className="card-meta">MASTER_SPEC.md 원문 그대로 포함 · CI 해시 검사 통과</p>
           </article>
@@ -327,8 +327,8 @@ export function HomePage() {
             </div>
             <p className="card-text">
               무료 프로젝트 1개(서울, ref <span className="code-inline">qhfkxytjtckkhchelwjl</span>). P1·P2
-              마이그레이션이 적용되어 있습니다(사용자 확인). P3~P6 파일은 검토·승인 후 사용자가 순서대로
-              적용합니다.
+              마이그레이션이 적용되어 있습니다(사용자 확인). P3~P8 파일은 검토·승인 후 사용자가 순서대로
+              적용합니다. 이관 수집·전환은 해당 마이그레이션이 적용된 뒤에만 동작합니다.
             </p>
             <p className="card-meta">
               {env.configured
@@ -379,6 +379,7 @@ export function HomePage() {
             <li>§10.3 관제 지표(대기열·임대·완료율·승인·효과 미확인·연결·DB 크기/한도 밴드)</li>
             <li>SQL 사실 기반 브리핑과 보고서 원본 내보내기, 목표 KPI 측정·진행률</li>
             <li>라이트/다크/시스템 테마, 모바일 드로어·하단 내비, 메뉴 즐겨찾기</li>
+            <li>기존 event-entries 업무의 읽기 전용 수집·필드별 비교 운전·단위 전환/원복(레거시 중지 확인 필수)</li>
           </ul>
         </article>
         <article className="card">
@@ -388,7 +389,9 @@ export function HomePage() {
           </div>
           <ul className="list">
             <li>실제 외부 AI 앱 왕복(REAL-APP) 검증 — 아직 0건</li>
-            <li>P3~P6 마이그레이션의 운영 DB 적용 — 승인 후 사용자가 수행</li>
+            <li>P3~P8 마이그레이션의 운영 DB 적용 — 승인 후 사용자가 수행</li>
+            <li>레거시 예약 중지와 외부 실행 — 이관 화면은 대신 멈추거나 실행하지 않습니다</li>
+            <li>event-entries 실제 전환 — 비교·승인 절차만 있고 실운영 전환은 아직 0건</li>
             <li>이메일·웹푸시 실제 발송 — 연결·수신 테스트 전에는 켜지 않음</li>
             <li>GitHub PR·CI 실시간 조회 — 정적 앱은 토큰을 갖지 않으며 Actions가 원본</li>
             <li>AI 작성 요약 — 요약 AI가 없어 SQL 집계만 표시</li>

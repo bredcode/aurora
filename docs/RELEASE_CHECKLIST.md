@@ -121,11 +121,19 @@
 
 ## P8 — 이관·정식 출시
 
-- [ ] 기존 지침·일정·보고·성과 읽기 전용 수집
-- [ ] shadow run 비교 및 업무별 전환 승인
-- [ ] SNS·응모 양쪽 동시 활성화 0건(T26)
-- [ ] `event-entries` 이관 후 중복 실행 0
-- [ ] D01~D30 추적표 완료
+- [x] 이관 원장(`legacy_migration_batches`/`items`/`comparisons`)과 단계·해시·멱등 키·효과 키 — INTEGRATION(25건)
+- [x] 읽기 전용 수집: 업무는 `blocked`로 입고, 재수집은 중복 0건, 원본 변경은 덮어쓰지 않고 `source_changed` 보고 — INTEGRATION
+- [x] 필드별 비교 운전과 최신 비교 게이트 — INTEGRATION + `npm run legacy:compare`(불일치 시 exit 1)
+- [x] 레거시 중지 확인 없이는 전환 거절(`LEGACY_STOP_UNCONFIRMED`), 중복 승인은 새 업무·새 효과 0 — INTEGRATION·UNIT
+- [x] 단위 전환/원복, 원복 시 실행 전 업무는 차단·실행 중 업무는 취소 — INTEGRATION
+- [x] `/migration` 화면(차단 사유 표시·버튼 비활성 사유·출처 확인·사유/체크 필수) — UNIT 8건
+- [x] 매퍼 결정성·비밀 마스킹·기한 해석 — UNIT 16건, CLI 수동 실행
+- [x] D01~D30 **30개 전체**와 T01~T30 매핑을 `docs/TRACEABILITY.md`에 실제 상태로 기록
+- [ ] 운영 프로젝트에 P8 마이그레이션 적용 및 적용 후 확인 — RUNBOOK 2-2g
+- [ ] 레거시 `event-entries` 실제 읽기(내보내기)·수집 — 사용자 손(소유자 권한), 파일은 저장소에 커밋하지 않음
+- [ ] 실제 단위 전환 1건 이상: 출처 확인 → 비교 일치 → 레거시 예약 중지 확인 → 승인 (T26)
+- [ ] SNS·응모 양쪽 동시 활성화 0건(T26) — 실제 전환 뒤 로그로 확인
+- [ ] `event-entries` 이관 후 중복 실행 0 — 실제 실행 기록으로 확인
 
 ## 정식 릴리스 게이트
 
@@ -166,11 +174,11 @@
 - [ ] T23 UI 전체 메뉴·모바일·빈/오류
 - [ ] T24 긴급 정지·권한 회수
 - [x] T25 코드 변경·PR·CI·원복 — PR·CI·게이트 기록 INTEGRATION·UNIT. 실제 배포·원복 실행은 미실시
-- [ ] T26 기존 업무 전환
+- [x] T26 기존 업무 전환 — P8 INTEGRATION 25건·UNIT 16건·CLI. 실제 event-entries 전환은 미실시
 - [ ] T27 알림 중복·브리핑·관측 지연
 - [ ] T28 지표·학습·자기 개선
 - [ ] T29 보안·백업·배정 정책 변경 권한
-- [ ] T30 D01~D30 전체 회귀
+- [x] T30 D01~D30 전체 회귀 — 추적표 30행 완성·전체 375건 통과(INTEGRATION 190·UNIT/MOCK 185). REAL-APP 0건은 추적표에 미완으로 표시
 
 ## 배포 직전 5분 점검
 

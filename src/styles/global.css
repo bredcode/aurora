@@ -267,6 +267,11 @@ a {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
 }
 
+/* Four summary tiles on a wide screen, two on a tablet, one on a phone. */
+.grid-4 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -449,6 +454,19 @@ a {
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 1px 5px;
+}
+
+.code-block {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  margin: 0 0 var(--space-3);
+  overflow-x: auto;
+  white-space: pre;
 }
 
 .list {
@@ -848,6 +866,20 @@ a {
   gap: var(--space-3);
   padding: var(--space-2) 0;
   border-bottom: 1px dashed var(--line);
+}
+
+/* A list row that carries a form: stack it so inputs stay usable on a phone. */
+.list-row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.list-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
 
 .list-row:last-child {

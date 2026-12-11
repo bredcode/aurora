@@ -308,6 +308,75 @@ P7은 P6 함수 두 개(`v1_get_ops_summary`·`v1_get_settings`)와 P1·P4 함�
    `alter function app_private.v1_get_ops_summary() set schema public;`처럼 본문 함수를 되돌려 놓아야
    합니다. P7 이전 답으로 완전히 돌아가려면 P7 이전 커밋의 함수 정의를 다시 실행하는 편이 안전합니다.
 
+## 2-2g. P8 마이그레이션 적용과 이관 운영 (승인 후 1회, P7 다음)
+
+파일: `supabase/migrations/20261212000000_p8_legacy_migration_cutover.sql`
+
+P8은 **새 테이블 3개와 새 RPC 6개만 추가**합니다. 기존 함수·테이블·답을 바꾸지 않으므로 P7까지 적용된
+프로젝트에서는 재적용 위험이 작습니다.
+
+1. 사전: P7이 적용되어 있는지 확인합니다(`select public.v1_get_resource_budget();`가 답하면 적용됨).
+   P8은 P7의 `app_private.write_gate`(보호 모드)를 호출하므로 P7 없이 적용하면 실패합니다.
+2. 적용: SQL Editor에서 파일 전체를 1회 실행합니다(`begin; … commit;`).
+3. 확인:
+   ```sql
+   select proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and proname in ('v1_import_legacy_batch','v1_record_shadow_comparison',
+                      'v1_approve_cutover_unit','v1_rollback_cutover_unit',
+                      'v1_set_legacy_source_verified','v1_list_migration_batches')
+    order by 1;                                            -- 6개
+   select public.v1_list_migration_batches();              -- ok:true, batches:[]
+   select relname, relrowsecurity from pg_class
+    where relnamespace = 'app_private'::regnamespace and relname like 'legacy_migration%';  -- 3개, 모두 true
+   ```
+4. 되돌림: `drop table app_private.legacy_migration_comparisons, app_private.legacy_migration_items,
+   app_private.legacy_migration_batches;`와 P8 RPC `drop function`으로 되돌립니다. **이관 원장을 지우면
+   어떤 단위가 전환되었는지 기록이 사라지므로**, 되돌리기 전에 `select * from
+   app_private.legacy_migration_items;`를 저장해 둡니다.
+
+### 이관 순서 (§14.2)
+
+기존 `event-entries` 표는 **읽기만** 합니다. P8은 레거시 예약을 멈추지 않고 외부 행동도 실행하지
+않습니다.
+
+1. **레거시 읽기(사용자)**: Supabase Dashboard → Table editor에서 `event-entries`를 JSON으로 내보냅니다.
+   파일은 저장소에 커밋하지 않습니다(`migration-out/`는 `.gitignore`).
+2. **수집 payload 만들기**:
+   ```bash
+   npm run legacy:export -- --source fixture:event-entries.json --out migration-out
+   ```
+   출력: `migration-out/<batch>.mapped.json`(RPC 인자) + `.report.json`(수집/거절/경고). 거절이 1건이라도
+   있으면 exit 1입니다. 사유를 확인하기 전에는 다음 단계로 가지 않습니다.
+3. **수집(관리자)**: `/migration` 화면 또는 관리자 권한으로
+   `select public.v1_import_legacy_batch('<batchKey>', 'event-entries', '<items json>'::jsonb);`
+   결과 업무는 전부 `blocked`입니다(대기열 밖). `imported`·`duplicate`·`sourceChanged`·`refused`를
+   확인합니다.
+4. **출처 확인**: 원본 표와 대조한 단위만 `/migration`의 “출처 확인 기록”
+   (`v1_set_legacy_source_verified(item_id, true, note)`)으로 표시합니다. 미확인 단위는 전환되지 않습니다.
+5. **비교 운전**:
+   ```bash
+   npm run legacy:compare -- --legacy migration-out/<batch>.mapped.json --aurora migration-out/<batch>.aurora.json
+   ```
+   `--aurora`는 `v1_list_migration_batches`의 `items`를 저장한 JSON입니다. 불일치가 있으면 exit 1.
+   결과의 `itemId`·`fields`로 `v1_record_shadow_comparison(itemId, fields)`를 기록합니다.
+6. **레거시 중지(사용자)**: 전환할 단위의 레거시 예약을 실제로 멈춥니다. 이 시스템은 대신 멈추지
+   않습니다. SNS 게시·응모는 **양쪽 동시 활성화 금지**입니다.
+7. **단위 전환**: `/migration`에서 사유를 적고 “레거시 예약을 실제로 멈춘 것을 확인했습니다”를 체크한
+   뒤 승인합니다(`v1_approve_cutover_unit`). 조건이 하나라도 빠지면 서버가 거절하고 화면에 사유가
+   표시됩니다. 한 번에 한 단위만 전환합니다.
+8. **결과 비교·원복**: 문제가 있으면 같은 화면의 “원복”(`v1_rollback_cutover_unit`)으로 대기열에서
+   빼고 레거시로 돌립니다. 이미 실행된 외부 행동(게시·응모)은 취소되지 않으므로 해당 서비스에서 직접
+   확인합니다.
+9. **기록**: 이관 현황·감사는 `legacy_migration_items`·`events`(`migration.*`)에 남습니다. 전환·원복
+   사실은 `docs/RELEASE_CHECKLIST.md`의 P8 항목에 날짜와 함께 적습니다.
+
+### 이관에서 하지 않는 일
+
+- 레거시 표에 쓰기·삭제, 레거시 예약 변경·중지, 외부 사이트 로그인·게시·응모.
+- 확인되지 않은 출처를 “확인됨”으로 표시, 비교 없이 전환, 레거시 중지 확인 없이 전환.
+- 이미 `active_in_aurora`인 단위를 다시 실행하기(중복 승인은 아무 것도 만들지 않습니다).
+
 ## 2-3. 만료 임대 회수 Cron (승인 후)
 
 `v1_reclaim_expired_leases_scheduler`는 **service_role 전용**이며 end-user JWT가 없는 호출만 받습니다.

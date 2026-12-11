@@ -1442,6 +1442,89 @@ export const auroraApi = {
       p_limit: input.limit ?? 25,
       p_gate_type: input.gateType ?? null,
     }),
+
+  // P8 — legacy migration ledger (§14.2, T26). Import and comparison are
+  // read-only on the legacy side; the cutover is one unit at a time.
+  importLegacyBatch: (client: RpcClient, input: LegacyImportInput) =>
+    callAurora<LegacyImportResult>(client, 'v1_import_legacy_batch', {
+      p_batch_key: input.batchKey,
+      p_source_system: input.sourceSystem ?? 'event-entries',
+      p_items: input.items,
+      p_label: input.label ?? null,
+      p_note: input.note ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  recordShadowComparison: (
+    client: RpcClient,
+    input: {
+      itemId: string
+      fields: LegacyComparisonField[]
+      note?: string | null
+      requestId?: string | null
+    },
+  ) =>
+    callAurora<{ comparison: LegacyComparison; item: LegacyMigrationItem; note: string }>(
+      client,
+      'v1_record_shadow_comparison',
+      {
+        p_item_id: input.itemId,
+        p_fields: input.fields,
+        p_note: input.note ?? null,
+        p_request_id: input.requestId ?? null,
+      },
+    ),
+
+  approveCutoverUnit: (
+    client: RpcClient,
+    input: {
+      itemId: string
+      reason: string
+      legacyStopped: boolean
+      activate?: boolean
+      expectedVersion?: number | null
+      requestId?: string | null
+    },
+  ) =>
+    callAurora<LegacyCutoverResult>(client, 'v1_approve_cutover_unit', {
+      p_item_id: input.itemId,
+      p_reason: input.reason,
+      p_legacy_stopped: input.legacyStopped,
+      p_activate: input.activate ?? true,
+      p_expected_version: input.expectedVersion ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  rollbackCutoverUnit: (
+    client: RpcClient,
+    input: { itemId: string; reason: string; expectedVersion?: number | null; requestId?: string | null },
+  ) =>
+    callAurora<LegacyCutoverResult>(client, 'v1_rollback_cutover_unit', {
+      p_item_id: input.itemId,
+      p_reason: input.reason,
+      p_expected_version: input.expectedVersion ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  setLegacySourceVerified: (
+    client: RpcClient,
+    input: { itemId: string; verified: boolean; note?: string | null },
+  ) =>
+    callAurora<{ item: LegacyMigrationItem; note: string }>(client, 'v1_set_legacy_source_verified', {
+      p_item_id: input.itemId,
+      p_verified: input.verified,
+      p_note: input.note ?? null,
+    }),
+
+  listMigrationBatches: (
+    client: RpcClient,
+    input: { limit?: number; batchId?: string | null; includeItems?: boolean } = {},
+  ) =>
+    callAurora<LegacyMigrationListData>(client, 'v1_list_migration_batches', {
+      p_limit: input.limit ?? 25,
+      p_batch_id: input.batchId ?? null,
+      p_include_items: input.includeItems ?? true,
+    }),
 }
 
 // ---------------------------------------------------------------------------
@@ -2180,4 +2263,177 @@ export interface ReleaseGateInput {
   environment?: 'local' | 'ci' | 'staging' | 'production' | 'preview' | null
   evidence?: unknown[]
   note?: string | null
+}
+
+// ---------------------------------------------------------------------------
+// P8 — legacy migration ledger (§14.2, T26)
+// ---------------------------------------------------------------------------
+
+export type LegacyMigrationStage =
+  | 'imported_readonly'
+  | 'shadow_compared'
+  | 'cutover_approved'
+  | 'active_in_aurora'
+  | 'rolled_back'
+
+export type LegacyActionKind = 'respond' | 'publish' | 'track' | 'none'
+
+export interface LegacyComparisonField {
+  field: string
+  legacy: string | number | boolean | null
+  aurora: string | number | boolean | null
+}
+
+export interface LegacyComparisonDifference {
+  field: string
+  legacyType: string
+  auroraType: string
+  legacy: unknown
+  aurora: unknown
+}
+
+export interface LegacyComparison {
+  id: string
+  result: 'match' | 'mismatch' | (string & {})
+  fieldsCompared: number
+  fieldsMatched: number
+  differences: LegacyComparisonDifference[]
+  note: string | null
+  comparedAt: string
+}
+
+export interface LegacyMigrationItem {
+  id: string
+  batchId: string
+  sourceSystem: string
+  sourceId: string
+  sourceHash: string
+  sourceVerified: boolean
+  stage: LegacyMigrationStage | (string & {})
+  actionKind: LegacyActionKind | (string & {})
+  effectKey: string | null
+  idempotencyKey: string
+  taskId: string | null
+  taskStatus: TaskStatus | null
+  taskTitle: string | null
+  taskDueAt: string | null
+  knowledgeId: string | null
+  title: string | null
+  url: string | null
+  deadline: string | null
+  category: string | null
+  legacyStatus: string | null
+  latestComparison: LegacyComparison | null
+  cutoverApprovedAt: string | null
+  activatedAt: string | null
+  rolledBackAt: string | null
+  rollbackReason: string | null
+  version: number
+  createdAt: string
+  updatedAt: string
+  canApprove: boolean
+  approveBlockers: string[]
+}
+
+export interface LegacyMigrationCounts {
+  total: number
+  importedReadonly: number
+  shadowCompared: number
+  cutoverApproved: number
+  activeInAurora: number
+  rolledBack: number
+  sourceVerified: number
+  mismatched: number
+  readyForCutover: number
+}
+
+export interface LegacyMigrationBatch {
+  id: string
+  batchKey: string
+  sourceSystem: string
+  label: string | null
+  stage: LegacyMigrationStage | (string & {})
+  note: string | null
+  createdAt: string
+  updatedAt: string
+  version: number
+  counts: LegacyMigrationCounts
+  items: LegacyMigrationItem[]
+}
+
+export interface LegacyMigrationListData {
+  batches: LegacyMigrationBatch[]
+  count: number
+  totalBatches: number
+  totalItems: number
+  totals: Partial<LegacyMigrationCounts> & { items?: number }
+  limit: number
+  note: string
+}
+
+export interface LegacyItemInput {
+  sourceId: string
+  title: string
+  sourceHash?: string
+  sourceVerified?: boolean
+  actionKind?: LegacyActionKind
+  effectKey?: string | null
+  priority?: number
+  dueAt?: string | null
+  url?: string | null
+  deadline?: string | null
+  category?: string | null
+  status?: string | null
+  result?: string | null
+  owner?: string | null
+  note?: string | null
+  body?: string | null
+  legacy?: Record<string, unknown>
+}
+
+export interface LegacyImportInput {
+  batchKey: string
+  sourceSystem?: string
+  items: LegacyItemInput[]
+  label?: string | null
+  note?: string | null
+  requestId?: string | null
+}
+
+export interface LegacyImportResult {
+  batch: {
+    id: string
+    batchKey: string
+    sourceSystem: string
+    label: string | null
+    stage: string
+    version: number
+    createdAt: string
+  }
+  imported: number
+  duplicate: number
+  sourceChanged: number
+  refused: number
+  items: {
+    sourceId: string | null
+    outcome: string
+    reason?: string
+    itemId?: string
+    taskId?: string
+    stage?: string
+    effectKey?: string | null
+  }[]
+  readOnly: boolean
+  legacyTouched: boolean
+  note: string
+}
+
+export interface LegacyCutoverResult {
+  item: LegacyMigrationItem
+  applied: boolean
+  alreadyActive?: boolean
+  alreadyRolledBack?: boolean
+  taskStatus: TaskStatus | null
+  taskStateKept?: boolean
+  note: string
 }

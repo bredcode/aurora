@@ -1,9 +1,10 @@
 # supabase/ — 마이그레이션과 1회 부트스트랩
 
 이 디렉터리는 AURORA의 DB 계약입니다. P1·P2 마이그레이션은 2026-12-11 운영 프로젝트에 적용되어
-admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3~P7 마이그레이션은 아직 적용 전입니다.**
+admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3~P8 마이그레이션은 아직 적용 전입니다.**
 P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P4·P5에, P7은 P6의
-`v1_get_ops_summary`·`v1_get_settings`와 P1·P4의 생성 RPC에 의존하므로 순서를 지켜야 합니다. 적용은 PR 검토·승인 뒤 사용자(또는
+`v1_get_ops_summary`·`v1_get_settings`와 P1·P4의 생성 RPC에, P8은 P7의 보호 모드 게이트(`write_gate`)에
+의존하므로 순서를 지켜야 합니다. 적용은 PR 검토·승인 뒤 사용자(또는
 승인받은 사람)가 수행합니다 (AGENTS.md §2).
 
 ## 구성
@@ -18,6 +19,7 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
 | `migrations/20261211220000_p5_memory_learning_performance.sql` | `knowledge` 스코프·유효기간·supersedes·`proposed` 상태, `learning_proposals`·`evaluations` 테이블, `v1_search_knowledge`·`v1_propose_knowledge`·`v1_resolve_knowledge`·`v1_list_knowledge_versions`·`v1_list_knowledge_conflicts`·`v1_submit_learning_proposal`·`v1_evaluate_learning_proposal`·`v1_rollback_learning_proposal`·`v1_list_learning_proposals`·`v1_record_evaluation`·`v1_list_evaluations`·`v1_register_app_binding`·`v1_list_agents`, 바인딩 생애주기 가드 트리거 |
 | `migrations/20261211230000_p6_admin_ops_notifications.sql` | `entities.parent_id`·`tasks.goal_id`, `notifications`·`notification_settings`·`goal_measurements` 테이블, `v1_list_reports`·`v1_get_report`·`v1_list_notifications`·`v1_ack_notification`·`v1_get_ops_summary`·`v1_briefing`·`v1_list_workspaces_goals`·`v1_create_workspace`·`v1_create_project`·`v1_create_goal`·`v1_record_goal_measurement`·`v1_list_tasks`·`v1_list_threads`·`v1_get_agent_detail`·`v1_list_events`·`v1_get_settings`·`v1_set_notification_preferences`, 알림 후보·동기화 함수와 설정 트리거 |
 | `migrations/20261211235000_p7_quota_retention_backup.sql` | `resource_controls`·`backup_manifests`·`release_gates` 테이블, `v1_get_resource_budget`·`v1_set_protect_mode`·`v1_record_backup_manifest`·`v1_verify_backup_manifest`·`v1_list_backup_manifests`·`v1_apply_retention_policy`·`v1_record_release_gate`·`v1_list_release_gates`, P7 자원 단계·보호 모드·게이트 함수. P6의 `v1_get_ops_summary`·`v1_get_settings` 본문과 P1·P4의 `v1_create_smoke_task`·`v1_submit_plan`은 `app_private`로 옮기고 `public` 래퍼로 유지(보호 모드 노출·생성 게이트) |
+| `migrations/20261212000000_p8_legacy_migration_cutover.sql` | `legacy_migration_batches`·`legacy_migration_items`·`legacy_migration_comparisons` 테이블, `v1_import_legacy_batch`(읽기 전용 수집, 업무는 `blocked`)·`v1_record_shadow_comparison`(필드별 비교)·`v1_set_legacy_source_verified`·`v1_approve_cutover_unit`(레거시 중지 확인 필수)·`v1_rollback_cutover_unit`·`v1_list_migration_batches`. 기존 테이블·함수의 동작은 바꾸지 않음 |
 | `seed/0001_admin_entity.sql.example` | 관리자 Auth 계정과 entities 행을 연결하는 **1회 수동** SQL 템플릿 |
 | `seed/0002_app_bindings.sql.example` | 앱·계정·바인딩을 등록하는 **1회 수동** SQL 템플릿(placeholder 치환) |
 
@@ -42,6 +44,9 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
 9. (P7) `20261211235000_p7_quota_retention_backup.sql` 전체 실행 — **P6 적용 후에만**. 무료 한도 단계·보호
    모드·게이트, 백업 기록·검증·정리 RPC, 배포·원복 게이트를 추가하고 함수 4개를 `app_private` 본문 +
    `public` 래퍼로 바꿉니다(호출 이름·인자 동일). 절차·확인 쿼리는 `docs/RUNBOOK.md` 2-2f
+10. (P8) `20261212000000_p8_legacy_migration_cutover.sql` 전체 실행 — **P7 적용 후에만**. 이관 원장 3개
+   테이블과 RPC 6개를 **추가만** 합니다(기존 함수·답 변경 없음). 적용 뒤 `/migration`에서 수집 현황을
+   볼 수 있고, 레거시 표 수집·비교·단위 전환은 RUNBOOK 2-2g 순서를 따릅니다
 10. (선택) 앱을 등록할 때 `seed/0002_app_bindings.sql.example`의 `<PLACEHOLDER>`(agent handle·앱 이름·계정
    label·quota group)를 채워 실행하거나 P5 이후 `/apps` 등록 폼을 사용합니다. 등록 후 상태 변경은 `/apps`(admin) 또는 RPC로만 합니다
 
@@ -53,7 +58,7 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
 
 - 업무 테이블과 RPC 장부(`idempotency_keys`·`effect_keys`)는 `app_private`에 있고 Data API에 노출되지
   않습니다. `anon`·`authenticated`는 테이블 권한이 전혀 없으며, 접근은 `public.v1_*` RPC로만
-  이루어집니다(P4 후 29개, P5 후 42개, P6 후 59개, P7 후 67개. 스케줄러 함수는 `service_role` 전용).
+  이루어집니다(P4 후 29개, P5 후 42개, P6 후 59개, P7 후 67개, P8 후 73개. 스케줄러 함수는 `service_role` 전용).
 - 모든 RPC는 `SECURITY DEFINER`, `search_path = public`, 스키마 한정 이름을 쓰고 호출자를
   `auth.uid()`로만 해석합니다. 클라이언트가 보낸 entity id를 신뢰하지 않습니다.
 - 신규 계정에 권한을 주려면 SQL Editor에서 entities 행을 추가합니다(앱에 권한 부여 UI는 없음).

@@ -36,6 +36,7 @@ Thumbs.db
 # Backups and exports (data, not code)
 backups/
 exports/
+migration-out/
 *.dump
 *.dump.enc
 *.aur

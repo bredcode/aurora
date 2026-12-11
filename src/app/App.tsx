@@ -20,6 +20,7 @@ import { NotificationsPage } from '../features/notifications/NotificationsPage'
 import { OpsPage } from '../features/ops/OpsPage'
 import { DevelopmentPage } from '../features/development/DevelopmentPage'
 import { SettingsPage } from '../features/settings/SettingsPage'
+import { MigrationPage } from '../features/migration/MigrationPage'
 
 /**
  * Route table for the 15 admin menus (§12.1) plus the pages that already
@@ -52,6 +53,7 @@ export function App() {
           <Route path="agent" element={<AgentPage />} />
           <Route path="planning" element={<PlanningPage />} />
           <Route path="learning" element={<LearningPage />} />
+          <Route path="migration" element={<MigrationPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
