@@ -176,6 +176,26 @@ export interface ClaimData {
   reconnected: boolean
 }
 
+export interface TaskContextItem {
+  id: string
+  title: string
+  text: string
+  state: string
+  sourceReportId?: string | null
+  sourceUrl?: string | null
+  observedAt?: string | null
+  version?: number
+}
+export interface TaskContextData {
+  taskId: string
+  memory: TaskContextItem[]
+  predecessors: TaskContextItem[]
+  usedBytes: number
+  budgetBytes: number
+  truncated: boolean
+  scopeNote: string
+}
+
 export interface SubmitData {
   reportId: string
   taskStatus: string
@@ -335,6 +355,12 @@ export interface PlanNodeInput {
   depends_on?: string[]
   verify_target?: string
   required_capabilities?: string[]
+  priority?: number
+  difficulty?: 'LOW' | 'MEDIUM' | 'HIGH'
+  due_at?: string
+  constraints?: string[]
+  acceptance?: string[]
+  allowed_actions?: string[]
 }
 
 export interface PlanGraphInput {
@@ -836,6 +862,12 @@ export const auroraApi = {
       p_task_id: taskId,
       p_request_id: options.requestId ?? null,
     }),
+
+  getTaskContext: (client: RpcClient, taskId: string, leaseToken: string | null) =>
+    callAurora<TaskContextData>(client, 'v1_get_task_context', { p_task_id: taskId, p_lease_token: leaseToken }),
+
+  claimNextTask: (client: RpcClient, requestId: string | null = null) =>
+    callAurora<ClaimData>(client, 'v1_claim_next_task', { p_request_id: requestId }),
 
   heartbeatLease: (client: RpcClient, input: HeartbeatInput) =>
     callAurora<HeartbeatData>(client, 'v1_heartbeat_lease', {

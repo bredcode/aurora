@@ -38,11 +38,11 @@ function stringList(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '')
 }
 
-export function taskBriefFields(payload: Record<string, unknown> | null | undefined): TaskBriefFields {
+export function taskBriefFields(payload: Record<string, unknown> | null | undefined, canonicalObjective?: string | null): TaskBriefFields {
   const source = payload ?? {}
   const objective = typeof source.objective === 'string' && source.objective.trim() !== '' ? source.objective : null
   return {
-    objective,
+    objective: canonicalObjective?.trim() || objective,
     constraints: stringList(source.constraints),
     acceptance: stringList(source.acceptance),
     allowedActions: stringList(source.allowed_actions),
@@ -55,7 +55,7 @@ function bulletList(items: string[]): string {
 
 /** The task packet as Markdown — no lease token, no server secret. */
 export function buildTaskBriefMarkdown(task: TaskSummary): string {
-  const fields = taskBriefFields(task.payload)
+  const fields = taskBriefFields(task.payload, task.objective)
   return [
     `# ${task.title}`,
     '',
@@ -67,7 +67,11 @@ export function buildTaskBriefMarkdown(task: TaskSummary): string {
     `- 임대 만료: ${task.lockedUntil ?? '없음'}`,
     '',
     '## 목표',
-    fields.objective ?? '(payload에 objective 없음 — 업무 목표는 화면 설명을 따릅니다)',
+    fields.objective ?? '(업무 목표 미확인 — 실행 전에 확인 필요)',
+    '',
+    '## 필수 능력',
+    bulletList(task.requiredCapabilities ?? []),
+    `위험도: ${task.risk ?? '미확인'} · 검증 수준: ${task.verificationLevel ?? '미확인'}`,
     '',
     '## 제약',
     bulletList(fields.constraints),

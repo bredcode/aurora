@@ -136,7 +136,7 @@ describe('encrypted backup → isolated restore', () => {
 
     const tasks = (await target.query(`select title, status, claimed_by, locked_until from app_private.tasks order by title`))
       .rows as { title: string; status: string; claimed_by: string | null; locked_until: string | null }[]
-    expect(tasks.map((task) => task.status)).toEqual(['done', 'open'])
+    expect(tasks.map((task) => task.status)).toEqual(['done', 'blocked'])
     const openTask = tasks.find((task) => task.title === '진행 중 업무')
     expect(openTask?.claimed_by).toBeNull()
     expect(openTask?.locked_until).toBeNull()

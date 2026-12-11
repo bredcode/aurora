@@ -1,0 +1,3 @@
+# A06 (#15) — measured reliability into A02 ranking
+
+Stacked on #23 (server claim). Only recent administrator evaluations with actual measured items, evidence and nonzero sample count affect the 5% reliability term. Unmeasured/estimated-only entries stay neutral 50; small samples and incomplete measured weight shrink toward 50. Eligibility remains unchanged. Audit records the effective value, not a fabricated score. This is a general reliability signal, not yet task-domain capability, automatic role reorganization or learning-proposal feedback. D04/D13/D19/D27 and T16/T28/T29 remain partial. No runtime/production verification or paid service.

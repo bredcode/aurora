@@ -20,7 +20,7 @@
     "backup:verify": "node scripts/backup-restore-verify.mjs",
     "legacy:export": "node scripts/legacy-event-entries-export.mjs",
     "legacy:compare": "node scripts/legacy-shadow-compare.mjs",
-    "test:e2e": "echo 'E2E is not configured yet (P3). See docs/RELEASE_CHECKLIST.md' >&2 && exit 1"
+    "test:e2e": "node scripts/browser-smoke.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

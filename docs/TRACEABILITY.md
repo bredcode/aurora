@@ -97,6 +97,10 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정 | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음 |
 | D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 185 · INTEGRATION 190 · 합계 375 · **REAL-APP 0** |
 
+## A02 후속 구현 (검증 전)
+
+#11: 서버 next claim, 명시 능력 필터, 공유 계정/그룹 잠금 및 초기 순위. 실제 다중 연결 11/100 부하, workspace membership, 검증자 역할·고위험 자격, A06 성과 환류·주업무 보호 미완. CI 전 IMPLEMENTED_UNTESTED.
+
 ## T01~T30 — 테스트 시나리오 매핑
 
 | ID | 시나리오(§15) | 검증 위치 | 상태 |
@@ -132,6 +136,10 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | T29 | 보안·백업·배정 정책 변경 | admin 전용 RPC·정책 버전·감사 | INTEGRATION_PASS |
 | T30 | 전체 30개 요구사항 회귀 | 이 문서의 D01~D30 표 + `npm run test` 전체 375건 | PARTIAL — 추적표 완성, REAL-APP·운영 적용 미완 |
 
+## A03 후속 구현 (검증 전)
+
+#12: canonical objective/능력 표시, 현재 임대의 한정된 기억·선행 결과 RPC/HTML 카드. 프로젝트/워크스페이스 membership 및 전체 정책 맥락은 A07/A04와 연결 필요. CI/실측 전 IMPLEMENTED_UNTESTED.
+
 ## 무엇이 아직 “완료”가 아닌가
 
 1. **실제 외부 AI 앱 왕복(REAL-APP) 0건.** T21·T22와 D12·D21은 화면·RPC·모의 테스트까지만
@@ -154,3 +162,7 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 - 요구사항 해석이 바뀌면 `docs/DECISIONS.md`에 새 항목을 추가하고 이 표의 “구현 위치”를 고칩니다.
 - 새 단계(PR)를 올릴 때마다 ① 단계 이력 표 ② D 표의 해당 행 ③ T 표의 해당 시나리오 ④ 합계 건수를
   함께 고칩니다. 합계를 코드보다 먼저 적지 않습니다.
+
+### A01 후속 구현 (검증 전)
+
+- #10: PLAN 전용 HTML 폼, 일반 PLAN/VERIFY 제출 차단, 노드 메타데이터 보존 신규 migration. UNIT/INTEGRATION 추가; CI 및 실제 웹 검증 전에는 IMPLEMENTED_UNTESTED. D01/D08/D21/D22/D24/T09/T10/T21의 기존 미검증 상태 유지.

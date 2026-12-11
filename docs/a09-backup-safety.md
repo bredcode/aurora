@@ -1,0 +1,3 @@
+# A09 (#18) backup scope and safe restore
+
+P8's three migration ledgers now join the backup whitelist. Verification refuses unapproved table names, malformed/secret-shaped columns, mismatched manifest columns and missing encrypted-file checksums in CLI. Restore parks active external-effect work rather than returning it to open; schedule policies remain disabled. Existing backups made before this expansion may lack ledger tables and must not be called full current-schema backups; retain originals and re-export from approved current schema. UNIT and PGlite fixture round trip, not real production backup. Free storage/egress, scheduled backup, actual recovery/rollback still need user-approved evidence. No external service or production data access.

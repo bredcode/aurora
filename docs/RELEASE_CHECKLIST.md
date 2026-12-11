@@ -188,3 +188,9 @@
 - [ ] 배포 대상 URL과 Supabase ref가 의도한 것
 - [ ] 롤백 대상(직전 배포) 확인
 - [ ] 사용자에게 배포 사실·주소·중지 방법 보고
+
+- [ ] A01(#10): PLAN HTML 입력→DAG 제출, 유형별 서버 제출 경계, metadata 저장, 실제 브라우저 검증 및 운영 migration 적용.
+
+- [ ] A03(#12): canonical 업무 목표·선행 결과·관련 기억의 실제 웹 표시 및 권한/용량 확인; workspace/project 범위 확장 전 A07 권한 경계 확인.
+
+- [ ] A02(#11): 실제 PostgreSQL 다중 연결 11/100 요청, capability·quota group·account 동시 제한 및 서버 next claim 실측. 초기 점수는 미측정 중립값 사용, A06 이후 성과 환류 검증.

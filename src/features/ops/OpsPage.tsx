@@ -22,6 +22,7 @@ import {
   Stat,
 } from '../admin/ui'
 import { BackupCard } from './BackupCard'
+import { ReadScheduleCard } from './ReadScheduleCard'
 import { ResourceBudgetCard } from './ResourceBudgetCard'
 
 /**
@@ -168,6 +169,7 @@ export function OpsPage() {
               <>
                 <ResourceBudgetCard client={operator.client} onChanged={() => summary.reload()} />
                 <BackupCard client={operator.client} onChanged={() => summary.reload()} />
+                <ReadScheduleCard client={operator.client} />
               </>
             ) : null}
 

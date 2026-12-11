@@ -178,8 +178,7 @@ GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비�
 1. PostgREST 스키마 캐시: `notify pgrst, 'reload schema';`
 1. 연기 확인(관리자 계정, 운영 데이터 1건):
    - `/planning`에서 “새 테스트 요청” 접수 → PLAN 업무·thread 생성 확인.
-   - 기획 에이전트 계정(`/agent`)으로 그 PLAN 업무 claim → `v1_submit_plan`은 UI가 아니라 API/폼으로
-     제출해야 합니다(현재 화면은 PLAN 등록 폼을 제공하지 않음 — 에이전트가 JSON을 보내는 경로).
+   - 기획 에이전트 계정(`/agent`)으로 그 PLAN 업무 claim → A01 마이그레이션 및 프론트 배포 후 PLAN 전용 HTML 폼에서 하위 업무를 등록합니다. 실제 브라우저 검증은 별도 기록합니다.
      등록 후 `/planning`에서 하위 업무·선행 관계·`waiting_dependency` 확인.
    - 선행 업무를 claim → submit → 관리자 검수 done → 후속 업무가 자동으로 `open`이 되는지 확인
      (`task.dependencies_met` event).
