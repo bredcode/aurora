@@ -8,7 +8,7 @@ export function NotFoundPage() {
         화면을 찾을 수 없습니다
       </h1>
       <p className="page-lead">
-        P0에는 홈, 로그인, AI 워커 화면만 있습니다. 나머지 운영센터 메뉴는 P6에서 추가됩니다.
+        주소가 잘못되었거나 이 메뉴가 없습니다. P6에서 15개 관리자 메뉴가 모두 열렸습니다.
       </p>
       <div className="btn-row">
         <Link className="btn btn--primary" to="/">

@@ -23,10 +23,20 @@ P4 PR(#5)은 마이그레이션 1개(자유 텍스트→PLAN, PLAN DAG 원자 �
 제안+VERIFY, 8~20건/12KiB 검색 예산, learning_proposals·evaluations 테이블, 학습 제안 동결·위험등급
 자동 승격 차단·회귀 원복, 6항목 성과 평가, 신규 앱 등록·생애주기 전이·EOS 인증 폐기), `/memory`·
 `/learning` 화면, `/apps` 등록 폼, INTEGRATION 31건 추가(총 126건)·UNIT/MOCK 14건 추가(총 128건,
-합계 254건)**를 올립니다. **P3·P4·P5 마이그레이션은 아직 운영 프로젝트에 적용하지 않았고, P4는 P3
-위에서, P5는 P4 위에서만 동작합니다.** 따라서 P3~P5 동작은 PGlite INTEGRATION까지만 검증된
-상태입니다. 실제 외부 AI 앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에 포함되어 `main` push 실행
-`48747884471`이 성공했습니다(D-024). P5 PR의 CI 실행 결과는 PR 화면의 Actions에서 확인합니다.
+합계 254건)**를 올려 `main`에 머지되었습니다.
+
+이번 P6 PR(#7)은 **마이그레이션 1개(`entities.parent_id`·`tasks.goal_id`, `notifications`·
+`notification_settings`·`goal_measurements` 테이블, §10.3 관제 지표 RPC `v1_get_ops_summary`,
+SQL 사실 브리핑 `v1_briefing`, 알림 목록·확인 RPC와 방해 금지 시간 설정, 보고서·업무·스레드·AI 인력·
+감사·설정 조회 RPC, 워크스페이스·프로젝트·목표 생성과 측정 RPC), 15개 관리자 메뉴 화면
+(`/home`·`/chat`·`/workspaces`·`/agents`·`/apps`·`/tasks`·`/goals`·`/collaboration`·`/reports`·
+`/memory`·`/approvals`·`/notifications`·`/ops`·`/development`·`/settings`), 반응형 셸·라이트/다크/시스템
+테마·메뉴 즐겨찾기·검색·페이지네이션·빈/오류/로딩 상태, INTEGRATION 21건 추가(총 147건)·
+UNIT/MOCK 19건 추가(총 93건, `src` 단위 테스트 포함 147건, 합계 294건)**를 올립니다. **P3~P6
+마이그레이션은 아직 운영 프로젝트에 적용하지 않았고, P4는 P3 위에서, P5는 P4 위에서, P6는 P4·P5
+위에서만 동작합니다.** 따라서 P3~P6 동작은 PGlite INTEGRATION까지만 검증된 상태입니다. 실제 외부 AI
+앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에 포함되어 `main` push 실행 `48747884471`이
+성공했습니다(D-024). 이 PR의 CI 실행 결과는 PR 화면의 Actions에서 확인합니다.
 
 ## P0 산출물과 증거
 
@@ -79,6 +89,13 @@ P4 PR(#5)은 마이그레이션 1개(자유 텍스트→PLAN, PLAN DAG 원자 �
 | 앱 등록·생애주기 | `v1_register_app_binding`, `v1_list_agents`, `entities_binding_lifecycle_guard` | app/account/binding 원자 등록, candidate/probation만, 전이 강제, EOS 인증 폐기·이력 보존 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
 | `/memory`·`/learning` UI | `src/features/memory/MemoryPage.tsx`, `src/features/learning/LearningPage.tsx`, `memoryLabels.ts` | MOCK 13건(검색·충돌·제안·이력·평가·원복·권한) | UNIT_PASS (MOCK) |
 | `/apps` 등록 폼 | `src/features/apps/AppsPage.tsx` | MOCK 1건 추가(등록 인자·후보 상태·비관리자 숨김) | UNIT_PASS (MOCK) |
+| P6 마이그레이션 | `supabase/migrations/20261211230000_p6_admin_ops_notifications.sql` (계층·목표 컬럼, 알림·설정·측정 테이블, 관제·브리핑·보고서·업무·스레드·인력·감사·설정·워크스페이스·목표 RPC 17개) | 같은 파일 INTEGRATION 21건(총 147건) | INTEGRATION_PASS · **호스팅 프로젝트 미적용** |
+| 통합 관제 지표 | `v1_get_ops_summary`, `app_private.db_size_bytes`·`db_usage_band` | §10.3 지표·분모 없으면 null·providerQuota unconfirmed·unobservable 목록 | INTEGRATION_PASS |
+| 알림 센터·중복 억제 | `notifications`·`notification_settings`·`notification_candidates`·`sync_notifications`, `v1_list_notifications`·`v1_ack_notification` | fingerprint 묶음·쿨다운·확인/닫기/미루기·감사 이벤트·기본 22–07·채널 미연결 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
+| SQL 사실 브리핑 | `v1_briefing` | KST 전일 집계·`aiGenerated=false`·관측 지연·무료 자원 | INTEGRATION_PASS |
+| 워크스페이스·목표·측정 | `entities.parent_id`, `goal_measurements`, `v1_create_workspace`·`v1_create_project`·`v1_create_goal`·`v1_record_goal_measurement`·`v1_list_workspaces_goals` | admin 전용·기준선/목표 필수·미측정 표시·증가/감소 진행률 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
+| 관리자 목록(보고서·업무·스레드·인력·감사·설정) | `v1_list_reports`·`v1_get_report`·`v1_list_tasks`·`v1_list_threads`·`v1_get_agent_detail`·`v1_list_events`·`v1_get_settings` | 기간·상태·검색·페이지네이션·선행 작업·payload 해시·정책 버전 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
+| P6 15개 화면·셸 | `src/app/App.tsx`·`AppShell.tsx`·`navigation.ts`, `src/features/{home,chat,workspaces,agents,tasks,goals,collaboration,reports,approvals,notifications,ops,development,settings}`, `src/lib/preferences.ts` | UNIT 19건(15개 메뉴·즐겨찾기·테마·검색·드로어·미동작 버튼 0·브리핑·미측정·승인 해시·알림 확인) | UNIT_PASS (MOCK) |
 | 바인딩 등록 시드 | `supabase/seed/0002_app_bindings.sql.example` | 템플릿(수동 1회). P5부터 화면 등록 가능 | IMPLEMENTED_UNTESTED |
 | 관리자 부트스트랩 | `supabase/seed/0001_admin_entity.sql.example` | 수동 1회 SQL(템플릿) | IMPLEMENTED_UNTESTED |
 | CI | `.github/workflows/ci.yml` (사용자 추가, `main`) | 실행 `48747884471` 성공 (2026-12-11 08:46Z) | 검증됨 |
@@ -103,22 +120,22 @@ P4 PR(#5)은 마이그레이션 1개(자유 텍스트→PLAN, PLAN DAG 원자 �
 | D12 | 분산 실행(앱 자체 + 무료 클라우드) | P3 | `/agent`, 반복 지침, worker 후보 | T21·T22 | PARTIAL (화면·지침·RPC 경로만, 실제 예약 실행 없음) |
 | D13 | 조직 집단학습(지침 버전·검증·원복) | P5 | `learning_proposals`, `v1_submit/evaluate/rollback_learning_proposal`, `/learning` | T28 | INTEGRATION_PASS · UNIT_PASS(MOCK) (동결·표본·위험등급·회귀 원복, 운영 DB 미적용) |
 | D14 | 핵심 테이블 6개 + JSONB | P1 | `supabase/migrations` | DB 테스트 | INTEGRATION_PASS (PGlite) · 프로젝트 미적용 |
-| D15 | 통합 채팅 + 개별 채팅 + 대시보드 | P6 | `src/features/chat` 등 | T23 | NOT_STARTED |
-| D16 | 지능형 보고·알림(중복 억제) | P6 | `reports`, notification | T27 | NOT_STARTED |
+| D15 | 통합 채팅 + 개별 채팅 + 대시보드 | P6 | `src/features/chat`·`collaboration`·`home`, `v1_list_threads` | T23 | PARTIAL (통합 채팅·타임라인·브리핑 INTEGRATION·UNIT_PASS, 개별 ‘인력과의 1:1 채팅 스레드’ 자동 생성은 미구현) |
+| D16 | 지능형 보고·알림(중복 억제) | P6 | `notifications`, `notification_candidates`·`v1_list_notifications`·`v1_ack_notification`, `v1_briefing` | T27 | PARTIAL (중복·중요도·확인·방해 금지·SQL 브리핑 INTEGRATION_PASS, 이메일/푸시 실제 전송은 미연결) |
 | D17 | 제로트러스트(최소 권한·격리·감사) | P1 | RLS·RPC grant·`events` | T14·T15 | INTEGRATION_PASS (RLS·grant·append-only) · 프로젝트 미적용 |
 | D18 | 완전 이식형 백업·복구 | P7 | `scripts/backup` | T20 | NOT_STARTED |
 | D19 | AI 인력 생애주기 | P3·P5 | `entities.lifecycle` 전이 트리거, `v1_register_app_binding`, EOS 인증 폐기·이력 보존 | T16 | PARTIAL→INTEGRATION_PASS (신규 등록·전이 강제·EOS 폐기, 수습 자동 평가는 미구현) |
 | D20 | 기존 자산 보존 + 단계적 재편 | P8 | 이관 스크립트·비교 운전 | T26 | NOT_STARTED |
 | D21 | 웹 자율 접속 + 다중 인증(API 없이) | P0·P3 | `/agent`, `/login`, 반복 지침·짧은 지침 | T21·T22 | PARTIAL (실제 호출 코드·모의 테스트, 실제 앱·실제 로그인 미검증) |
-| D22 | 관리자 UI + AI UI + 표준 인터페이스 | P6 | `src/app`, `src/features` | T23 | PARTIAL (라우트 5개 + v1 RPC 실연결) |
+| D22 | 관리자 UI + AI UI + 표준 인터페이스 | P6 | `src/app`, `src/features` (15개 관리자 라우트 + `/agent`·`/planning`·`/learning`) | T23 | UNIT_PASS(MOCK)·INTEGRATION_PASS (라우트 15개·셸·테마·모바일, 운영 DB 적용 전) |
 | D23 | 적응형 분산 접속·연속 처리 | P2·P3 | 하트비트·최대 임대·회수·다음 업무·임대 자동 복원 | T22 | PARTIAL (임대 수명·재배정·새로고침 복원, 실제 앱 연속 실행 미실측) |
 | D24 | 다단계 업무 전달(의존성·인수인계) | P4 | `tasks.parent/root/thread`, `v1_send_message`, 정정·반론 | T09·T10 | PARTIAL (전달·대화·정정 INTEGRATION_PASS, 자동 인수인계 배정 없음) |
 | D25 | 원인 기반 자율 복구 | P2·P3 | §10.2 실패 코드 분류·차단/재시도/종료·부분 결과 보존 | T04·T17 | PARTIAL (코드 분류·재시도 예산·체크포인트 보존 완료, 대체 실행자 자동 재배정은 P4) |
-| D26 | 적응형 통합 관제 | P2·P3·P6 | `/agent` 임대·하트비트, `/apps` 바인딩·관측 시각 | T27 | PARTIAL (임대·바인딩 관측 표시, `/ops`·알림 없음) |
+| D26 | 적응형 통합 관제 | P2·P3·P6 | `/ops` `v1_get_ops_summary`, `/notifications`, `/agent` 임대·`/apps` 바인딩 | T27 | PARTIAL ( §10.3 지표·장애·알림 INTEGRATION_PASS, 실제 provider 쿼터·AI 앱 내부 행동은 미관측으로 표시) |
 | D27 | 다차원 성과 최적화 | P5 | `evaluations`, `v1_record_evaluation`·`v1_list_evaluations`, `/learning` | T28 | PARTIAL (6항목 기록·미측정 표시 INTEGRATION_PASS, 점수 자동 재배정·비교 규칙은 미구현) |
 | D28 | 자율 개발 + 검증 + 안전 배포 | P0·P7 | 브랜치·PR·CI·배포 게이트 | T25 | PARTIAL (PR·CI 동작, 배포·원복 없음) |
-| D29 | 적응형 통합 워크스페이스 UI | P6 | 반응형 레이아웃 | T23 | PARTIAL (기본 셸·모바일) |
-| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 128 · INTEGRATION 126 · REAL-APP 0) |
+| D29 | 적응형 통합 워크스페이스 UI | P6 | `AppShell`(PC 사이드바·모바일 드로어/하단 내비), 테마·즐겨찾기·위젯 설정 | T23 | UNIT_PASS(MOCK) (반응형 셸·테마·즐겨찾기·위젯 순서/숨김, 실제 기기 확인은 미실시) |
+| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 147 · INTEGRATION 147 · 합계 294 · REAL-APP 0) |
 
 ## 갱신 규칙
 
@@ -130,3 +147,6 @@ P4 PR(#5)은 마이그레이션 1개(자유 텍스트→PLAN, PLAN DAG 원자 �
 - 요구사항 해석이 바뀌면 `DECISIONS.md`에 새 항목을 추가하고 이 표의 “구현 위치”를 고친다.
 - P5는 T13(상충·만료 기억, 버전 원복), T16(EOS·신규 앱 등록), T28(미측정 표시·동결 보호·회귀 원복)을
   INTEGRATION으로 덮습니다. 운영 DB 적용·실데이터 확인은 별도 증거가 생길 때 올립니다.
+- P6는 T23(15개 메뉴·모바일·빈/오류·미동작 버튼), T27(알림 중복·중요도·브리핑·관측 지연 placeholder)과
+  §10.3 관제 지표를 INTEGRATION·UNIT으로 덮습니다. 실제 외부 앱 행동·provider 쿼터·기기 반응형 확인은
+  REAL-APP/PRODUCTION 증거가 생길 때만 올립니다.
