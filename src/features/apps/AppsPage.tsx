@@ -458,7 +458,10 @@ export function AppsPage() {
                   !form.bindingId ||
                   busy !== null ||
                   (!form.lifecycle && !form.availability) ||
-                  (needsConfirm && form.lifecycle === 'active' && !form.confirmUserReenable)
+                  (needsConfirm &&
+                    form.lifecycle !== '' &&
+                    form.lifecycle !== 'disabled' &&
+                    !form.confirmUserReenable)
                 }
               >
                 {busy === 'update' ? '적용하는 중…' : '상태 적용'}
