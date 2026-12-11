@@ -231,8 +231,6 @@ function renderPage() {
   )
 }
 
-let countHeartbeats = 0
-
 let writeText: MockInstance<(data: string) => Promise<void>>
 
 /** jsdom exposes a clipboard stub; spy on it so the call is observable. */
