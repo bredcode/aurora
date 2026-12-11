@@ -13,7 +13,7 @@
 ## 1. 절대 금지
 
 - **유료 사용**: 새 유료 서비스·AI API·클라우드·유료 요금제·자동 결제를 도입하지 않는다. 무료 한도를 우회하지 않는다. 필요한 순간 상태는 `BLOCKED_COST`로 남기고 사용자 결정을 기다린다.
-- **비밀 노출**: `service_role`/secret 키, DB 비밀번호, JWT secret, AI 제공사 API 키, 브라우저 쿠키, 사용자·고객 개인정보를 저장소·커밋·PR 본문·로그·스크린샷·빌드 산출물에 넣지 않는다. 프론트에는 `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`만 둔다.
+- **비밀 노출**: `service_role`/secret 키, DB 비밀번호, JWT secret, AI 제공사 API 키, 브라우저 쿠키, 사용자·고객 개인정보를 저장소·커밋·PR 본문·로그·스크린샷·빌드 산출물에 넣지 않는다. 프론트에는 `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`만 둔다. publishable 키는 `sb_publishable_…` 형식만 허용하며, 런타임 검사(`src/lib/env.ts`)와 빌드 전 검사(`vite.config.ts`)가 `sb_secret_`·JWT·`service_role`·개인키를 차단한다(D-018).
 - **권한·정책 자기 변경**: 에이전트는 자신의 권한, 승인 정책, 비용 정책, 무료 정책을 스스로 바꾸지 않는다. 변경은 사용자만.
 - **기존 운영 침범**: 인비아(invia.co.kr)의 소스·운영 DB·배포·마케팅 실험, 기존 응모 테이블의 운영 데이터를 이 저장소 작업에서 건드리지 않는다.
 - **테스트 우회**: 실패한 테스트를 `skip`/`only`/기대값 완화로 통과시키지 않는다. 원인·수정·재검증을 보고한다.

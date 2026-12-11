@@ -1,7 +1,7 @@
 # TRACEABILITY — D01~D30 요구사항 추적
 
 상태 어휘: `NOT_STARTED` · `IMPLEMENTED_UNTESTED` · `UNIT_PASS` · `INTEGRATION_PASS` · `REAL_APP_VERIFIED` · `BLOCKED` · `RELEASED`.
-“파일이 있다”와 “실제로 작동한다”는 다릅니다. P0에서는 상태 머신·셸·CI만 코드가 있고, 서버·DB·실측은 아직 없습니다.
+“파일이 있다”와 “실제로 작동한다”는 다릅니다. P0에서는 상태 머신·셸만 코드가 있고, 서버·DB·실측은 아직 없습니다. CI 워크플로 파일은 로컬 사본만 있어 **저장소에서 실행되지 않습니다(Actions 0건)**.
 
 ## P0 산출물과 증거
 
@@ -15,9 +15,14 @@
 | 출시 체크리스트 | `docs/RELEASE_CHECKLIST.md` | 리뷰 | 검증됨 |
 | 정적 앱 | `src/` (`/`, `/login`, `/agent`) | `npm run build`, 라우트 렌더 테스트 | UNIT_PASS |
 | 상태 머신 UI 미러 | `src/domain/taskStatus.ts` | `taskStatus.test.ts` 7건 | UNIT_PASS |
-| 환경 게이트 | `src/lib/env.ts` | `env.test.ts` 4건 | UNIT_PASS |
-| 페이지 계약 | `tests/unit/pages.test.tsx` | 4건(라벨·비활성 사유·로컬 저장) | UNIT_PASS |
-| CI | `.github/workflows/ci.yml` | Actions 실행 | 검증 예정(PR) |
+| 환경 게이트(공개 키 화이트리스트) | `src/lib/env.ts` · `src/lib/envPolicy.ts` | `env.test.ts`·`envPolicy.test.ts` (음성 테스트 포함) | UNIT_PASS |
+| 빌드 전 비밀키 차단 | `vite.config.ts` (`aurora-public-env-secret-guard`) | 비밀키 `.env`에서 `npm run build` 중단 확인 + 정책 단위 테스트 | UNIT_PASS |
+| 빌드 산출물 비밀 스캔 | `scripts/check-dist-secrets.mjs` (`npm run scan:dist`) | 정상 dist 통과·가짜 비밀 파일 주입 시 실패 확인 | UNIT_PASS (로컬) · CI 미실행 |
+| 세션 처리 | `src/features/auth/LoginPage.tsx` | `login.test.tsx` (signOut 오류·onAuthStateChange·해제) | UNIT_PASS |
+| 드래프트 격리·검증 | `src/features/agent/draftStorage.ts` | `draftStorage.test.ts` + 페이지 테스트 | UNIT_PASS |
+| 페이지 계약 | `tests/unit/pages.test.tsx` | 6건(라벨·비활성 사유·로컬 저장·CI 미구성 표시·계정 격리) | UNIT_PASS |
+| CI | `.github/workflows/ci.yml`(로컬 사본) | Actions 실행 **0건** | **BLOCKED** — Pickle GitHub App `workflows` 권한 대기 |
+| P0 smoke (Auth + 테스트 task) | — | 후속 PR (D-015) | **NOT_STARTED** |
 | 실제 앱 왕복 | — | `docs/APP_CAPABILITY_MATRIX.md` | **BLOCKED(미실측)** |
 | DB·RPC | — | — | **NOT_STARTED** |
 
@@ -52,7 +57,7 @@
 | D25 | 원인 기반 자율 복구 | P2 | failure code 처리 | T04·T17 | NOT_STARTED |
 | D26 | 적응형 통합 관제 | P6 | `/ops` | T27 | NOT_STARTED |
 | D27 | 다차원 성과 최적화 | P5 | 평가 테이블/지표 | T28 | NOT_STARTED |
-| D28 | 자율 개발 + 검증 + 안전 배포 | P0·P7 | 브랜치·PR·CI·배포 게이트 | T25 | PARTIAL (PR·CI만, 배포·원복 없음) |
+| D28 | 자율 개발 + 검증 + 안전 배포 | P0·P7 | 브랜치·PR·CI·배포 게이트 | T25 | PARTIAL (PR만, CI는 BLOCKED — `workflows` 권한 대기, 배포·원복 없음) |
 | D29 | 적응형 통합 워크스페이스 UI | P6 | 반응형 레이아웃 | T23 | PARTIAL (기본 셸·모바일) |
 | D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | NOT_STARTED |
 

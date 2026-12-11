@@ -4,7 +4,11 @@
 
 ## P0 — 실제 연결 확인
 
+> 이 PR(`feat/p0-bootstrap`)은 **스캐폴딩 한정**입니다. 아래 항목은 후속 P0 smoke PR(최소 Auth + 권한 제한 테스트 task claim/submit/DB 저장 → 실제 앱 1개 왕복)에서 순서대로 닫습니다(D-015).
+
+- [ ] CI 워크플로가 저장소에 포함되고 같은 HEAD에서 lint·typecheck·test·build green — 현재 **BLOCKED**: Pickle GitHub App `workflows` 권한 대기, Actions 0건 (증거: `gh api repos/bredcode/aurora/actions/runs` → 0)
 - [ ] 신규 저장소(`bredcode/aurora`)·무료 Supabase 프로젝트·호스팅 정책 확인 (증거: )
+- [ ] 후속 P0 smoke PR: 최소 Auth + 권한 제한된 테스트 task의 claim · submit · DB 저장 1건 (PR 번호·실행 ID: )
 - [ ] 최소 `/login` 실제 인증 성공 (증거: )
 - [ ] `/agent`에서 실제 앱 1개 **예약 → 접속 → claim → submit** 왕복 (실행 ID·시각: )
 - [ ] 같은 앱 2회차 실행(연속 처리) 확인 (증거: )

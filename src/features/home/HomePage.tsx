@@ -19,8 +19,9 @@ export function HomePage() {
           에이전트가 가져가 일합니다.
         </h1>
         <p className="page-lead">
-          Personal AI OS의 운영센터입니다. 이 화면은 저장소·문서·앱·CI가 자리 잡았는지를 보여 주는
-          P0 상태판이며, 실제 외부 AI 앱 왕복과 데이터베이스 마이그레이션은 아직 검증 전입니다.
+          Personal AI OS의 운영센터입니다. 이 화면은 저장소·문서·앱이 자리 잡았는지를 보여 주는 P0
+          상태판이며, 실제 외부 AI 앱 왕복과 데이터베이스 마이그레이션은 아직 검증 전입니다. 이 PR은
+          스캐폴딩 한정이고 CI는 저장소에 포함되지 못해, P0 완료나 제품 동작 완료를 뜻하지 않습니다.
         </p>
         <div className="btn-row">
           <Link className="btn btn--primary" to="/agent">
@@ -82,13 +83,17 @@ export function HomePage() {
           <article className="card">
             <div className="card-head">
               <h3 className="card-title">CI</h3>
-              <span className="badge badge--ok">구성됨</span>
+              <span className="badge badge--warn">미구성 (workflows 권한 대기)</span>
             </div>
             <p className="card-text">
-              PR과 <code>main</code> push에서 <span className="code-inline">npm ci → lint → typecheck →
-              test → build</span>를 실행합니다.
+              <span className="code-inline">.github/workflows/ci.yml</span>을 작성해 두었지만 Pickle
+              GitHub App에 <code>workflows</code> 권한이 없어 이 PR에는 포함되지 못했습니다. 그래서
+              Actions 실행은 <strong>0건</strong>입니다.
             </p>
-            <p className="card-meta">실제 워크플로 실행 결과는 PR 본문의 Actions 링크로 확인합니다.</p>
+            <p className="card-meta">
+              지금까지의 lint·typecheck·test·build 결과는 Node 24.24.0 로컬 실행 증거이며, CI 통과로
+              표시하지 않습니다.
+            </p>
           </article>
         </div>
       </section>
@@ -97,13 +102,14 @@ export function HomePage() {
         <article className="card">
           <div className="card-head">
             <h2 className="card-title">지금 실제로 되는 것</h2>
-            <span className="badge badge--ok">검증됨</span>
+            <span className="badge badge--ok">로컬 검증</span>
           </div>
           <ul className="list">
             <li>정적 SPA 빌드와 3개 라우트(/, /login, /agent) 렌더</li>
             <li>환경변수 미설정 시 흰 화면 대신 설정 안내 표시</li>
             <li>업무 상태 머신(§5.1) UI 미러와 단위 테스트</li>
-            <li>AI 워커 결과 양식의 브라우저 임시 저장</li>
+            <li>AI 워커 결과 양식의 계정·업무별 브라우저 임시 저장</li>
+            <li>공개 키 자리·비밀키 패턴 차단(런타임 + 빌드 전 검사)</li>
           </ul>
         </article>
 
@@ -127,8 +133,9 @@ export function HomePage() {
         </h2>
         <ol className="steps">
           <li>
-            P0 게이트: 실제 앱 1개로 최소 왕복 성공, 나머지 앱은 미검증으로 기록
-            (docs/APP_CAPABILITY_MATRIX.md).
+            (P0 게이트 선행) 후속 P0 smoke PR에서 최소 Auth와 권한 제한된 테스트 task의 claim·submit·DB
+            저장을 먼저 구현하고, 그 다음 실제 앱 1개로 최소 왕복을 확인합니다
+            (docs/APP_CAPABILITY_MATRIX.md). 이 PR은 스캐폴딩만 담당합니다.
           </li>
           <li>P1: <span className="code-inline">entities · tasks · knowledge · reports · events ·
             policies</span> 마이그레이션과 RLS·RPC 계약.</li>

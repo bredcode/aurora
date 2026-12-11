@@ -1,43 +1,38 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
+import {
+  ANONYMOUS_USER_ID,
+  COMPLETION_OPTIONS,
+  EMPTY_RESULT_DRAFT,
+  UNASSIGNED_TASK_ID,
+  clearDraft,
+  loadDraft,
+  saveDraft,
+  type Completion,
+  type DraftIdentity,
+  type DraftLoadStatus,
+  type ResultDraft,
+} from './draftStorage'
 
-const DRAFT_KEY = 'aurora.agent.result-draft.v1'
-
-export const COMPLETION_OPTIONS = [
-  { value: 'complete', label: '완료 (complete)' },
-  { value: 'partial', label: '부분 결과 (partial)' },
-  { value: 'no_change', label: '변화 없음 (no_change)' },
-  { value: 'failed', label: '실패 (failed)' },
-] as const
-
-type Completion = (typeof COMPLETION_OPTIONS)[number]['value']
-
-interface ResultDraft {
-  title: string
-  body: string
-  sourceUrl: string
-  observedAt: string
-  unknowns: string
-  completion: Completion
+export interface AgentPageProps {
+  /** Account scope for the local draft. P2 passes the agent binding's owner. */
+  userId?: string
+  /** Task scope for the local draft. P2 passes the claimed task id. */
+  taskId?: string
 }
 
-const EMPTY_DRAFT: ResultDraft = {
-  title: '',
-  body: '',
-  sourceUrl: '',
-  observedAt: '',
-  unknowns: '',
-  completion: 'complete',
-}
+const EMPTY_MESSAGE = '아직 저장된 임시 결과가 없습니다.'
 
-function loadDraft(): ResultDraft {
-  try {
-    const raw = window.localStorage.getItem(DRAFT_KEY)
-    if (!raw) return EMPTY_DRAFT
-    const parsed = JSON.parse(raw) as Partial<ResultDraft>
-    return { ...EMPTY_DRAFT, ...parsed, completion: (parsed.completion as Completion) ?? 'complete' }
-  } catch {
-    return EMPTY_DRAFT
+function messageForStatus(status: DraftLoadStatus): string {
+  switch (status) {
+    case 'loaded':
+      return '이 계정·업무 범위에 저장된 임시 결과를 불러왔습니다(서버 제출 아님).'
+    case 'corrupted':
+      return '저장된 임시 결과가 손상되어 비웠습니다. 내용을 다시 입력해 주세요.'
+    case 'unavailable':
+      return '브라우저 저장소를 쓸 수 없습니다. 내용을 복사해 두세요.'
+    default:
+      return EMPTY_MESSAGE
   }
 }
 
@@ -49,14 +44,20 @@ function loadDraft(): ResultDraft {
  * P2. The result form itself works locally so a low-capability app can be
  * rehearsed without pretending a submission happened.
  */
-export function AgentPage() {
-  const [draft, setDraft] = useState<ResultDraft>(EMPTY_DRAFT)
-  const [message, setMessage] = useState('아직 저장된 임시 결과가 없습니다.')
+export function AgentPage({
+  userId = ANONYMOUS_USER_ID,
+  taskId = UNASSIGNED_TASK_ID,
+}: AgentPageProps = {}) {
+  const identity = useMemo<DraftIdentity>(() => ({ userId, taskId }), [userId, taskId])
+  const [draft, setDraft] = useState<ResultDraft>(EMPTY_RESULT_DRAFT)
+  const [message, setMessage] = useState(EMPTY_MESSAGE)
   const [requestText, setRequestText] = useState('')
 
   useEffect(() => {
-    setDraft(loadDraft())
-  }, [])
+    const result = loadDraft(identity)
+    setDraft(result.draft)
+    setMessage(messageForStatus(result.status))
+  }, [identity])
 
   function update<K extends keyof ResultDraft>(key: K, value: ResultDraft[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }))
@@ -64,23 +65,18 @@ export function AgentPage() {
 
   function handleSaveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    try {
-      window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
-      setMessage('이 브라우저에 임시 저장했습니다. 서버 제출은 아닙니다(P2에서 연결).')
-    } catch {
+    if (saveDraft(identity, draft) === 'saved') {
+      setMessage('이 계정·업무 범위에 브라우저 임시 저장했습니다. 서버 제출은 아닙니다(P2에서 연결).')
+    } else {
       setMessage('브라우저 저장소를 쓸 수 없습니다. 내용을 복사해 두세요.')
     }
   }
 
   function handleEndSession() {
-    try {
-      window.localStorage.removeItem(DRAFT_KEY)
-    } catch {
-      // ignore storage failures — ending the session is still valid locally
-    }
-    setDraft(EMPTY_DRAFT)
+    clearDraft(identity)
+    setDraft(EMPTY_RESULT_DRAFT)
     setRequestText('')
-    setMessage('세션을 종료했습니다(로컬). 서버 임대 해제는 P2 RPC에서 처리합니다.')
+    setMessage('이 계정·업무의 로컬 임시 결과를 지웠습니다(로컬). 서버 임대 해제는 P2 RPC에서 처리합니다.')
   }
 
   const noServer = 'P0에는 서버 RPC가 없어 비활성 상태입니다. v1_claim_task · v1_submit_result는 P2에서 연결합니다.'
@@ -166,6 +162,12 @@ export function AgentPage() {
           </h2>
           <span className="badge badge--warn">로컬 전용</span>
         </div>
+        <p className="card-meta">
+          임시 저장 범위: 계정 <span className="code-inline">{identity.userId || ANONYMOUS_USER_ID}</span> · 업무{' '}
+          <span className="code-inline">{identity.taskId || UNASSIGNED_TASK_ID}</span> (키{' '}
+          <span className="code-inline">aurora:draft:*</span>). 다른 계정·업무의 임시 결과와 섞이지 않으며
+          로그아웃 시 지웁니다.
+        </p>
 
         <form className="form" onSubmit={handleSaveDraft} noValidate>
           <div className="field">
@@ -340,8 +342,8 @@ export function AgentPage() {
             세션 종료
           </h2>
           <p className="card-text">
-            이 브라우저의 임시 결과를 지우고 화면을 비웁니다. 서버 임대 해제와 종료 event 기록은 P2에서
-            추가됩니다.
+            이 계정·업무의 로컬 임시 결과를 지우고 화면을 비웁니다. 로그아웃할 때도 같은 범위의 임시 결과를
+            정리합니다. 서버 임대 해제와 종료 event 기록은 P2에서 추가됩니다.
           </p>
           <div className="btn-row">
             <button type="button" className="btn" onClick={handleEndSession}>

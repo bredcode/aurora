@@ -11,13 +11,13 @@
 | Supabase | ref `qhfkxytjtckkhchelwjl`, 서울 리전, Free |
 | 프론트 공개 설정 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
 | 비밀 보관 | Supabase Dashboard / 승인된 CI secret — **저장소·채팅 금지** |
-| 로컬 Node | 20.18.1 |
+| 로컬 Node | 24.24.0 (LTS Krypton) |
 
 ## 1. 로컬 개발이 안 될 때
 
 | 증상 | 확인 | 조치 |
 |---|---|---|
-| `npm ci` 실패 | Node 버전 | `nvm use` (20.18.1), `node -v` |
+| `npm ci` 실패 | Node 버전 | `nvm use` (24.24.0), `node -v` |
 | 흰 화면 | DevTools console | `.env`의 두 공개 값 확인. 값이 없으면 앱은 안내 화면을 보여야 정상 |
 | 로그인 버튼 비활성 | `/login` 안내문 | “공개 설정 미입력”이면 `.env` 채우고 서버 재시작 |
 | 테스트가 `getaddrinfo ENOTFOUND localhost` | `/etc/hosts` 없는 컨테이너 | `vite.config.ts`의 `server.host`가 `127.0.0.1`인지 확인 |
@@ -92,6 +92,8 @@ receipt 없이 앱이 종료되면 **재실행 금지** → 읽기 전용 확인
 - 목표(보장 아님): RPO 24시간, RTO 4시간(가능한 경우).
 
 ## 9. CI 실패
+
+> 현재 CI는 저장소에 포함되지 않았습니다(Pickle GitHub App `workflows` 권한 대기, Actions 0건). 아래 절차는 워크플로가 추가된 뒤의 기준이며, 그 전까지 검증은 로컬 실행으로만 기록합니다.
 
 1. 실패 단계(lint/typecheck/test/build/secret-scan/spec-hash) 확인.
 2. 로컬 재현: `npm ci && npm run lint && npm run typecheck && npm run test && npm run build`.

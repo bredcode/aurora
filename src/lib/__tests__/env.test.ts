@@ -48,4 +48,45 @@ describe('resolvePublicEnv', () => {
     expect(insecure.configured).toBe(false)
     expect(insecure.issue).toBe('insecure-url')
   })
+
+  // Negative tests: a secret pasted into the public variable must never look
+  // configured, because that value would be inlined into the static bundle.
+  const secretFixtures: Array<{ name: string; key: string }> = [
+    { name: 'Supabase secret key', key: 'sb_secret_fixture_not_a_real_secret' },
+    {
+      name: 'a three-part JWT (legacy anon / service_role key)',
+      key: [
+        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
+        'eyJyb2xlIjoic2VydmljZV9yb2xlIiwiaXNzIjoic3VwYWJhc2UifQ',
+        'fixture_signature_not_real',
+      ].join('.'),
+    },
+    { name: 'a literal service_role value', key: 'service_role_fixture_value' },
+    { name: 'a pasted private key block', key: '-----BEGIN PRIVATE KEY-----fixture' },
+  ]
+
+  it.each(secretFixtures)('blocks $name in the publishable variable', ({ key }) => {
+    const env = resolvePublicEnv({
+      VITE_SUPABASE_URL: VALID_URL,
+      VITE_SUPABASE_PUBLISHABLE_KEY: key,
+    })
+    expect(env.configured).toBe(false)
+    expect(env.issue).toBe('secret-key')
+    expect(env.publishableKey).toBeNull()
+    expect(env.secretReason).toBeTruthy()
+    // The rejected value must never be echoed back into the UI state.
+    expect(JSON.stringify(env)).not.toContain(key)
+  })
+
+  it('rejects a key that is neither a secret nor a sb_publishable_ value', () => {
+    for (const key of ['anon-key-1234567890', 'pk_live_abcdefgh', 'sb_publishable_']) {
+      const env = resolvePublicEnv({
+        VITE_SUPABASE_URL: VALID_URL,
+        VITE_SUPABASE_PUBLISHABLE_KEY: key,
+      })
+      expect(env.configured).toBe(false)
+      expect(env.issue).toBe('invalid-key')
+      expect(env.publishableKey).toBeNull()
+    }
+  })
 })

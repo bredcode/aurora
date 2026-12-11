@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { ENV_ISSUE_MESSAGE, resolvePublicEnv } from '../../lib/env'
 import { getSupabaseClient } from '../../lib/supabase'
+import { ANONYMOUS_USER_ID, clearDraftsForUser } from '../agent/draftStorage'
 
 function mapAuthError(message: string): string {
   const m = message.toLowerCase()
@@ -14,6 +15,14 @@ function mapAuthError(message: string): string {
     return '네트워크 또는 Supabase 주소를 확인할 수 없습니다.'
   }
   return '로그인하지 못했습니다. 설정과 계정을 확인하세요.'
+}
+
+function mapSignOutError(message: string): string {
+  const m = message.toLowerCase()
+  if (m.includes('failed to fetch') || m.includes('network')) {
+    return '네트워크 때문에 로그아웃하지 못했습니다. 연결을 확인하고 다시 시도하세요.'
+  }
+  return '로그아웃하지 못했습니다. 세션이 그대로 남아 있으니 다시 시도하세요.'
 }
 
 /**
@@ -40,8 +49,17 @@ export function LoginPage() {
       .catch(() => {
         if (active) setError('세션을 읽지 못했습니다. 새로고침 후 다시 시도하세요.')
       })
+
+    // Session expiry and a sign-out in another tab must reach this page too.
+    const { data: subscription } = client.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return
+      setSession(nextSession)
+      if (nextSession === null) setPassword('')
+    })
+
     return () => {
       active = false
+      subscription.subscription.unsubscribe()
     }
   }, [env])
 
@@ -67,13 +85,24 @@ export function LoginPage() {
   }
 
   async function handleSignOut() {
+    if (!env.configured) return
+    const userId = session?.user.id ?? ANONYMOUS_USER_ID
     setBusy(true)
     setError(null)
     try {
-      await getSupabaseClient(env).auth.signOut()
+      const client = getSupabaseClient(env)
+      const { error: signOutError } = await client.auth.signOut()
+      if (signOutError) {
+        // The session may still be alive: keep the card and say so instead of
+        // pretending the user is logged out.
+        setError(mapSignOutError(signOutError.message))
+        return
+      }
+      // Local drafts belong to the account that just left this browser.
+      clearDraftsForUser(userId)
       setSession(null)
     } catch {
-      setError('로그아웃 요청을 보내지 못했습니다.')
+      setError('로그아웃 요청을 보내지 못했습니다. 네트워크와 Supabase 설정을 확인하세요.')
     } finally {
       setBusy(false)
     }

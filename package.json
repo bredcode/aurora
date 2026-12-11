@@ -5,11 +5,12 @@
   "type": "module",
   "description": "AURORA — Personal AI OS (Intelligence in motion). Static operations center for a pull-based AI workforce.",
   "engines": {
-    "node": ">=20.18.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
     "dev": "vite",
     "build": "npm run typecheck && vite build",
+    "scan:dist": "node scripts/check-dist-secrets.mjs dist",
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit --pretty false",

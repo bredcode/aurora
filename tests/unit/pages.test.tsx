@@ -1,12 +1,26 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { HomePage } from '../../src/features/home/HomePage'
 import { AgentPage } from '../../src/features/agent/AgentPage'
 import { LoginPage } from '../../src/features/auth/LoginPage'
+import { draftKey, saveDraft, type ResultDraft } from '../../src/features/agent/draftStorage'
+
+const OTHER_DRAFT: ResultDraft = {
+  title: '다른 계정의 초안',
+  body: '이 값이 보이면 격리가 깨진 것입니다',
+  sourceUrl: '',
+  observedAt: '',
+  unknowns: '',
+  completion: 'complete',
+}
 
 describe('P0 pages', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
   it('home states what does not work yet instead of claiming a live system', () => {
     render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -16,6 +30,17 @@ describe('P0 pages', () => {
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
     expect(screen.getByText('아직 안 되는 것')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'AI 워커 화면 열기' })).toHaveAttribute('href', '/agent')
+  })
+
+  it('home reports CI as not configured instead of green', () => {
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <HomePage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('미구성 (workflows 권한 대기)')).toBeInTheDocument()
+    expect(screen.queryByText('구성됨')).not.toBeInTheDocument()
+    expect(screen.getByText(/Actions 실행은/)).toBeInTheDocument()
   })
 
   it('agent page labels every field and keeps server actions disabled in P0', () => {
@@ -42,9 +67,21 @@ describe('P0 pages', () => {
     expect(save).toBeEnabled()
 
     await user.click(save)
-    const stored = window.localStorage.getItem('aurora.agent.result-draft.v1')
+    const stored = window.localStorage.getItem(draftKey({ userId: 'anonymous', taskId: 'unassigned' }))
     expect(stored).toContain('공식 무료 정책 확인 2건')
-    expect(screen.getByRole('status')).toHaveTextContent('이 브라우저에 임시 저장했습니다')
+    expect(screen.getByRole('status')).toHaveTextContent('브라우저 임시 저장했습니다')
+  })
+
+  it('agent draft is scoped to the account and task, not shared by the origin', async () => {
+    saveDraft({ userId: 'user-b', taskId: 'task-1' }, OTHER_DRAFT)
+
+    const { unmount } = render(<AgentPage userId="user-a" taskId="task-1" />)
+    expect(screen.getByLabelText(/결과 제목/)).toHaveValue('')
+    expect(screen.getByRole('status')).toHaveTextContent('아직 저장된 임시 결과가 없습니다')
+    unmount()
+
+    render(<AgentPage userId="user-b" taskId="task-1" />)
+    expect(await screen.findByDisplayValue('다른 계정의 초안')).toBeInTheDocument()
   })
 
   it('login explains the disabled state when public Supabase config is absent', () => {
