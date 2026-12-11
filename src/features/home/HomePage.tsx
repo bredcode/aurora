@@ -2,9 +2,9 @@ import { Link } from 'react-router-dom'
 import { resolvePublicEnv } from '../../lib/env'
 
 /**
- * P0 home: honest status of the bootstrap. Nothing here claims a working
- * external-app round trip or a live database — those are P0 gates that are
- * still open (docs/TRACEABILITY.md).
+ * Home status board. Every claim here is either a repository fact or has an
+ * evidence line next to it. The PR that adds a feature is not the same thing as
+ * a verified external round trip (AGENTS.md §3), so the two are listed apart.
  */
 export function HomePage() {
   const env = resolvePublicEnv()
@@ -12,16 +12,17 @@ export function HomePage() {
   return (
     <>
       <section className="page-head" aria-labelledby="home-title">
-        <p className="page-eyebrow">AURORA · P0 부트스트랩</p>
+        <p className="page-eyebrow">AURORA · P1 DB·RLS·RPC + P0 실연결</p>
         <h1 id="home-title" className="page-title">
           사람은 목표만 말하고,
           <br />
           에이전트가 가져가 일합니다.
         </h1>
         <p className="page-lead">
-          Personal AI OS의 운영센터입니다. 이 화면은 저장소·문서·앱이 자리 잡았는지를 보여 주는 P0
-          상태판이며, 실제 외부 AI 앱 왕복과 데이터베이스 마이그레이션은 아직 검증 전입니다. 이 PR은
-          스캐폴딩 한정이고 CI는 저장소에 포함되지 못해, P0 완료나 제품 동작 완료를 뜻하지 않습니다.
+          Personal AI OS의 운영센터입니다. 이번 단계에서 6개 업무 테이블·RLS·v1 RPC를 마이그레이션으로
+          정의하고 <span className="code-inline">/login</span>과 <span className="code-inline">/agent</span>
+          를 실제 서버 호출에 연결했습니다. 다만 실제 Supabase 프로젝트에는 아직 SQL을 적용하지 않았고,
+          외부 AI 앱 1개의 예약→접속→claim→submit 왕복도 아직 실측 전입니다.
         </p>
         <div className="btn-row">
           <Link className="btn btn--primary" to="/agent">
@@ -44,10 +45,11 @@ export function HomePage() {
               <span className="badge badge--ok">준비됨</span>
             </div>
             <p className="card-text">
-              <span className="code-inline">bredcode/aurora</span> (Private). <code>main</code>은 초기
-              README만 두고, P0 구조·문서·앱·CI는 이 PR 브랜치에서 검토합니다.
+              <span className="code-inline">bredcode/aurora</span> (Private). PR #1(P0 부트스트랩)은{' '}
+              <code>main</code>에 머지되었고, 이번 PR은 <code>feat/p1-db-and-p0-smoke</code>에서 P1
+              스키마·RPC와 화면 실연결을 올립니다.
             </p>
-            <p className="card-meta">MASTER_SPEC.md 원문 그대로 포함 · sha256 8900b0a8…</p>
+            <p className="card-meta">MASTER_SPEC.md 원문 그대로 포함 · CI 해시 검사 통과</p>
           </article>
 
           <article className="card">
@@ -58,12 +60,13 @@ export function HomePage() {
               </span>
             </div>
             <p className="card-text">
-              무료 프로젝트 1개(서울)를 씁니다. 프론트에는 URL과 publishable key만 두고,
-              service_role·DB 비밀번호는 저장소에 넣지 않습니다.
+              무료 프로젝트 1개(서울, ref <span className="code-inline">qhfkxytjtckkhchelwjl</span>)를
+              씁니다. 마이그레이션은 <span className="code-inline">supabase/migrations/</span>에 있고,
+              적용은 검토·승인 뒤 사용자가 수행합니다(에이전트는 적용하지 않습니다).
             </p>
             <p className="card-meta">
               {env.configured
-                ? '이 브라우저에서 공개 키를 읽었습니다. 로그인·RPC 실동작은 P1~P2에서 검증합니다.'
+                ? '이 브라우저에서 공개 키를 읽었습니다. 실제 로그인·RPC 결과는 /login·/agent에 그대로 표시됩니다.'
                 : '.env에 VITE_SUPABASE_URL · VITE_SUPABASE_PUBLISHABLE_KEY를 넣으면 로그인이 열립니다.'}
             </p>
           </article>
@@ -83,16 +86,16 @@ export function HomePage() {
           <article className="card">
             <div className="card-head">
               <h3 className="card-title">CI</h3>
-              <span className="badge badge--warn">미구성 (workflows 권한 대기)</span>
+              <span className="badge badge--ok">구성됨</span>
             </div>
             <p className="card-text">
-              <span className="code-inline">.github/workflows/ci.yml</span>을 작성해 두었지만 Pickle
-              GitHub App에 <code>workflows</code> 권한이 없어 이 PR에는 포함되지 못했습니다. 그래서
-              Actions 실행은 <strong>0건</strong>입니다.
+              <span className="code-inline">.github/workflows/ci.yml</span>이 <code>main</code>에
+              포함되어 PR과 <code>main</code> push에서 lint · typecheck · test · build · 비밀 스캔 ·
+              스펙 해시 검사를 실행합니다.
             </p>
             <p className="card-meta">
-              지금까지의 lint·typecheck·test·build 결과는 Node 24.24.0 로컬 실행 증거이며, CI 통과로
-              표시하지 않습니다.
+              증거: <code>main</code> push 실행 48747884471 성공(2026-12-11 08:46Z). 이 PR의 실행
+              결과는 PR 화면의 Actions에서 확인합니다.
             </p>
           </article>
         </div>
@@ -102,13 +105,20 @@ export function HomePage() {
         <article className="card">
           <div className="card-head">
             <h2 className="card-title">지금 실제로 되는 것</h2>
-            <span className="badge badge--ok">로컬 검증</span>
+            <span className="badge badge--ok">코드·테스트</span>
           </div>
           <ul className="list">
             <li>정적 SPA 빌드와 3개 라우트(/, /login, /agent) 렌더</li>
-            <li>환경변수 미설정 시 흰 화면 대신 설정 안내 표시</li>
-            <li>업무 상태 머신(§5.1) UI 미러와 단위 테스트</li>
-            <li>AI 워커 결과 양식의 계정·업무별 브라우저 임시 저장</li>
+            <li>Supabase Auth 실제 로그인·로그아웃·세션 구독과 v1_whoami 엔티티/역할 표시</li>
+            <li>
+              <span className="code-inline">/agent</span>에서 v1_list_agent_tasks 목록 · v1_claim_task
+              원자적 가져오기 · v1_submit_task_result 제출 호출
+            </li>
+            <li>
+              6개 테이블·RLS·RPC 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용해 권한·상태 전이·
+              이벤트를 검증하는 INTEGRATION 테스트
+            </li>
+            <li>환경변수 미설정·미로그인·마이그레이션 미적용 시 사유를 표시하고 버튼 비활성</li>
             <li>공개 키 자리·비밀키 패턴 차단(런타임 + 빌드 전 검사)</li>
           </ul>
         </article>
@@ -119,9 +129,10 @@ export function HomePage() {
             <span className="badge badge--warn">미검증</span>
           </div>
           <ul className="list">
-            <li>실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복</li>
-            <li>6개 업무 테이블 마이그레이션·RLS·RPC (P1·P2)</li>
-            <li>에이전트 실행 신원과 임대 발급 (P2)</li>
+            <li>실제 Supabase 프로젝트에 마이그레이션 적용(승인 전 — 에이전트가 적용하지 않음)</li>
+            <li>실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복(REAL-APP)</li>
+            <li>에이전트 전용 Auth 계정·실행 바인딩 분리(현재는 entity role로 구분)</li>
+            <li>임대 하트비트·체크포인트·만료 회수 Cron, 멱등 request_id</li>
             <li>운영 배포·백업·복원 (P7)</li>
           </ul>
         </article>
@@ -133,14 +144,22 @@ export function HomePage() {
         </h2>
         <ol className="steps">
           <li>
-            (P0 게이트 선행) 후속 P0 smoke PR에서 최소 Auth와 권한 제한된 테스트 task의 claim·submit·DB
-            저장을 먼저 구현하고, 그 다음 실제 앱 1개로 최소 왕복을 확인합니다
-            (docs/APP_CAPABILITY_MATRIX.md). 이 PR은 스캐폴딩만 담당합니다.
+            이 PR 검토·머지 후 승인된 사람이 Supabase SQL Editor에서{' '}
+            <span className="code-inline">supabase/migrations</span>를 순서대로 적용하고, 관리자 Auth
+            계정에 entities 행을 연결합니다(docs/RUNBOOK.md).
           </li>
-          <li>P1: <span className="code-inline">entities · tasks · knowledge · reports · events ·
-            policies</span> 마이그레이션과 RLS·RPC 계약.</li>
-          <li>P2: 원자적 선점 <span className="code-inline">v1_claim_task</span>·임대·멱등·복구.</li>
-          <li>P3: /agent를 실제 RPC에 연결하고 앱별 예약 실측.</li>
+          <li>
+            P0 smoke 마감: 같은 화면에서 admin이 테스트 업무를 만들고 claim·submit 1건을 실제 DB에
+            저장합니다(INTEGRATION→PRODUCTION 증거).
+          </li>
+          <li>
+            실제 앱 1개로 예약→접속→claim→submit 왕복과 2회차 연속 실행을 실측하고{' '}
+            <span className="code-inline">docs/APP_CAPABILITY_MATRIX.md</span>에 기록합니다.
+          </li>
+          <li>
+            P2: 임대 하트비트·만료 회수·멱등·quota group 동시 실행 제한과 상태 전이 전체 표를 서버에
+            강제합니다.
+          </li>
         </ol>
         <p className="card-meta">
           남은 결정과 근거는 <span className="code-inline">docs/DECISIONS.md</span>, 단계별 매핑은{' '}

@@ -461,6 +461,47 @@ a {
   font-size: 0.94rem;
 }
 
+/* Task queue on /agent: a radio per task so a keyboard-only app can pick one. */
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.task-row {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: var(--space-3);
+  background: var(--bg-subtle);
+}
+
+.task-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.task-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-meta {
+  margin: var(--space-1) 0 0;
+  padding-left: 1.6rem;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
 .steps {
   counter-reset: step;
   list-style: none;

@@ -1,6 +1,8 @@
 # RUNBOOK — 운영·장애·복구 절차
 
-대상: AURORA 운영센터. P0 시점에는 **정적 SPA만** 있고 서버 RPC·스케줄러는 없습니다. 아래 절차 중 “미구현”으로 표시된 것은 지금 실행할 수 없으며, 해당 단계에서 실제 검증 후 이 문서를 갱신합니다.
+대상: AURORA 운영센터. 2026-12-11 기준 **정적 SPA + 마이그레이션·RPC 코드**가 있고, 마이그레이션은
+아직 실제 프로젝트에 적용되지 않았습니다. 스케줄러(Cron)는 없습니다. 아래 절차 중 “미구현”으로 표시된
+것은 지금 실행할 수 없으며, 해당 단계에서 실제 검증 후 이 문서를 갱신합니다.
 
 ## 0. 기본 정보
 
@@ -26,12 +28,36 @@
 ## 2. 배포 (Cloudflare Pages, 미실행)
 
 1. Cloudflare Pages에서 Git 저장소 연결(사용자 승인 필요).
-2. Build command `npm run build`, Output `dist`, Node `20.18.1`.
+2. Build command `npm run build`, Output `dist`, Node `24.24.0`.
 3. 환경변수는 **공개 값 2개만** 등록. secret 값 등록 금지.
 4. 배포 후 확인: `/`, `/login`, `/agent` 직접 새로고침 → 200 + 앱 렌더.
 5. 실패 시: 직전 배포로 롤백(Cloudflare Deployments → 이전 배포 Promote).
 
 GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비공개 저장소 Pages 지원을 먼저 확인하고, 딥링크 fallback(`404.html`)을 추가해야 합니다.
+
+## 2-1. P1 마이그레이션 적용 (승인 후 1회)
+
+에이전트는 운영 DB에 적용하지 않습니다(AGENTS.md §2). 승인받은 사람이 Supabase Dashboard →
+SQL Editor에서 수행합니다.
+
+1. 사전: 현재 스키마·행 수 기록. `select count(*) from information_schema.tables where table_schema = 'app_private';` → 0 이어야 신규 적용.
+2. `supabase/migrations/20261211120000_p1_core_schema.sql` 전체 실행 → 오류 없음.
+3. `supabase/migrations/20261211120100_p1_rpc_smoke.sql` 전체 실행 → 오류 없음.
+4. 확인:
+   ```sql
+   select relname, relrowsecurity from pg_class
+    where relnamespace = 'app_private'::regnamespace and relkind = 'r' order by 1; -- 6행, 모두 true
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1; -- 5개
+   ```
+5. 관리자 Auth 계정을 만든 뒤 `supabase/seed/0001_admin_entity.sql.example`의 `<ADMIN_EMAIL>`을
+   실제 값으로 바꿔 실행(1회).
+6. `/login` 로그인 → “연결된 엔티티 … (admin)” 표시, `/agent`에서 “P0 smoke 테스트 업무” 폼 표시 확인.
+7. 실패 시: 먼저 오류 문장과 `information_schema` 상태를 기록하고, 부분 적용 상태로 재실행하지 않는다.
+   되돌림은 `drop schema app_private cascade;`(모든 업무 데이터 삭제)이며 실행 전 백업이 필요하다.
+
+적용 후 `/agent`에서 admin으로 테스트 업무 생성 → 가져오기 → 제출 1건을 수행하고, `app_private.tasks`·
+`reports`·`events` 행과 `v1_whoami` 응답을 증거로 남깁니다(P0 smoke).
 
 ## 3. 비밀 유출 의심
 

@@ -3,7 +3,8 @@
 > Intelligence in motion.
 
 사람이 목표를 입력하면 가용한 AI 에이전트가 정해진 실행 기회에 업무를 **가져가(pull)** 분해·수행·검증·보고하는 운영센터입니다.
-이 저장소는 그 운영센터의 **P0 부트스트랩**(저장소·문서·정적 앱·CI)이며, 데이터베이스·RPC·실제 앱 왕복은 아직 구현·검증 전입니다.
+이 저장소는 그 운영센터의 **P1 DB·RLS·RPC + P0 화면 실연결** 단계입니다. 마이그레이션과 `/login`·`/agent`
+호출은 구현·검증(UNIT·INTEGRATION) 완료했지만, **실제 Supabase 프로젝트 적용과 실제 외부 AI 앱 왕복은 아직 전입니다**.
 
 | 항목 | 값 |
 |---|---|
@@ -15,26 +16,27 @@
 | Node | 24 LTS (Krypton) `24.24.0` (`.nvmrc`) |
 | 최상위 계약 | [`MASTER_SPEC.md`](./MASTER_SPEC.md) — 원문 그대로, 수정은 사용자 승인 |
 
-## 지금 상태 (P0)
+## 지금 상태
 
 정직하게 구분합니다.
 
 **되는 것**
 
 - `npm run dev` / `build`로 정적 SPA 빌드, 라우트 `/` · `/login` · `/agent`
-- 환경변수가 없을 때 흰 화면 대신 설정 안내 표시
-- 업무 상태 머신(MASTER_SPEC §5.1)의 UI 미러 + 단위 테스트
-- AI 워커 결과 양식의 계정·업무별 브라우저 임시 저장(localStorage)
-- 로컬에서 lint → typecheck → test → build (Node 24.24.0)
+- Supabase Auth 실제 로그인·로그아웃·세션 구독과 `v1_whoami` 엔티티·역할 표시
+- `/agent`에서 `v1_list_agent_tasks` 목록 → `v1_claim_task` 가져오기 → `v1_submit_task_result` 제출
+- 6개 테이블·RLS·RPC 마이그레이션과 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트
+- 환경변수 미설정·미로그인·마이그레이션 미적용 시 흰 화면 대신 사유 표시 + 버튼 비활성
+- CI가 저장소 포함되어 PR·main push에서 lint → typecheck → test → build → 비밀 스캔 실행(`main` run `48747884471` 성공)
+- 로컬에서 lint → typecheck → test(UNIT 77 + INTEGRATION 19) → build (Node 24.24.0)
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **CI 자동 실행 없음** — `.github/workflows/ci.yml`은 작성해 두었지만 Pickle GitHub App에 `workflows` 권한이 없어 저장소에 포함되지 못했습니다. Actions 실행 0건, 그래서 CI 통과로 표시하지 않습니다.
+- **실제 Supabase 프로젝트에 마이그레이션 미적용** — 적용은 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`)
 - 실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복 (P0 게이트, 미완료)
-- 6개 업무 테이블 마이그레이션·RLS·RPC (P1·P2)
-- 에이전트 실행 신원·임대 발급·멱등 제출 (P2)
+- 에이전트 전용 Auth 계정·실행 바인딩 분리, 임대 하트비트·만료 회수·멱등 제출 (P2)
 - 운영 배포·백업·복원 (P7)
-- E2E 자동화 (`npm run test:e2e`는 현재 의도적으로 실패합니다 — P1에서 Playwright)
+- E2E 자동화 (`npm run test:e2e`는 현재 의도적으로 실패합니다 — P3)
 
 ## 시작하기
 
@@ -68,11 +70,11 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_<publishable-key>
 | `npm run dev` | 로컬 개발 서버 (127.0.0.1:5173) |
 | `npm run lint` | ESLint 9 flat config |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm run test` | Vitest + jsdom + Testing Library |
+| `npm run test` | Vitest + jsdom + Testing Library · INTEGRATION(PGlite) 포함 |
 | `npm run build` | typecheck 후 `dist/` 생성 (빌드 전 공개 env 비밀키 검사 포함) |
 | `npm run scan:dist` | `dist/`에 비밀키 패턴이 없는지 검사 (CI와 같은 스크립트) |
 | `npm run preview` | 빌드 결과 미리보기 |
-| `npm run test:e2e` | 아직 없음(P1) — 현재 실패가 정상 |
+| `npm run test:e2e` | 아직 없음(P3) — 현재 실패가 정상 |
 
 ## 구조
 
@@ -89,13 +91,18 @@ src/
   app/                    라우트·셸
   features/               home · auth · agent
   components/             공통 UI
-  lib/                    env · supabase client
+  lib/                    env · supabase client · auroraApi(v1 RPC 계층)
   domain/                 상태 머신 등 공통 규칙(UI 미러)
   styles/                 디자인 토큰·전역 스타일
-tests/unit/               페이지 단위 테스트
+supabase/
+  migrations/             P1 6개 테이블·RLS·RPC (아직 프로젝트 미적용)
+  seed/                   관리자 엔티티 1회 부트스트랩 템플릿
+  README.md               적용 순서·보안 경계
+tests/unit/               페이지·API 단위 테스트 (MOCK/UNIT)
+tests/integration/        실제 PostgreSQL(PGlite)에 마이그레이션 적용 테스트
 scripts/                  check-dist-secrets.mjs (빌드 산출물 비밀 스캔)
 public/                   favicon · _redirects
-.github/workflows/ci.yml  PR/main 검증 — 로컬 사본만, 저장소 미포함(권한 대기)
+.github/workflows/ci.yml  PR/main 검증 (사용자가 main에 추가, 에이전트는 수정하지 않음)
 ```
 
 ## 디자인

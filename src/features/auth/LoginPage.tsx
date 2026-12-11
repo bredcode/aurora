@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { ENV_ISSUE_MESSAGE, resolvePublicEnv } from '../../lib/env'
 import { getSupabaseClient } from '../../lib/supabase'
+import { auroraApi, type EntitySummary } from '../../lib/auroraApi'
 import { ANONYMOUS_USER_ID, clearDraftsForUser } from '../agent/draftStorage'
 
 function mapAuthError(message: string): string {
@@ -34,6 +35,8 @@ export function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [session, setSession] = useState<Session | null>(null)
+  const [entity, setEntity] = useState<EntitySummary | null>(null)
+  const [entityNote, setEntityNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -62,6 +65,46 @@ export function LoginPage() {
       subscription.subscription.unsubscribe()
     }
   }, [env])
+
+  // The entity (and its role) exists only on the server. Ask v1_whoami instead
+  // of guessing from the Auth user, and show the refusal reason when there is no
+  // linked entity yet.
+  useEffect(() => {
+    if (!env.configured || !session) {
+      setEntity(null)
+      setEntityNote(null)
+      return
+    }
+
+    let active = true
+    let client
+    try {
+      client = getSupabaseClient(env)
+    } catch {
+      setEntityNote('Supabase 클라이언트를 만들지 못했습니다. 공개 설정 값을 확인하세요.')
+      return
+    }
+
+    void auroraApi
+      .whoami(client)
+      .then((result) => {
+        if (!active) return
+        if (result.ok && result.data?.entity) {
+          setEntity(result.data.entity)
+          setEntityNote(null)
+        } else {
+          setEntity(null)
+          setEntityNote(`${result.message} (${result.code})`)
+        }
+      })
+      .catch(() => {
+        if (active) setEntityNote('엔티티를 확인하지 못했습니다. 잠시 후 다시 시도하세요.')
+      })
+
+    return () => {
+      active = false
+    }
+  }, [env, session])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -101,6 +144,8 @@ export function LoginPage() {
       // Local drafts belong to the account that just left this browser.
       clearDraftsForUser(userId)
       setSession(null)
+      setEntity(null)
+      setEntityNote(null)
     } catch {
       setError('로그아웃 요청을 보내지 못했습니다. 네트워크와 Supabase 설정을 확인하세요.')
     } finally {
@@ -123,12 +168,27 @@ export function LoginPage() {
           <dl className="dl">
             <dt>계정</dt>
             <dd>{session.user.email ?? session.user.id}</dd>
+            <dt>연결된 엔티티</dt>
+            <dd>{entity ? `${entity.name} (${entity.kind})` : '미확인'}</dd>
+            <dt>역할</dt>
+            <dd>{entity ? entity.role : '미확인'}</dd>
             <dt>세션 만료</dt>
             <dd>{session.expires_at ? new Date(session.expires_at * 1000).toLocaleString('ko-KR') : '미확인'}</dd>
           </dl>
-          <p className="help">
-            이 세션은 관리자 화면용입니다. 에이전트 실행 신원과는 분리합니다(P2에서 별도 바인딩).
-          </p>
+          {entityNote ? (
+            <p className="notice notice--warn" role="status">
+              {entityNote}
+              <br />
+              Auth 로그인은 되었지만 AURORA 권한이 아직 없습니다. 관리자가{' '}
+              <span className="code-inline">app_private.entities</span>에 이 계정을 연결해야 업무
+              목록·가져오기·제출이 열립니다.
+            </p>
+          ) : (
+            <p className="help">
+              역할과 엔티티는 서버(v1_whoami)가 정합니다. 화면 표시는 권한이 아니며, 실제 판단은
+              각 RPC가 다시 검증합니다.
+            </p>
+          )}
           <div className="btn-row">
             <button type="button" className="btn" onClick={handleSignOut} disabled={busy}>
               로그아웃
