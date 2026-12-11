@@ -138,6 +138,59 @@ GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비�
    `drop schema app_private cascade;`(모든 업무 데이터 삭제 — 백업 필수). P3 이전으로 되돌리면 `/agent`의
    실패 보고·바인딩 API는 `SCHEMA_NOT_DEPLOYED` 사유를 표시합니다.
 
+## 2-2c. P4 마이그레이션 적용 (승인 후 1회, P3 다음)
+
+`supabase/migrations/20261211210000_p4_planning_collab_verification.sql` 한 파일입니다. **P3이 적용된
+프로젝트에서만** 실행하세요. P4는 P3의 `lease_token`·`failed` 상태·바인딩 컬럼·`binding_claim_guard`를
+그대로 쓰고 그 위에 컬럼·상태·함수를 더합니다. 적용 중 `/agent`의 claim과 `/planning`의 목록이 잠시
+실패할 수 있으므로 트래픽이 없을 때 실행합니다.
+
+1. 사전 확인(P3이 끝났는지):
+   ```sql
+   select count(*) from app_private.tasks;      -- 기록
+   select count(*) from app_private.entities;   -- 기록
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'tasks'
+      and column_name in ('lease_token','failure_code');           -- 2행
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- P3: 16개
+   select count(*) from app_private.policies where policy_key = 'system.emergency_stop';  -- 0 (정지 없음)
+   ```
+1. SQL Editor에서 파일 전체 실행 → 오류 없음.
+1. 확인:
+   ```sql
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'tasks'
+      and column_name in ('depends_on','depth','verification_level','approval_payload_hash','effect_key','thread_id'); -- 6행
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'reports'
+      and column_name in ('thread_id','revision_of','evidence','metadata');  -- 4행
+   select column_name, data_type from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'events' and column_name = 'severity'; -- 1행
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- 29개
+   select status from app_private.tasks where status in ('waiting_dependency','waiting_approval');  -- 적용 전 0행
+   ```
+   테이블 목록은 `entities·tasks·knowledge·reports·events·policies` 6개 + RPC 장부
+   `idempotency_keys·effect_keys` 2개입니다. `effect_keys`는 사용자 업무 테이블이 아니라 effect_key
+   장부입니다.
+1. PostgREST 스키마 캐시: `notify pgrst, 'reload schema';`
+1. 연기 확인(관리자 계정, 운영 데이터 1건):
+   - `/planning`에서 “새 테스트 요청” 접수 → PLAN 업무·thread 생성 확인.
+   - 기획 에이전트 계정(`/agent`)으로 그 PLAN 업무 claim → `v1_submit_plan`은 UI가 아니라 API/폼으로
+     제출해야 합니다(현재 화면은 PLAN 등록 폼을 제공하지 않음 — 에이전트가 JSON을 보내는 경로).
+     등록 후 `/planning`에서 하위 업무·선행 관계·`waiting_dependency` 확인.
+   - 선행 업무를 claim → submit → 관리자 검수 done → 후속 업무가 자동으로 `open`이 되는지 확인
+     (`task.dependencies_met` event).
+   - 레벨 2 이상 업무는 다른 에이전트로 `v1_submit_verification(pass)` → 대상 `done`.
+   - HIGH 위험 업무는 `waiting_approval` → `/planning` 승인 → `done`, `approval.granted` event.
+   - `v1_emergency_stop('global')` 후 `/agent` claim이 `BLOCKED`, 해제 후 다시 claim 가능.
+1. 실패 시: 부분 적용 상태로 재실행하지 말고 오류 문장과 `information_schema` 상태를 기록합니다.
+   되돌림은 P4 객체/컬럼 제거 또는 전체 `drop schema app_private cascade;`(모든 업무 데이터 삭제 —
+   백업 필수). P4만 되돌려도 P3 기능은 남습니다. 정지 정책이 남아 있으면
+   `select * from app_private.policies where policy_key='system.emergency_stop' order by version desc;`로
+   확인하고, 필요하면 `v1_clear_emergency_stop`로 해제합니다.
+
 ## 2-3. 만료 임대 회수 Cron (승인 후)
 
 `v1_reclaim_expired_leases_scheduler`는 **service_role 전용**이며 end-user JWT가 없는 호출만 받습니다.
@@ -231,8 +284,20 @@ receipt 없이 앱이 종료되면 **재실행 금지** → 읽기 전용 확인
 
 ## 7. 긴급 정지
 
-- 서버 측(P2): **미구현** — `v1_emergency_stop`은 아직 없다. 현재는 관리자가 엔티티 `status='paused'`로
-  그 실행자의 claim을 막고, 진행 중 임대는 만료 회수로 정리한다.
+P4부터 `v1_emergency_stop(p_scope, p_target_id, p_reason)`이 `global`·`binding` 범위를 지원합니다. 정지
+중에는 새 claim(살아 있는 임대 재접속 제외)·승인(approve)·effect 준비가 차단되고, 반려와 해제
+(`v1_clear_emergency_stop`)는 허용됩니다. `workspace` 범위는 멤버십 레지스트리가 없어 의도적으로
+거절합니다(D-040).
+
+```sql
+select public.v1_emergency_stop('global', null, '운영 중지');
+select * from app_private.policies where policy_key = 'system.emergency_stop' order by version desc;
+select public.v1_clear_emergency_stop('원인 해소');
+```
+
+
+- 그 밖의 수동 정지: 관리자가 엔티티 `status='paused'`로 그 실행자의 claim을 막고, 진행 중 임대는 만료
+  회수로 정리한다. P4의 정지 정책은 서버 RPC가 최종 판정하며, `policies`를 직접 수정하지 않는다.
 - 외부 앱: 서버에 연결되지 않은 앱은 원격 정지가 불가능하므로 **사용자가 해당 앱에서 직접 중지**해야 한다.
 - 이미 실행된 외부 행동은 `EFFECT_UNKNOWN`/확인 필요로 남긴다. 취소 요청은 새 실행 금지일 뿐, 외부 행동을 되돌리지 않는다.
 

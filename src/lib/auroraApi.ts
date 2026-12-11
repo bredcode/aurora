@@ -37,7 +37,16 @@ export interface EntitySummary {
   status: string
 }
 
-export type TaskStatus = 'open' | 'claimed' | 'submitted' | 'done' | 'blocked' | 'cancelled'
+export type TaskStatus =
+  | 'waiting_dependency'
+  | 'waiting_approval'
+  | 'open'
+  | 'claimed'
+  | 'submitted'
+  | 'done'
+  | 'blocked'
+  | 'cancelled'
+  | 'failed'
 
 export interface TaskSummary {
   id: string
@@ -65,6 +74,23 @@ export interface TaskSummary {
   /** Last failure reported by the lease owner (§10.2). Cleared by a submit. */
   failureCode?: string | null
   failureReportedAt?: string | null
+  // P4 planning / verification fields. Optional so older answers still render.
+  objective?: string | null
+  parentTaskId?: string | null
+  rootTaskId?: string | null
+  threadId?: string | null
+  risk?: string
+  verificationLevel?: number
+  verificationRound?: number
+  requiredCapabilities?: string[]
+  dependsOn?: string[]
+  depth?: number
+  authorAgentId?: string | null
+  verificationTargetTaskId?: string | null
+  effectKey?: string | null
+  approvalRequestedAt?: string | null
+  approvalExpiresAt?: string | null
+  approvalDecision?: string | null
   /**
    * Opaque lease id, present only in claim / heartbeat / review answers. It is
    * required to report a failure and must never be rendered or copied (§6.2).
@@ -254,6 +280,159 @@ export interface BindingUpdateInput {
   confirmUserReenable?: boolean
 }
 
+export interface ThreadSummary {
+  id: string
+  title: string
+  status: string
+  workspaceId: string | null
+  createdBy: string | null
+  createdAt: string
+}
+
+export type MessageKind = 'message' | 'rebuttal' | 'correction'
+
+export interface ThreadMessage {
+  id: string
+  threadId: string
+  taskId: string | null
+  kind: MessageKind | (string & {})
+  status: string
+  summary: string
+  text: string
+  revisionOf: string | null
+  authorEntityId: string
+  authorName: string | null
+  createdAt: string
+}
+
+export interface MessageListData {
+  thread: ThreadSummary
+  messages: ThreadMessage[]
+  count: number
+}
+
+export interface SendMessageData {
+  message: ThreadMessage
+  thread: ThreadSummary
+  threadId: string
+}
+
+export interface UserInputData {
+  thread: ThreadSummary
+  message: ThreadMessage
+  task: TaskSummary
+  classification: string
+  workspaceCandidate: { id: string; name: string } | null
+}
+
+export interface PlanNodeInput {
+  key: string
+  title: string
+  kind: 'EXECUTE' | 'VERIFY' | 'SYNTHESIZE'
+  objective?: string
+  risk?: 'LOW' | 'MEDIUM' | 'HIGH' | 'BLOCKED'
+  verification_level?: number
+  depends_on?: string[]
+  verify_target?: string
+  required_capabilities?: string[]
+}
+
+export interface PlanGraphInput {
+  intent?: string
+  goal?: string
+  clarification_needed?: boolean
+  assumptions?: string[]
+  risk_flags?: string[]
+  success_criteria?: string[]
+  expected_final_output?: string
+  stop_conditions?: string[]
+  nodes: PlanNodeInput[]
+}
+
+export interface PlanAdjustment {
+  key: string
+  field: string
+  proposed: number
+  effective: number
+  reason: string | null
+}
+
+export interface SubmitPlanData {
+  planTaskId: string
+  reportId: string
+  nodes: TaskSummary[]
+  createdCount: number
+  rootTaskId: string
+  rootWorkflowTaskCount: number
+  policyAdjustments: PlanAdjustment[]
+  budget: {
+    maxChildTasks: number
+    maxDepth: number
+    maxRootWorkflowTasks: number
+    verificationRounds: number
+  }
+}
+
+export type VerificationVerdict =
+  | 'pass'
+  | 'pass_with_caveat'
+  | 'needs_revision'
+  | 'disputed'
+  | 'unverifiable'
+
+export interface SubmitVerificationData {
+  reportId: string
+  verdict: VerificationVerdict | (string & {})
+  targetTaskId: string
+  targetStatus: string
+  verificationRound: number
+  roundsLimit: number
+  independent: boolean
+  independentBinding: boolean
+  approvalRequired: boolean
+  approvalExpiresAt: string | null
+  verifyTaskStatus: string
+}
+
+export interface DecideApprovalData {
+  task: TaskSummary
+  decision: 'approve' | 'reject'
+  fromStatus: string
+  toStatus: string
+  payloadHash?: string
+}
+
+export interface PlanTaskSummary extends TaskSummary {
+  childCount: number
+  openChildCount: number
+  waitingApprovalCount: number
+}
+
+export interface PlanListData {
+  plans: PlanTaskSummary[]
+  count: number
+}
+
+export interface PlanGraphData {
+  root: TaskSummary
+  rootTaskId: string
+  tasks: TaskSummary[]
+  edges: { from: string; to: string }[]
+  approvals: TaskSummary[]
+  counts: Record<string, number>
+}
+
+export interface ApprovalSummary extends TaskSummary {
+  approvalPayloadHash: string | null
+  approvalReportId: string | null
+  latestSummary: string | null
+}
+
+export interface ApprovalListData {
+  approvals: ApprovalSummary[]
+  count: number
+}
+
 const SCHEMA_NOT_DEPLOYED_MESSAGE =
   'DB에 v1 RPC가 아직 없습니다. supabase/migrations 적용 전이면 마이그레이션을 먼저 적용해야 합니다.'
 const NETWORK_ERROR_MESSAGE = '서버에 연결하지 못했습니다. 네트워크와 Supabase 주소를 확인하세요.'
@@ -436,6 +615,114 @@ export const auroraApi = {
       p_title: title,
       p_payload: payload,
     }),
+
+  submitUserInput: (
+    client: RpcClient,
+    input: { text: string; threadId?: string | null; title?: string | null; requestId?: string | null },
+  ) =>
+    callAurora<UserInputData>(client, 'v1_submit_user_input', {
+      p_text: input.text,
+      p_thread_id: input.threadId ?? null,
+      p_title: input.title ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  sendMessage: (
+    client: RpcClient,
+    input: {
+      threadId?: string | null
+      text: string
+      parentTaskId?: string | null
+      kind?: MessageKind
+      revisionOf?: string | null
+      requestId?: string | null
+    },
+  ) =>
+    callAurora<SendMessageData>(client, 'v1_send_message', {
+      p_thread_id: input.threadId ?? null,
+      p_text: input.text,
+      p_parent_task_id: input.parentTaskId ?? null,
+      p_kind: input.kind ?? 'message',
+      p_revision_of: input.revisionOf ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  listThreadMessages: (client: RpcClient, threadId: string, limit = 50) =>
+    callAurora<MessageListData>(client, 'v1_list_thread_messages', {
+      p_thread_id: threadId,
+      p_limit: limit,
+    }),
+
+  submitPlan: (
+    client: RpcClient,
+    input: {
+      taskId: string
+      graph: PlanGraphInput
+      requestId?: string | null
+      expectedVersion?: number | null
+    },
+  ) =>
+    callAurora<SubmitPlanData>(client, 'v1_submit_plan', {
+      p_task_id: input.taskId,
+      p_task_graph: input.graph,
+      p_request_id: input.requestId ?? null,
+      p_expected_version: input.expectedVersion ?? null,
+    }),
+
+  submitVerification: (
+    client: RpcClient,
+    input: {
+      taskId: string
+      verdict: VerificationVerdict
+      summary: string
+      claims?: unknown[]
+      evidence?: unknown[]
+      targetTaskId?: string | null
+      bindingId?: string | null
+      leaseToken?: string | null
+      requestId?: string | null
+      expectedVersion?: number | null
+    },
+  ) =>
+    callAurora<SubmitVerificationData>(client, 'v1_submit_verification', {
+      p_task_id: input.taskId,
+      p_verdict: input.verdict,
+      p_summary: input.summary,
+      p_claims: input.claims ?? [],
+      p_evidence: input.evidence ?? [],
+      p_target_task_id: input.targetTaskId ?? null,
+      p_binding_id: input.bindingId ?? null,
+      p_lease_token: input.leaseToken ?? null,
+      p_request_id: input.requestId ?? null,
+      p_expected_version: input.expectedVersion ?? null,
+    }),
+
+  decideApproval: (
+    client: RpcClient,
+    input: {
+      taskId: string
+      decision: 'approve' | 'reject'
+      note?: string | null
+      payloadHash?: string | null
+      requestId?: string | null
+    },
+  ) =>
+    callAurora<DecideApprovalData>(client, 'v1_decide_approval', {
+      p_task_id: input.taskId,
+      p_decision: input.decision,
+      p_note: input.note ?? null,
+      p_payload_hash: input.payloadHash ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  listPlanTasks: (client: RpcClient, limit = 25) =>
+    callAurora<PlanListData>(client, 'v1_list_plan_tasks', { p_limit: limit }),
+
+  getPlanGraph: (client: RpcClient, rootTaskId: string) =>
+    callAurora<PlanGraphData>(client, 'v1_get_plan_graph', { p_root_task_id: rootTaskId }),
+
+  listApprovals: (client: RpcClient, limit = 25) =>
+    callAurora<ApprovalListData>(client, 'v1_list_approvals', { p_limit: limit }),
 }
 
 export { SCHEMA_NOT_DEPLOYED_MESSAGE, NETWORK_ERROR_MESSAGE }

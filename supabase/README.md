@@ -1,8 +1,9 @@
 # supabase/ — 마이그레이션과 1회 부트스트랩
 
 이 디렉터리는 AURORA의 DB 계약입니다. P1·P2 마이그레이션은 2026-12-11 운영 프로젝트에 적용되어
-admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3 마이그레이션은 아직 적용 전입니다.** 적용은 PR
-검토·승인 뒤 사용자(또는 승인받은 사람)가 수행합니다 (AGENTS.md §2).
+admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3·P4 마이그레이션은 아직 적용 전입니다.**
+P4는 P3의 컬럼·함수에 의존하므로 순서를 지켜야 합니다. 적용은 PR 검토·승인 뒤 사용자(또는
+승인받은 사람)가 수행합니다 (AGENTS.md §2).
 
 ## 구성
 
@@ -12,6 +13,7 @@ admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3 마이그�
 | `migrations/20261211120100_p1_rpc_smoke.sql` | 응답 봉투, 신원 해석, `v1_whoami`·`v1_list_agent_tasks`·`v1_claim_task`·`v1_submit_task_result`·`v1_create_smoke_task`, execute grant |
 | `migrations/20261211180000_p2_lease_idempotency.sql` | 임대·체크포인트·시도 컬럼, `idempotency_keys`, 상태 전이 트리거, `v1_heartbeat_lease`·`v1_reclaim_expired_leases`(admin)·`_scheduler`(service_role)·`v1_review_task`·`v1_cancel_task`·`v1_task_state_machine`, 한도 함수 |
 | `migrations/20261211190000_p3_worker_failure_bindings.sql` | `tasks.lease_token`·`failure_code`·`failed` 상태, `entities` 바인딩 컬럼(lifecycle·availability·agent/app/app_account·user_disabled), `v1_report_task_failure`·`v1_list_my_bindings`·`v1_list_bindings`·`v1_update_binding_state`·`v1_observe_binding_availability`, 가용성 게이트가 붙은 `v1_claim_task` |
+| `migrations/20261211210000_p4_planning_collab_verification.sql` | `tasks` 계획·의존성·검증·승인 컬럼과 `waiting_dependency`·`waiting_approval` 상태, `reports.thread_id`·`revision_of`·`evidence`, `events.severity`, `effect_keys` 장부, `v1_submit_user_input`·`v1_send_message`·`v1_list_thread_messages`·`v1_submit_plan`·`v1_submit_verification`·`v1_decide_approval`·`v1_list_plan_tasks`·`v1_get_plan_graph`·`v1_list_approvals`·`v1_emergency_stop`·`v1_clear_emergency_stop`·`v1_prepare_effect`·`v1_commit_effect_receipt`, 선행 자동 개방 트리거 |
 | `seed/0001_admin_entity.sql.example` | 관리자 Auth 계정과 entities 행을 연결하는 **1회 수동** SQL 템플릿 |
 | `seed/0002_app_bindings.sql.example` | 앱·계정·바인딩을 등록하는 **1회 수동** SQL 템플릿(placeholder 치환) |
 
@@ -25,7 +27,9 @@ admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3 마이그�
    재생성하므로 적용 중에는 `/agent`를 쓰지 않습니다. 절차·확인 쿼리는 `docs/RUNBOOK.md` 2-2
 5. (P3) `20261211190000_p3_worker_failure_bindings.sql` 전체 실행 — 컬럼 추가와 함수 재생성이 있습니다.
    절차·확인 쿼리는 `docs/RUNBOOK.md` 2-2b
-6. (선택) 앱을 등록할 때 `seed/0002_app_bindings.sql.example`의 `<PLACEHOLDER>`(agent handle·앱 이름·계정
+6. (P4) `20261211210000_p4_planning_collab_verification.sql` 전체 실행 — **P3 적용 후에만**. 새 상태·컬럼·
+   함수·트리거와 `effect_keys` 장부를 추가합니다. 절차·확인 쿼리는 `docs/RUNBOOK.md` 2-2c
+7. (선택) 앱을 등록할 때 `seed/0002_app_bindings.sql.example`의 `<PLACEHOLDER>`(agent handle·앱 이름·계정
    label·quota group)를 채워 실행. 등록 후 상태 변경은 `/apps`(admin) 또는 RPC로만 합니다
 
 마이그레이션은 한 번에 실행하도록 작성되었습니다. 중간에 실패하면 오류 지점을 먼저 확인하고,
@@ -34,9 +38,9 @@ admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3 마이그�
 
 ## 보안 경계
 
-- 업무 테이블과 `idempotency_keys`는 `app_private`에 있고 Data API에 노출되지 않습니다. `anon`·`authenticated`는
-  테이블 권한이 전혀 없으며, 접근은 `public.v1_*` RPC로만 이루어집니다(P3 후 16개, 스케줄러 함수는
-  `service_role` 전용).
+- 업무 테이블과 RPC 장부(`idempotency_keys`·`effect_keys`)는 `app_private`에 있고 Data API에 노출되지
+  않습니다. `anon`·`authenticated`는 테이블 권한이 전혀 없으며, 접근은 `public.v1_*` RPC로만
+  이루어집니다(P4 후 29개, 스케줄러 함수는 `service_role` 전용).
 - 모든 RPC는 `SECURITY DEFINER`, `search_path = public`, 스키마 한정 이름을 쓰고 호출자를
   `auth.uid()`로만 해석합니다. 클라이언트가 보낸 entity id를 신뢰하지 않습니다.
 - 신규 계정에 권한을 주려면 SQL Editor에서 entities 행을 추가합니다(앱에 권한 부여 UI는 없음).

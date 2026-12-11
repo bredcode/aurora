@@ -69,3 +69,64 @@ export const TASK_STATUS_LABEL_KO: Record<TaskStatus, string> = {
   BLOCKED: '차단',
   CANCELLED: '취소',
 }
+
+/**
+ * Operational status graph — the lowercase statuses the server actually stores
+ * and enforces (P2–P4). This is a mirror of `app_private.task_transition_allowed`
+ * and of `public.v1_task_state_machine()`; `tests/integration/migrations.test.ts`
+ * compares the two so they cannot drift apart silently.
+ *
+ * The §5.1 list above stays as the specification vocabulary (the server's queue
+ * collapses several of those states: READY→open, LEASED→claimed, RUNNING→claimed,
+ * VERIFY_PENDING→submitted, SUCCEEDED→done).
+ */
+export const OPERATIONAL_TASK_STATUSES = [
+  'waiting_dependency',
+  'waiting_approval',
+  'open',
+  'claimed',
+  'submitted',
+  'done',
+  'blocked',
+  'cancelled',
+  'failed',
+] as const
+
+export type OperationalTaskStatus = (typeof OPERATIONAL_TASK_STATUSES)[number]
+
+export const OPERATIONAL_TASK_TRANSITIONS: Record<
+  OperationalTaskStatus,
+  readonly OperationalTaskStatus[]
+> = {
+  waiting_dependency: ['open', 'blocked', 'cancelled'],
+  waiting_approval: ['done', 'open', 'blocked', 'cancelled'],
+  open: ['claimed', 'blocked', 'cancelled'],
+  claimed: ['submitted', 'open', 'blocked', 'cancelled', 'failed'],
+  submitted: ['done', 'open', 'blocked', 'cancelled', 'waiting_approval'],
+  done: [],
+  blocked: ['open', 'cancelled'],
+  cancelled: [],
+  failed: [],
+}
+
+export const OPERATIONAL_TERMINAL_STATUSES: readonly OperationalTaskStatus[] = [
+  'done',
+  'cancelled',
+  'failed',
+]
+
+export const OPERATIONAL_TASK_STATUS_LABEL_KO: Record<OperationalTaskStatus, string> = {
+  waiting_dependency: '선행 업무 대기',
+  waiting_approval: '승인 대기',
+  open: '실행 가능',
+  claimed: '선점됨',
+  submitted: '검증·검수 대기',
+  done: '완료 확인',
+  blocked: '차단',
+  cancelled: '취소',
+  failed: '실패',
+}
+
+export function isOperationalStatus(value: string): value is OperationalTaskStatus {
+  return (OPERATIONAL_TASK_STATUSES as readonly string[]).includes(value)
+}

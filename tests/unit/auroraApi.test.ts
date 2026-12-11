@@ -292,3 +292,97 @@ describe('P3 RPC call shapes', () => {
     })
   })
 })
+
+describe('auroraApi P4 planning surface', () => {
+  it('passes the planning, message, verification and approval arguments through', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: OK_ENVELOPE, error: null })
+    const client = { rpc } as unknown as RpcClient
+
+    await auroraApi.submitUserInput(client, { text: '새 주제 조사', title: '새 주제' })
+    await auroraApi.sendMessage(client, {
+      threadId: 'thread-1',
+      text: '확인 부탁합니다',
+      parentTaskId: 'task-1',
+      kind: 'message',
+    })
+    await auroraApi.listThreadMessages(client, 'thread-1', 20)
+    await auroraApi.submitPlan(client, {
+      taskId: 'plan-1',
+      graph: {
+        intent: '조사',
+        goal: '후보 5개',
+        nodes: [
+          { key: 'a', title: '조사', kind: 'EXECUTE', depends_on: [] },
+          { key: 'b', title: '검증', kind: 'VERIFY', depends_on: ['a'], verify_target: 'a' },
+        ],
+      },
+    })
+    await auroraApi.submitVerification(client, {
+      taskId: 'verify-1',
+      verdict: 'pass',
+      summary: '원문 확인',
+      claims: [{ id: 'C1', verdict: 'pass' }],
+      targetTaskId: 'work-1',
+      leaseToken: 'token-1',
+    })
+    await auroraApi.decideApproval(client, { taskId: 'work-1', decision: 'approve', note: '확인' })
+    await auroraApi.listPlanTasks(client, 10)
+    await auroraApi.getPlanGraph(client, 'plan-1')
+    await auroraApi.listApprovals(client, 10)
+
+    expect(rpc.mock.calls.map((call) => call[0])).toEqual([
+      'v1_submit_user_input',
+      'v1_send_message',
+      'v1_list_thread_messages',
+      'v1_submit_plan',
+      'v1_submit_verification',
+      'v1_decide_approval',
+      'v1_list_plan_tasks',
+      'v1_get_plan_graph',
+      'v1_list_approvals',
+    ])
+    expect(rpc.mock.calls[0][1]).toEqual({
+      p_text: '새 주제 조사',
+      p_thread_id: null,
+      p_title: '새 주제',
+      p_request_id: null,
+    })
+    expect(rpc.mock.calls[1][1]).toEqual({
+      p_thread_id: 'thread-1',
+      p_text: '확인 부탁합니다',
+      p_parent_task_id: 'task-1',
+      p_kind: 'message',
+      p_revision_of: null,
+      p_request_id: null,
+    })
+    expect(rpc.mock.calls[2][1]).toEqual({ p_thread_id: 'thread-1', p_limit: 20 })
+    expect(rpc.mock.calls[3][1]).toMatchObject({
+      p_task_id: 'plan-1',
+      p_request_id: null,
+      p_expected_version: null,
+    })
+    expect((rpc.mock.calls[3][1] as { p_task_graph: { nodes: unknown[] } }).p_task_graph.nodes).toHaveLength(2)
+    expect(rpc.mock.calls[4][1]).toEqual({
+      p_task_id: 'verify-1',
+      p_verdict: 'pass',
+      p_summary: '원문 확인',
+      p_claims: [{ id: 'C1', verdict: 'pass' }],
+      p_evidence: [],
+      p_target_task_id: 'work-1',
+      p_binding_id: null,
+      p_lease_token: 'token-1',
+      p_request_id: null,
+      p_expected_version: null,
+    })
+    expect(rpc.mock.calls[5][1]).toEqual({
+      p_task_id: 'work-1',
+      p_decision: 'approve',
+      p_note: '확인',
+      p_payload_hash: null,
+      p_request_id: null,
+    })
+    expect(rpc.mock.calls[6][1]).toEqual({ p_limit: 10 })
+    expect(rpc.mock.calls[7][1]).toEqual({ p_root_task_id: 'plan-1' })
+    expect(rpc.mock.calls[8][1]).toEqual({ p_limit: 10 })
+  })
+})

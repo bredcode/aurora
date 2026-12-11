@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  OPERATIONAL_TASK_STATUSES,
+  OPERATIONAL_TASK_TRANSITIONS,
   TASK_STATUSES,
   TASK_TRANSITIONS,
   canTransition,
+  isOperationalStatus,
   isTerminalStatus,
   type TaskStatus,
 } from '../taskStatus'
@@ -54,5 +57,37 @@ describe('task status machine (MASTER_SPEC §5.1)', () => {
       const targets = TASK_TRANSITIONS[status]
       expect(new Set(targets).size).toBe(targets.length)
     }
+  })
+})
+
+describe('operational queue statuses (server mirror, P2–P4)', () => {
+  it('defines a transition list for every status it declares', () => {
+    for (const status of OPERATIONAL_TASK_STATUSES) {
+      expect(Array.isArray(OPERATIONAL_TASK_TRANSITIONS[status])).toBe(true)
+    }
+    expect(Object.keys(OPERATIONAL_TASK_TRANSITIONS)).toHaveLength(OPERATIONAL_TASK_STATUSES.length)
+  })
+
+  it('only targets declared statuses and never repeats a target', () => {
+    for (const status of OPERATIONAL_TASK_STATUSES) {
+      const targets = OPERATIONAL_TASK_TRANSITIONS[status]
+      expect(new Set(targets).size).toBe(targets.length)
+      for (const target of targets) {
+        expect(OPERATIONAL_TASK_STATUSES).toContain(target)
+      }
+    }
+  })
+
+  it('keeps the two wait states non-claimable', () => {
+    expect(OPERATIONAL_TASK_TRANSITIONS.waiting_dependency).not.toContain('claimed')
+    expect(OPERATIONAL_TASK_TRANSITIONS.waiting_approval).not.toContain('claimed')
+    expect(OPERATIONAL_TASK_TRANSITIONS.waiting_dependency).toContain('open')
+    expect(OPERATIONAL_TASK_TRANSITIONS.waiting_approval).toContain('done')
+  })
+
+  it('recognises only declared operational statuses from a server string', () => {
+    expect(isOperationalStatus('waiting_approval')).toBe(true)
+    expect(isOperationalStatus('READY')).toBe(false)
+    expect(isOperationalStatus('')).toBe(false)
   })
 })

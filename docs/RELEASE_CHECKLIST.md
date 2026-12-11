@@ -2,9 +2,10 @@
 
 출시(정식 릴리스) 전 점검표. **체크는 증거가 있을 때만** 합니다. 각 항목 옆에 증거 위치를 적습니다.
 
-> 2026-12-11 현재: P1·P2 마이그레이션이 운영 프로젝트에 적용되어 있습니다(사용자 확인). P3(AI 워커 실패
-> 보고·바인딩 상태·/apps)가 PR #4로 올라와 있고 UNIT·MOCK 99건 · INTEGRATION 70건이 통과합니다.
-> **P3 마이그레이션은 아직 운영 DB에 적용하지 않았습니다**(승인 후 사용자 수행, RUNBOOK 2-2b).
+> 2026-12-11 현재: P1·P2 마이그레이션이 운영 프로젝트에 적용되어 있습니다(사용자 확인). PR #4(P3 AI
+> 워커)는 `main`에 머지되었고, P4(기획·협업·검증)가 이 PR로 올라와 UNIT·MOCK 114건 · INTEGRATION
+> 95건(합계 209)이 통과합니다. **P3·P4 마이그레이션은 아직 운영 DB에 적용하지 않았습니다**(P3 → P4
+> 순서, 승인 후 사용자 수행, RUNBOOK 2-2b·2-2c).
 
 ## P0 — 실제 연결 확인
 
@@ -23,7 +24,7 @@
 ## P1 — 기반·보안
 
 - [x] 6개 업무 테이블 마이그레이션(`entities`,`tasks`,`knowledge`,`reports`,`events`,`policies`) — `supabase/migrations/20261211120000_p1_core_schema.sql` (증거: INTEGRATION `relrowsecurity` 검사)
-- [x] 인덱스·제약·FK — 작업 생성 멱등(`tasks.idempotency_key` unique)은 P4(스케줄·작업 생성)에서, P2는 RPC `request_id` 멱등으로 처리
+- [x] 인덱스·제약·FK — 별도 `tasks.idempotency_key` 컬럼 대신 모든 쓰기 RPC가 `(actor, request_id)` 멱등(`idempotency_keys`)으로 중복을 막는다. P4의 요청 접수·계획·검증·승인·효과 준비도 같은 방식이며, `effect_key`만 별도 unique
 - [x] RLS enable, `app_private` 스키마, anon/authenticated 기본 execute 철회 — INTEGRATION: 직접 SELECT/RPC 호출이 `42501`
 - [x] SECURITY DEFINER 함수의 `search_path` 고정·schema-qualified — 코드 리뷰 + INTEGRATION 실행
 - [x] 다른 workspace/binding 접근 차단 테스트(T14) 일부 — 테이블 접근 차단·비소유자 제출/하트비트/검수 차단, anon·authenticated grant 경계(INTEGRATION). workspace 스코프는 P6
@@ -42,8 +43,9 @@
 - [x] 관리자 완료/재작업/차단/재개/취소 — `v1_review_task`·`v1_cancel_task` (INTEGRATION)
 - [x] P2 마이그레이션 운영 프로젝트 적용 — 2026-12-11(사용자 확인)
 - [ ] 만료 회수 Cron 등록 — RUNBOOK 2-3
-- [ ] `prepare_effect`/`commit_effect_receipt` 중복 외부 행동 방지 (P4 효과 계약)
-- [ ] 긴급 정지(`v1_emergency_stop`)
+- [x] `v1_prepare_effect`/`v1_commit_effect_receipt` 중복 외부 행동 방지 — effect_key 재생·충돌·선점, 영수증 (INTEGRATION)
+- [x] 긴급 정지(`v1_emergency_stop`/`v1_clear_emergency_stop`) — global·binding, claim/승인/효과 준비 차단 (INTEGRATION)
+- [ ] effect_key를 실제 외부 실행(게시·응모·DM)과 연결하고 영수증 대조 — P7/P8 실행 경로
 - [ ] T01~T08, T10, T17, T18 통과 — T02·T03·T04(임대·멱등·회수)는 INTEGRATION으로 확인, T01(11개 동시·100 모의) 부하·T05·T06·T07·T08·T17·T18은 미실행
 
 ## P3 — AI 워커 UI·연결
@@ -61,11 +63,17 @@
 
 ## P4 — 기획·협업·검증
 
-- [ ] 자유 텍스트 → PLAN → DAG → 실행 → 검증 → SYNTHESIZE
-- [ ] 순환·깊이·예산 초과 시 원자적 실패(T10)
-- [ ] 검증자 분리(작성자≠검증자, 가능한 다른 모델/제공사)
-- [ ] 반론·정정 보존, `DISPUTED` 처리
-- [ ] 기획자 부재 시 대기 표시(T11)
+- [x] 자유 텍스트 → thread 메시지 + PLAN → DAG 등록 → 선행 자동 개방 — `v1_submit_user_input`·`v1_submit_plan`·`tasks_release_dependents` (INTEGRATION)
+- [x] 순환·깊이(3)·하위(12)·root(40) 초과 시 원자적 실패와 이유 — INTEGRATION (T10)
+- [x] 검증자 분리(작성자≠검증자) — 레벨 2+ 자체 검증 거절·`verification.denied` (INTEGRATION, T12)
+- [x] 반론·정정 보존(`revision_of`, 원본 불변) — INTEGRATION
+- [x] `waiting_dependency`·`waiting_approval` 상태와 UI 미러 동기화 — INTEGRATION
+- [x] 레벨 4/HIGH 승인: payload 해시·만료·payload 변경 차단·반려 — INTEGRATION (T06)
+- [ ] 가능한 한 다른 모델/제공사 검증자 선택 — 바인딩 제출 시 분리 확인만, 모델/제공사 메타는 미구현
+- [ ] 라운드 소진·`disputed` 후 원 주장/반론/확인/미확인 분리 보고 UI — 서버는 blocked·보고서 보존, 화면 분리 표시는 P6
+- [ ] 기획자 부재 시 대기 표시(T11) — PLAN 업무 open 유지(간접), 전용 표시 없음
+- [ ] SYNTHESIZE 실제 실행·최종 보고 왕복 — 노드 종류만 지원
+- [ ] P3·P4 마이그레이션 운영 프로젝트 적용 및 적용 후 확인 — RUNBOOK 2-2b·2-2c
 
 ## P5 — 기억·성과·학습
 
