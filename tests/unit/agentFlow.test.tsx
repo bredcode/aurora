@@ -73,7 +73,7 @@ const TASK_CLAIMED: TaskSummary = {
   ...TASK_OPEN,
   status: 'claimed',
   claimedBy: 'entity-agent',
-  lockedUntil: '2026-12-11T09:00:00Z',
+  lockedUntil: '2099-01-01T00:00:00Z',
   version: 2,
 }
 
@@ -82,10 +82,13 @@ interface ServerState {
   entityRole: string
 }
 
-function setupClient(options: { session?: Session | null; state?: ServerState; whoamiOk?: boolean } = {}) {
+function setupClient(
+  options: { session?: Session | null; state?: ServerState; whoamiOk?: boolean; submitFailures?: number } = {},
+) {
   const state: ServerState = options.state ?? { task: TASK_OPEN, entityRole: 'agent' }
   const listeners: ((event: string, session: Session | null) => void)[] = []
   const unsubscribe = vi.fn()
+  let submitAttempts = 0
 
   const client = {
     auth: {
@@ -136,7 +139,7 @@ function setupClient(options: { session?: Session | null; state?: ServerState; w
             ...state.task,
             status: 'claimed',
             claimedBy: 'entity-agent',
-            lockedUntil: '2026-12-11T09:00:00Z',
+            lockedUntil: '2099-01-01T00:00:00Z',
           }
           return {
             data: envelope(
@@ -150,11 +153,84 @@ function setupClient(options: { session?: Session | null; state?: ServerState; w
             error: null,
           }
         case 'v1_submit_task_result':
+          submitAttempts += 1
+          if (submitAttempts <= (options.submitFailures ?? 0)) {
+            return {
+              data: {
+                ok: false,
+                code: 'CONFLICT',
+                message: '임대가 만료되었습니다. 다시 가져온 뒤 제출하세요.',
+                data: { reason: 'LEASE_EXPIRED' },
+                requestId: 'req-fail',
+              },
+              error: null,
+            }
+          }
           state.task = { ...state.task, status: 'submitted', lockedUntil: null }
           return {
             data: envelope(
               { reportId: 'report-1', taskStatus: 'submitted' },
               { message: '결과를 제출했습니다.' },
+            ),
+            error: null,
+          }
+        case 'v1_heartbeat_lease': {
+          const saved = Boolean(args.p_checkpoint)
+          const heartbeatCount = (state.task.heartbeatCount ?? 0) + 1
+          state.task = {
+            ...state.task,
+            heartbeatCount,
+            lastHeartbeatAt: '2099-01-01T01:00:00Z',
+            hasCheckpoint: saved || state.task.hasCheckpoint === true,
+            checkpoint: saved
+              ? (args.p_checkpoint as Record<string, unknown>)
+              : (state.task.checkpoint ?? null),
+            lockedUntil: '2099-01-01T02:00:00Z',
+          }
+          return {
+            data: envelope(
+              {
+                task: state.task,
+                leaseExpiresAt: '2099-01-01T02:00:00Z',
+                leaseMaxAt: '2099-01-01T04:00:00Z',
+                heartbeatCount,
+                checkpointSaved: saved,
+              },
+              {
+                message: saved
+                  ? '임대를 연장하고 체크포인트를 저장했습니다.'
+                  : '임대를 연장했습니다.',
+              },
+            ),
+            error: null,
+          }
+        }
+        case 'v1_review_task': {
+          const toStatus =
+            args.p_decision === 'done' ? 'done' : args.p_decision === 'blocked' ? 'blocked' : 'open'
+          state.task = { ...state.task, status: toStatus }
+          return {
+            data: envelope(
+              { task: state.task, decision: args.p_decision, fromStatus: 'submitted', toStatus },
+              { message: '업무를 완료 처리했습니다.' },
+            ),
+            error: null,
+          }
+        }
+        case 'v1_cancel_task':
+          state.task = { ...state.task, status: 'cancelled' }
+          return {
+            data: envelope(
+              { task: state.task, fromStatus: 'claimed', toStatus: 'cancelled' },
+              { message: '업무를 취소했습니다.' },
+            ),
+            error: null,
+          }
+        case 'v1_reclaim_expired_leases':
+          return {
+            data: envelope(
+              { reclaimed: 1, taskIds: [], batchLimit: 50 },
+              { message: '만료된 임대를 회수했습니다.' },
             ),
             error: null,
           }
@@ -202,7 +278,10 @@ describe('/agent against the mocked v1 RPCs', () => {
     await user.click(claim)
 
     expect(await screen.findByText(/업무를 가져왔습니다/)).toBeInTheDocument()
-    expect(client.rpc).toHaveBeenCalledWith('v1_claim_task', { p_task_id: 'task-1' })
+    expect(client.rpc).toHaveBeenCalledWith(
+      'v1_claim_task',
+      expect.objectContaining({ p_task_id: 'task-1' }),
+    )
 
     await screen.findAllByText(/가져감 \(claimed\)/)
 
@@ -278,5 +357,143 @@ describe('/agent against the mocked v1 RPCs', () => {
 
     expect(screen.getAllByText(/가져감 \(claimed\)/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/임대/).length).toBeGreaterThan(0)
+  })
+})
+
+describe('/agent P2 lease and admin controls', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.clearAllMocks()
+  })
+
+  it('extends the lease with a heartbeat and shows the new expiry', async () => {
+    const user = userEvent.setup()
+    const { client } = setupClient({ state: { task: TASK_CLAIMED, entityRole: 'agent' } })
+    renderPage()
+
+    await user.click(await screen.findByRole('radio', { name: /P0 smoke 1/ }))
+
+    const heartbeat = screen.getByRole('button', { name: '임대 연장 (하트비트)' })
+    await waitFor(() => expect(heartbeat).toBeEnabled())
+    await user.click(heartbeat)
+
+    expect(await screen.findByText(/임대를 .*까지 연장했습니다/)).toBeInTheDocument()
+    expect(client.rpc).toHaveBeenCalledWith(
+      'v1_heartbeat_lease',
+      expect.objectContaining({
+        p_task_id: 'task-1',
+        p_checkpoint: null,
+        p_request_id: expect.any(String),
+      }),
+    )
+  })
+
+  it('saves a checkpoint together with the progress note', async () => {
+    const user = userEvent.setup()
+    const { client } = setupClient({ state: { task: TASK_CLAIMED, entityRole: 'agent' } })
+    renderPage()
+
+    await user.click(await screen.findByRole('radio', { name: /P0 smoke 1/ }))
+    await user.type(screen.getByLabelText(/진행 요약/), '3건 중 1건 확인')
+    await user.type(screen.getByLabelText(/다음 단계/), '2건째 확인')
+
+    const save = screen.getByRole('button', { name: '체크포인트 저장' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+
+    expect(await screen.findByText(/체크포인트를 저장하고 임대를/)).toBeInTheDocument()
+    expect(client.rpc).toHaveBeenCalledWith(
+      'v1_heartbeat_lease',
+      expect.objectContaining({
+        p_task_id: 'task-1',
+        p_progress_note: '3건 중 1건 확인',
+        p_next_step: '2건째 확인',
+        p_checkpoint: expect.objectContaining({
+          note: '3건 중 1건 확인',
+          nextStep: '2건째 확인',
+          meta: expect.objectContaining({ savedAt: expect.any(String) }),
+        }),
+      }),
+    )
+  })
+
+  it('reuses the same request id when the identical submission is retried', async () => {
+    const user = userEvent.setup()
+    const { client } = setupClient({
+      state: { task: TASK_CLAIMED, entityRole: 'agent' },
+      submitFailures: 1,
+    })
+    renderPage()
+
+    await user.click(await screen.findByRole('radio', { name: /P0 smoke 1/ }))
+    await user.type(screen.getByLabelText(/결과 제목/), '확인 완료')
+    await user.type(screen.getByLabelText(/결과 내용/), '공식 페이지 확인')
+
+    const submit = screen.getByRole('button', { name: '결과 제출' })
+    await waitFor(() => expect(submit).toBeEnabled())
+
+    await user.click(submit)
+    expect(await screen.findByText(/임대가 만료되었습니다/)).toBeInTheDocument()
+    expect(screen.getByText(/같은 request_id/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '결과 제출' }))
+    expect(await screen.findByText(/report-1/)).toBeInTheDocument()
+
+    const submits = client.rpc.mock.calls.filter((call: unknown[]) => call[0] === 'v1_submit_task_result')
+    expect(submits).toHaveLength(2)
+    const firstId = (submits[0][1] as { p_request_id: string }).p_request_id
+    const secondId = (submits[1][1] as { p_request_id: string }).p_request_id
+    expect(firstId).toBeTruthy()
+    expect(secondId).toBe(firstId)
+  })
+
+  it('locks submission and explains why when the lease is already expired', async () => {
+    const user = userEvent.setup()
+    const expired: TaskSummary = {
+      ...TASK_CLAIMED,
+      lockedUntil: '2020-01-01T00:00:00Z',
+    }
+    setupClient({ state: { task: expired, entityRole: 'agent' } })
+    renderPage()
+
+    await user.click(await screen.findByRole('radio', { name: /P0 smoke 1/ }))
+    await user.type(screen.getByLabelText(/결과 제목/), '확인 완료')
+    await user.type(screen.getByLabelText(/결과 내용/), '공식 페이지 확인')
+
+    expect((await screen.findAllByText(/임대가 만료되었습니다/)).length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: '결과 제출' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '임대 연장 (하트비트)' })).toBeDisabled()
+  })
+
+  it('lets an admin complete a submitted task from the review card', async () => {
+    const user = userEvent.setup()
+    const submitted: TaskSummary = { ...TASK_CLAIMED, status: 'submitted', lockedUntil: null }
+    const { client } = setupClient({ state: { task: submitted, entityRole: 'admin' } })
+    renderPage()
+
+    await user.click(await screen.findByRole('radio', { name: /P0 smoke 1/ }))
+
+    const done = screen.getByRole('button', { name: '완료 처리' })
+    await waitFor(() => expect(done).toBeEnabled())
+    await user.type(screen.getByLabelText(/검수 메모/), '출처 확인됨')
+    await user.click(done)
+
+    expect(await screen.findByText(/submitted → done/)).toBeInTheDocument()
+    expect(client.rpc).toHaveBeenCalledWith(
+      'v1_review_task',
+      expect.objectContaining({
+        p_task_id: 'task-1',
+        p_decision: 'done',
+        p_note: '출처 확인됨',
+        p_request_id: expect.any(String),
+      }),
+    )
+  })
+
+  it('does not show the review card to an agent', async () => {
+    setupClient({ state: { task: TASK_CLAIMED, entityRole: 'agent' } })
+    renderPage()
+    await screen.findByText('P0 smoke 1')
+    expect(screen.queryByRole('heading', { name: '검수·종료' })).not.toBeInTheDocument()
   })
 })

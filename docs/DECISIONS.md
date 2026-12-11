@@ -173,7 +173,7 @@
 - **이유**: P1 스키마 위에서 P0 smoke(생성→가져오기→제출)를 실제로 닫기 위한 최소 계약. 상태 전이·소유권 검증을 UI가 아니라 서버가 강제한다(§5.1, §6.1).
 - **영향**: `request_id` 멱등, `lease_token`, 하트비트·체크포인트, EFFECT 키, 승인·정책 검사는 P2로 남긴다. 지금의 임대 소유자 판별은 `claimed_by + locked_until`이며 토큰은 발급하지 않는다. 보고서는 제출 후 불변이고 정정은 새 행으로 남긴다.
 - **검증**: 같은 파일의 INTEGRATION 19건 — 중복 claim 1건만 성공, 두 번째 실행자 `TASK_NOT_OPEN`, 두 업무 동시 임대 차단, 중복 제출 시 보고서 1건 유지, 비소유자 제출 `FORBIDDEN`, 만료 임대 차단·admin 대리 성공.
-- **상태**: 구현 결정(위임 범위) · P2에서 임대·멱등 확장 예정
+- **상태**: 구현 결정(위임 범위) · P2에서 임대·멱등 확장 완료(D-025~D-030)
 
 ## D-022 프론트 실연결 (`/login`·`/agent`)
 
@@ -199,6 +199,54 @@
 - **검증**: `gh run list -R bredcode/aurora` → `48747884471 success push main` (2026-12-11T08:46:35Z).
 - **상태**: 확인됨(사용자 작업)
 
+## D-025 상태 전이 전체 표를 트리거로 강제
+
+- **결정**: `app_private.task_transition_allowed(from, to)`를 상태 그래프의 유일한 정의로 두고, `tasks`의 `BEFORE UPDATE` 트리거(`tasks_enforce_transition`)가 모든 writer(UI·RPC·직접 SQL)에 대해 허용되지 않은 전이를 `23514`로 거절한다. 허용 간선은 `open→claimed/blocked/cancelled`, `claimed→submitted/open/blocked/cancelled`, `submitted→done/open/blocked/cancelled`, `blocked→open/cancelled`이며 `done`·`cancelled`는 종결이다. *누가* 그 간선을 쓸 수 있는지는 RPC가 판단한다(claim=실행자, submit=임대 소유자, review/cancel=admin, 회수=admin·스케줄러).
+- **이유**: MASTER_SPEC §5.1 “모든 상태 전이는 서버 RPC에서 허용 표로 검증하고 UI/에이전트가 status를 임의 지정하지 않는다”. RPC만 검증하면 실수로 추가된 함수나 ad-hoc SQL이 그래프를 우회한다.
+- **영향**: 새 전이(예: EFFECT_UNKNOWN 계열)를 도입하려면 함수·트리거·`docs/TRACEABILITY.md`를 함께 고친다. `v1_task_state_machine()`이 같은 정의를 읽어 화면·에이전트에 노출한다(중복 정의 없음).
+- **검증**: INTEGRATION — `open→done`, `open→claimed`(claimant/lease 없이), `done→open` 직접 UPDATE가 `23514`; RPC 경유 전이는 성공. `v1_task_state_machine` 응답에 `done→*` 없음.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS(PGlite) · 운영 DB 미적용
+
+## D-026 임대 하트비트·최대 임대·체크포인트
+
+- **결정**: `tasks`에 `lease_started_at`·`last_heartbeat_at`·`heartbeat_count`·`attempt_count`·`checkpoint`·`finished_at`을 추가했다. `v1_heartbeat_lease(p_task_id, p_progress_note, p_next_step, p_checkpoint, p_request_id, p_expected_version)`는 임대 소유자(또는 admin)만 호출할 수 있고, 기본 20분(`limit.lease_interval_minutes`)씩 연장하되 임대 시작 + 기본 120분(`limit.lease_max_minutes`)을 넘지 못한다(`LEASE_MAX_REACHED`). 만료·비소유·비claimed는 각각 `LEASE_EXPIRED`·`FORBIDDEN`·`TASK_NOT_CLAIMED`로 거절한다. 체크포인트는 `tasks.checkpoint`(≤64KiB)에 저장하고 `task.heartbeat`·`task.checkpoint_saved` event를 남기며 보고서 행은 만들지 않는다.
+- **이유**: MASTER_SPEC §5.4 — 임대 연장은 서버가 만료·최대 시간·권한을 검사하고, 하트비트에는 진행 요약·다음 단계·체크포인트 여부를 담는다. 브라우저 자동 갱신을 진행 증거로 쓰지 않기 위해 화면은 버튼 클릭으로만 호출한다.
+- **영향**: 최대 임대에 도달하면 제출 후 재선점해야 한다. 체크포인트는 회수 후에도 보존되어 다음 실행자가 이어서 작업할 수 있다(회수 event에 `checkpointKept` 기록). 정책값은 `policies(kind='limit')` 또는 `entities.meta.limits`로 바꾸며 에이전트가 스스로 바꾸지 않는다.
+- **검증**: INTEGRATION — 연장·event·카운트, 체크포인트 저장(보고서 0건), 비소유자/비claimed/만료 거절, `lease_started_at` 3시간 전이면 `LEASE_MAX_REACHED`, `p_expected_version` 불일치 `VERSION_MISMATCH`. UNIT(MOCK) — `/agent` 버튼이 `v1_heartbeat_lease`를 올바른 인자로 호출.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
+## D-027 request_id 멱등과 `idempotency_keys`
+
+- **결정**: 상태 변경 RPC(`v1_claim_task`·`v1_heartbeat_lease`·`v1_submit_task_result`·`v1_review_task`·`v1_cancel_task`·`v1_reclaim_expired_leases`)에 선택 인자 `p_request_id uuid default null`을 추가하고, `app_private.idempotency_keys(actor_entity_id, request_id)`에 `rpc_name`·`payload_hash`(md5 of canonical jsonb)·`response`를 저장한다. 같은 actor·request_id·같은 payload 재전송은 저장된 봉투를 `replayed: true`로 반환하고, 같은 id에 다른 payload는 `IDEMPOTENCY_KEY_REUSED`로 거절한다. 인자는 기본값이므로 P1 호출 형태(`p_task_id`만)는 그대로 동작한다.
+- **이유**: MASTER_SPEC §6.1 “request ID 재사용 시 동일 payload 검증; 불일치하면 CONFLICT”, T03(재시도 시 보고서 1건). 실패 응답도 저장해 재시도가 같은 판정을 받게 한다(다른 시도는 새 request_id).
+- **영향**: `idempotency_keys`는 사용자 업무 테이블이 아니라 RPC 부기 테이블이다(D-004의 6개 업무 테이블은 그대로). `app_private`에 있고 RLS가 켜져 있으며 anon/authenticated grant가 없다. 보존 기간은 정책 대상이며 RUNBOOK에 정리 SQL 예시를 두었다. `v1_claim_task`·`v1_submit_task_result`는 인자 목록이 바뀌므로 P1 함수를 drop 후 재생성했다(하위 호출은 기본값으로 유지).
+- **검증**: INTEGRATION — claim/submit/heartbeat 재전송이 각각 event·보고서·카운트를 1회만 만들고 같은 reportId/임대를 반환; 다른 업무에 같은 id 재사용은 `CONFLICT`; actor별로 id 공간 분리; 거절 응답도 재생. UNIT — 요청 id 생성·payload 지문·재사용 규칙.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
+## D-028 만료 임대 회수와 스케줄러 진입점 분리
+
+- **결정**: `v1_reclaim_expired_leases(p_limit default 50, p_request_id)`(admin 전용, authenticated grant)와 `v1_reclaim_expired_leases_scheduler(p_limit default 50)`(service_role 전용, `auth.uid()`가 있으면 `FORBIDDEN`)를 분리했다. 둘 다 `app_private.reclaim_expired_leases_impl`을 호출해 `locked_until <= now()`인 `claimed` 업무를 batch(1~200)로 `open`으로 되돌리고, `claimed_by`/`locked_until`/임대 시각을 비우고 `task.lease_reclaimed` event(이전 소유자·만료 시각·하트비트 횟수·체크포인트 보존 여부)를 남긴다. `v1_claim_task`가 `assigned_to`에 복사한 암묵 배정은 회수 시 함께 지워 다른 실행자가 가져갈 수 있게 한다.
+- **이유**: MASTER_SPEC §5.4 “Cron은 만료 작업을 제한된 batch로 회수”, §11 “Cron 전용 함수는 일반 사용자 호출 금지”. 한 함수로 합치면 인증 경계가 흐려진다.
+- **영향**: 회수는 새 실행을 만들지 않고 재배정만 한다. 외부 부작용 업무의 EFFECT_UNKNOWN 전환은 P4/P5의 effect 계약에서 다룬다. Cron 등록은 사용자 승인 후 RUNBOOK 2-3 절차로 한다.
+- **검증**: INTEGRATION — 만료 업무만 회수(살아 있는 임대 불변), batch limit, `attempt_count`/체크포인트 보존, event 기록, agent 호출 `FORBIDDEN`, authenticated의 scheduler 함수 실행 `42501`, JWT 없는 호출 성공.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · Cron 미등록
+
+## D-029 동시 실행·quota group 한도
+
+- **결정**: 실행자당 동시 `claimed` 한도를 `entities.meta.limits.concurrent_claims` → `policies('limit.agent_concurrent_claims')` → 기본 **1** 순서로 결정하고 `v1_claim_task`에서 강제한다(초과 시 `ACTIVE_LEASE_EXISTS`, `reason=CONCURRENCY_LIMIT`). `entities.meta.quota_group`이 있으면 같은 그룹의 살아 있는 임대 합계를 `limit.quota_group_concurrent_claims`(기본 1)와 비교해 초과 시 `QUOTA_EXCEEDED`(`reason=QUOTA_GROUP_LIMIT`)로 거절한다.
+- **이유**: MASTER_SPEC §5.2 “동일 실행 바인딩·quota group의 동시 실행 제한을 트랜잭션으로 검증, 초기 계정당 1건”, D07. 화면 숨김이 아니라 서버가 최종 판단한다.
+- **영향**: 기본값이 1이라 P1의 “한 실행자는 동시에 1건” 동작이 그대로 유지된다. 여러 건을 병렬로 쓰려면 관리자가 정책 또는 entity meta로 늘린다(에이전트는 자기 권한을 바꾸지 못한다).
+- **검증**: INTEGRATION — 정책 max=2에서 3번째 claim 차단, entity meta 우선, 같은 quota group의 두 에이전트가 그룹 한도에서 차단.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · 운영 DB 미적용
+
+## D-030 관리자 검수·취소와 `/agent` 확장
+
+- **결정**: `v1_review_task(p_task_id, p_decision, p_note, p_request_id)`(admin)로 `submitted→done`(완료), `submitted→open`(재작업), `submitted→blocked`(차단), `blocked→open`(재개)을 수행하고 `v1_cancel_task(p_task_id, p_reason, p_request_id)`(admin)로 종결 전 업무를 `cancelled`로 닫는다. `/agent`에 임대 현황·진행 요약·다음 단계 입력, 하트비트/체크포인트 버튼, 임대 만료 경고와 제출 잠금, request_id 재사용 표시, admin 전용 검수·취소·만료 회수 카드를 추가했다.
+- **이유**: 브리프 요구(전체 라이프사이클 폐쇄)와 MASTER_SPEC §12.2(업무 ID·임대 만료 시각·제출 성공/실패가 명확해야 함). 화면은 서버 응답만 표시하고 스스로 성공을 만들지 않는다.
+- **영향**: 검수·취소는 감사 event(`task.reviewed`·`task.cancelled`)를 남긴다. 화면의 남은 시간은 안내일 뿐이며 서버 시각 판정이 최종이다. `/agent`의 “추가 요청” 전송은 여전히 P4(`v1_send_message`)다.
+- **검증**: INTEGRATION — 완료/재작업/차단/재개/취소 전이와 event, agent `FORBIDDEN`, 잘못된 결정 `VALIDATION_ERROR`, 종결 후 재취소 `CONFLICT`. UNIT(MOCK) — 검수 카드 노출·호출 인자, 만료 시 제출 잠금, 같은 내용 재제출 시 같은 `p_request_id`.
+- **상태**: 구현 결정(위임 범위) · INTEGRATION_PASS · REAL-APP 미검증
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
@@ -211,5 +259,7 @@
 | 실제 앱 실측 일정 | 앱별 예약 확인·로그인 협조 | P0 게이트(1개 앱 왕복) |
 | 기획 담당 | 이명박 외 대체 기획 AI 지정 여부 | 부재 시 PLAN 대기 |
 | `event-entries` 이관 착수 | P8 일정과 방식 | 기존 운영 중단 금지 |
-| 마이그레이션 실제 적용 | 승인 후 Supabase SQL Editor에서 2개 파일 실행 + 관리자 entities 행 연결 | 에이전트는 적용하지 않음(AGENTS.md §2). 적용 전까지 `/agent`는 `SCHEMA_NOT_DEPLOYED` 사유를 표시 |
+| 마이그레이션 실제 적용 | ~~P1 2개 파일~~ **적용됨(2026-12-11 사용자 확인)** / P2 `20261211180000_p2_lease_idempotency.sql`은 승인 후 적용 | P2 적용 전에는 하트비트·회수·멱등·검수 RPC가 실제 서버에 없다. 절차는 RUNBOOK 2-2 |
+| 만료 임대 회수 Cron | Supabase Cron 등록 승인(5분 간격) | `v1_reclaim_expired_leases_scheduler`는 service_role 전용. RUNBOOK 2-3 |
+| P2 동시 실행 기본값 | 에이전트당 1건 유지 vs 정책으로 증설 | 기본 1. 병렬 실행이 필요하면 `limit.agent_concurrent_claims` 값을 사용자가 정한다 |
 | 에이전트 Auth 계정 | 에이전트별 Auth 계정 생성·entities 연결 여부(1계정 공유 vs 분리) | P0 smoke는 admin 계정만으로 가능. 실앱 왕복 때 분리 권장 |

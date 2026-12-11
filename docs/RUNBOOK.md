@@ -1,8 +1,9 @@
 # RUNBOOK — 운영·장애·복구 절차
 
-대상: AURORA 운영센터. 2026-12-11 기준 **정적 SPA + 마이그레이션·RPC 코드**가 있고, 마이그레이션은
-아직 실제 프로젝트에 적용되지 않았습니다. 스케줄러(Cron)는 없습니다. 아래 절차 중 “미구현”으로 표시된
-것은 지금 실행할 수 없으며, 해당 단계에서 실제 검증 후 이 문서를 갱신합니다.
+대상: AURORA 운영센터. 2026-12-11 기준 **정적 SPA + P1·P2 마이그레이션 코드**가 있습니다. P1 마이그레이션
+2건은 운영 프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), **P2 마이그레이션은 아직
+적용하지 않았습니다**. 스케줄러(Cron)는 아직 등록하지 않았습니다. 아래 절차 중 “미구현”으로 표시된 것은
+지금 실행할 수 없으며, 해당 단계에서 실제 검증 후 이 문서를 갱신합니다.
 
 ## 0. 기본 정보
 
@@ -35,10 +36,12 @@
 
 GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비공개 저장소 Pages 지원을 먼저 확인하고, 딥링크 fallback(`404.html`)을 추가해야 합니다.
 
-## 2-1. P1 마이그레이션 적용 (승인 후 1회)
+## 2-1. P1 마이그레이션 적용 (2026-12-11 적용됨 · 재구성용 기록)
 
-에이전트는 운영 DB에 적용하지 않습니다(AGENTS.md §2). 승인받은 사람이 Supabase Dashboard →
-SQL Editor에서 수행합니다.
+> 2026-12-11 사용자 확인: 두 파일이 운영 프로젝트에 적용되었고 admin·agent 계정으로
+> `v1_create_smoke_task` → `v1_claim_task` → `v1_submit_task_result` 왕복을 확인했습니다. 아래 순서는
+> 새 환경을 만들거나 상태를 점검할 때 쓰는 기록입니다(에이전트는 운영 DB에 적용하지 않습니다,
+> AGENTS.md §2).
 
 1. 사전: 현재 스키마·행 수 기록. `select count(*) from information_schema.tables where table_schema = 'app_private';` → 0 이어야 신규 적용.
 2. `supabase/migrations/20261211120000_p1_core_schema.sql` 전체 실행 → 오류 없음.
@@ -58,6 +61,67 @@ SQL Editor에서 수행합니다.
 
 적용 후 `/agent`에서 admin으로 테스트 업무 생성 → 가져오기 → 제출 1건을 수행하고, `app_private.tasks`·
 `reports`·`events` 행과 `v1_whoami` 응답을 증거로 남깁니다(P0 smoke).
+
+## 2-2. P2 마이그레이션 적용 (승인 후 1회)
+
+`supabase/migrations/20261211180000_p2_lease_idempotency.sql` 한 파일입니다. P1이 적용된 프로젝트에서만
+실행하세요(P1 함수 `v1_claim_task`·`v1_submit_task_result`를 drop 후 같은 이름·기본 인자로 재생성합니다).
+
+1. 사전 확인:
+   ```sql
+   select count(*) from app_private.tasks;           -- 현재 업무 수 기록
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;  -- P1: 5개
+   ```
+   운영 트래픽이 없을 때(또는 임대가 없는 상태) 실행합니다. drop/create 사이에 들어온 호출은 실패하므로
+   적용 중에는 `/agent`를 쓰지 않습니다.
+1. SQL Editor에서 파일 전체 실행 → 오류 없음.
+1. 확인:
+   ```sql
+   select proname from pg_proc
+    where pronamespace = 'public'::regnamespace and proname like 'v1\_%' order by 1;
+   -- v1_claim_task, v1_submit_task_result 포함 11개 (P2 추가: heartbeat·reclaim·reclaim_scheduler·review·cancel·state_machine)
+   select tgname from pg_trigger where tgrelid = 'app_private.tasks'::regclass;
+   -- tasks_enforce_transition 이 있어야 함
+   select relname, relrowsecurity from pg_class
+    where relnamespace = 'app_private'::regnamespace and relkind = 'r' order by 1;  -- 7행, 모두 true
+   select count(*) from app_private.idempotency_keys;  -- 테이블 존재
+   ```
+1. 연기 확인(운영 데이터로 1회, 관리자 계정): `/agent`에서 테스트 업무 생성 → 가져오기 → 하트비트 →
+   체크포인트 저장 → 제출 → 완료 처리를 각 1회. `app_private.tasks`·`events`·`idempotency_keys` 행과
+   `v1_task_state_machine()` 응답을 증거로 남깁니다.
+1. 실패 시: 부분 적용 상태로 재실행하지 말고 오류 문장과 `information_schema` 상태를 먼저 기록합니다.
+   되돌림은 P2 객체만 제거(`drop trigger tasks_enforce_transition on app_private.tasks;` 등)하거나 전체를
+   `drop schema app_private cascade;`(모든 업무 데이터 삭제 — 백업 필수). P2 이전으로 되돌리면 `/agent`의
+   하트비트·검수 버튼은 `SCHEMA_NOT_DEPLOYED` 사유를 표시합니다.
+
+## 2-3. 만료 임대 회수 Cron (승인 후)
+
+`v1_reclaim_expired_leases_scheduler`는 **service_role 전용**이며 end-user JWT가 없는 호출만 받습니다.
+Supabase Dashboard → Database → Cron(또는 SQL Editor의 `cron.schedule`)에서 5분 간격으로 등록합니다.
+
+```sql
+select cron.schedule(
+  'aurora-reclaim-expired-leases',
+  '*/5 * * * *',
+  $$select public.v1_reclaim_expired_leases_scheduler(50);$$
+);
+```
+
+- 확인: `select * from cron.job;`, 실행 후 `app_private.events where event_type = 'task.lease_reclaimed'`.
+- 중지: `select cron.unschedule('aurora-reclaim-expired-leases');`
+- 회수는 `claimed` + `locked_until <= now()`만 대상이며 batch는 1~200입니다. 회수된 업무는 `open`이 되고
+  `assigned_to`의 암묵 배정이 지워져 다른 실행자가 가져갈 수 있습니다. 체크포인트는 보존됩니다.
+
+## 2-4. 임대·멱등 운영
+
+| 항목 | 확인 | 비고 |
+|---|---|---|
+| 살아 있는 임대 | `select id, claimed_by, locked_until, heartbeat_count from app_private.tasks where status='claimed' order by locked_until;` | 만료 예정 순 |
+| 멱등 기록 | `select request_id, rpc_name, outcome, completed_at from app_private.idempotency_keys order by created_at desc limit 20;` | 값은 응답 봉투만 담고 비밀 없음 |
+| 멱등 기록 정리 | `delete from app_private.idempotency_keys where completed_at < now() - interval '7 days';` | 보존 기간은 정책 결정. 감사 event는 별도 보존 |
+| 동시 실행 한도 | `select policy_key, data from app_private.policies where kind='limit';` / `select name, meta->'limits' from app_private.entities;` | 기본 1건. 변경은 사용자만 |
+| 체크포인트 | `select id, checkpoint from app_private.tasks where checkpoint <> '{}'::jsonb;` | 64KiB 제한, 비밀 금지 |
 
 ## 3. 비밀 유출 의심
 
@@ -80,12 +144,12 @@ SQL Editor에서 수행합니다.
 
 공식 한도는 변경될 수 있으므로 월 1회 재확인하고 `DECISIONS.md`에 확인일을 남깁니다.
 
-## 5. 실패 코드별 처리 (P2 구현 대상)
+## 5. 실패 코드별 처리 (P2에서 임대·회수·재작업 경로 구현, 나머지는 P4)
 
 | 코드 | 처리 | 금지 |
 |---|---|---|
 | `QUOTA_CONFIRMED` | quota group 신규 배정 중단, 확인된 리셋/예약 시 재확인 | 다른 계정으로 우회 |
-| `NO_CONTACT` / `LEASE_TIMEOUT` | 임대 회수, 상태 미확인으로 표시 | 한도 소진 단정 |
+| `NO_CONTACT` / `LEASE_TIMEOUT` | 임대 회수(`v1_reclaim_expired_leases` / Cron), 상태 미확인으로 표시 | 한도 소진 단정 |
 | `AUTH_REQUIRED` | 연결 비활성, 사용자에게 로그인/권한 요청 | 무한 재로그인 |
 | `TRANSIENT_NETWORK` | 지수 백오프 + jitter, 제한 재시도 | 즉시 반복 |
 | `CAPABILITY_MISMATCH` | 분할 또는 적합 실행자 재배정 | 무리한 재시도 |
@@ -105,7 +169,8 @@ receipt 없이 앱이 종료되면 **재실행 금지** → 읽기 전용 확인
 
 ## 7. 긴급 정지
 
-- 서버 측(P2): `v1_emergency_stop`으로 global/workspace/binding 신규 선점·효과 준비 차단.
+- 서버 측(P2): **미구현** — `v1_emergency_stop`은 아직 없다. 현재는 관리자가 엔티티 `status='paused'`로
+  그 실행자의 claim을 막고, 진행 중 임대는 만료 회수로 정리한다.
 - 외부 앱: 서버에 연결되지 않은 앱은 원격 정지가 불가능하므로 **사용자가 해당 앱에서 직접 중지**해야 한다.
 - 이미 실행된 외부 행동은 `EFFECT_UNKNOWN`/확인 필요로 남긴다. 취소 요청은 새 실행 금지일 뿐, 외부 행동을 되돌리지 않는다.
 
@@ -119,7 +184,8 @@ receipt 없이 앱이 종료되면 **재실행 금지** → 읽기 전용 확인
 
 ## 9. CI 실패
 
-> 현재 CI는 저장소에 포함되지 않았습니다(Pickle GitHub App `workflows` 권한 대기, Actions 0건). 아래 절차는 워크플로가 추가된 뒤의 기준이며, 그 전까지 검증은 로컬 실행으로만 기록합니다.
+> CI는 `.github/workflows/ci.yml`로 저장소에 포함되어 PR과 `main` push에서 실행됩니다(D-024).
+> 스펙 해시·비밀 스캔 단계가 함께 돌며, 테스트를 우회해 통과시키지 않습니다.
 
 1. 실패 단계(lint/typecheck/test/build/secret-scan/spec-hash) 확인.
 2. 로컬 재현: `npm ci && npm run lint && npm run typecheck && npm run test && npm run build`.

@@ -96,12 +96,98 @@ describe('auroraApi call shapes', () => {
       'v1_create_smoke_task',
     ])
     expect(rpc.mock.calls[0][1]).toEqual({ p_status: null })
-    expect(rpc.mock.calls[1][1]).toEqual({ p_task_id: 'task-1' })
+    expect(rpc.mock.calls[1][1]).toEqual({ p_task_id: 'task-1', p_request_id: null })
     expect(rpc.mock.calls[2][1]).toMatchObject({
       p_task_id: 'task-1',
       p_summary: '요약',
       p_result: { schema: 'aurora.agent-result.v1' },
     })
     expect(rpc.mock.calls[3][1]).toEqual({ p_title: 'P0 smoke', p_payload: {} })
+  })
+
+  it('sends the P2 worker and admin RPCs with the argument names the SQL defines', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: OK_ENVELOPE, error: null })
+    const client = { rpc } as unknown as RpcClient
+
+    await auroraApi.heartbeatLease(client, {
+      taskId: 'task-1',
+      progressNote: '2건 확인',
+      nextStep: '3건째',
+      checkpoint: { next: '3건째' },
+      requestId: 'req-1',
+      expectedVersion: 4,
+    })
+    await auroraApi.reviewTask(client, { taskId: 'task-1', decision: 'done', note: '확인' })
+    await auroraApi.cancelTask(client, { taskId: 'task-1', reason: '철회' })
+    await auroraApi.reclaimExpiredLeases(client, { limit: 10, requestId: 'req-2' })
+    await auroraApi.taskStateMachine(client)
+
+    expect(rpc.mock.calls.map((call) => call[0])).toEqual([
+      'v1_heartbeat_lease',
+      'v1_review_task',
+      'v1_cancel_task',
+      'v1_reclaim_expired_leases',
+      'v1_task_state_machine',
+    ])
+    expect(rpc.mock.calls[0][1]).toEqual({
+      p_task_id: 'task-1',
+      p_progress_note: '2건 확인',
+      p_next_step: '3건째',
+      p_checkpoint: { next: '3건째' },
+      p_request_id: 'req-1',
+      p_expected_version: 4,
+    })
+    expect(rpc.mock.calls[1][1]).toEqual({
+      p_task_id: 'task-1',
+      p_decision: 'done',
+      p_note: '확인',
+      p_request_id: null,
+    })
+    expect(rpc.mock.calls[2][1]).toEqual({
+      p_task_id: 'task-1',
+      p_reason: '철회',
+      p_request_id: null,
+    })
+    expect(rpc.mock.calls[3][1]).toEqual({ p_limit: 10, p_request_id: 'req-2' })
+    expect(rpc.mock.calls[4][1]).toEqual({})
+  })
+
+  it('carries the replayed marker and the request id through', async () => {
+    const replayed = {
+      ok: true,
+      code: 'OK',
+      message: '이미 처리된 요청입니다.',
+      data: { reportId: 'r1' },
+      requestId: 'req-1',
+      replayed: true,
+    }
+    const result = await callAurora(
+      clientReturning({ data: replayed, error: null }),
+      'v1_submit_task_result',
+    )
+    expect(result.ok).toBe(true)
+    expect(result.replayed).toBe(true)
+    expect(result.requestId).toBe('req-1')
+  })
+
+  it('submits with a request id and expected version when given', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: OK_ENVELOPE, error: null })
+    const client = { rpc } as unknown as RpcClient
+
+    await auroraApi.submitTaskResult(client, {
+      taskId: 'task-1',
+      summary: '요약',
+      result: {},
+      requestId: 'req-9',
+      expectedVersion: 3,
+    })
+
+    expect(rpc).toHaveBeenCalledWith('v1_submit_task_result', {
+      p_task_id: 'task-1',
+      p_summary: '요약',
+      p_result: {},
+      p_request_id: 'req-9',
+      p_expected_version: 3,
+    })
   })
 })

@@ -2,10 +2,16 @@
 
 상태 어휘: `NOT_STARTED` · `IMPLEMENTED_UNTESTED` · `UNIT_PASS` · `INTEGRATION_PASS` · `REAL_APP_VERIFIED` · `BLOCKED` · `RELEASED`.
 
-“파일이 있다”와 “실제로 작동한다”는 다릅니다. 이번 PR(P1 + P0 실연결)은 **마이그레이션 2개, RPC 5개,
-`/login`·`/agent`의 실제 호출, INTEGRATION 19건**을 추가했습니다. 다만 **실제 Supabase 프로젝트에는
-SQL을 적용하지 않았고**, 실제 외부 AI 앱 왕복도 아직 없습니다. CI는 저장소에 포함되어
-`main` push 실행 `48747884471`이 성공했습니다(D-024).
+“파일이 있다”와 “실제로 작동한다”는 다릅니다. P1 PR(#2)은 **마이그레이션 2개, RPC 5개,
+`/login`·`/agent`의 실제 호출, INTEGRATION 19건**을 추가했고, P1 마이그레이션은 2026-12-11 운영
+프로젝트에 적용되어 admin·agent 계정으로 생성→가져오기→제출 왕복을 확인했습니다(사용자 확인 — 이
+문서는 그 실행 기록 자체를 보관하지 않습니다).
+
+이번 P2 PR(#3)은 **마이그레이션 1개, RPC 6개 추가·2개 확장, 상태 전이 트리거, 멱등·한도 계층,
+`/agent`·홈 화면 갱신, INTEGRATION 49건(총 120건)**을 올립니다. **P2 마이그레이션은 아직 운영
+프로젝트에 적용하지 않았으므로** P2 동작은 PGlite INTEGRATION까지만 검증된 상태입니다. 실제 외부
+AI 앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에 포함되어 `main` push 실행 `48747884471`이
+성공했습니다(D-024).
 
 ## P0 산출물과 증거
 
@@ -25,7 +31,15 @@ SQL을 적용하지 않았고**, 실제 외부 AI 앱 왕복도 아직 없습니
 | 세션 처리 | `src/features/auth/LoginPage.tsx` | `login.test.tsx` (signOut 오류·onAuthStateChange·해제) | UNIT_PASS |
 | 서버 API 계층 | `src/lib/auroraApi.ts` | `auroraApi.test.ts` 7건(봉투·오류 매핑·호출 인자) | UNIT_PASS (MOCK) |
 | `/agent` 실연결 | `src/features/agent/AgentPage.tsx` | `agentFlow.test.tsx` 7건(목록·claim·submit·거절 표시) | UNIT_PASS (MOCK) |
-| DB 스키마·RLS·RPC | `supabase/migrations/20261211120000…` · `20261211120100…` | `tests/integration/migrations.test.ts` 19건 (PGlite 실제 PostgreSQL) | INTEGRATION_PASS (로컬·CI) · **호스팅 프로젝트 미적용** |
+| DB 스키마·RLS·RPC (P1) | `supabase/migrations/20261211120000…` · `20261211120100…` | `tests/integration/migrations.test.ts` (PGlite 실제 PostgreSQL) | INTEGRATION_PASS (로컬·CI) · **호스팅 프로젝트 적용(사용자 확인)** |
+| P2 마이그레이션 | `supabase/migrations/20261211180000_p2_lease_idempotency.sql` (임대 컬럼·`idempotency_keys`·전이 트리거·RPC 6개) | 같은 파일 INTEGRATION 30건 추가 | INTEGRATION_PASS · **호스팅 프로젝트 미적용** |
+| 상태 전이 강제 | `app_private.task_transition_allowed` + `tasks_enforce_transition` 트리거, `v1_task_state_machine()` | 잘못된 직접 UPDATE `23514`, 그래프 조회 | INTEGRATION_PASS |
+| 임대 하트비트·체크포인트 | `v1_heartbeat_lease`, `tasks.checkpoint` | 연장·최대 임대·만료·권한·버전, event 2종 | INTEGRATION_PASS |
+| 만료 임대 회수 | `v1_reclaim_expired_leases`(admin) · `v1_reclaim_expired_leases_scheduler`(service_role) | batch·감사 event·권한 경계 | INTEGRATION_PASS · Cron 미등록 |
+| 멱등 request_id | `app_private.idempotency_keys` + 각 RPC의 `p_request_id` | 재전송 1회 효과, id 재사용 CONFLICT, actor별 분리 | INTEGRATION_PASS |
+| 동시 실행·quota 한도 | `limit.agent_concurrent_claims` / `limit.quota_group_concurrent_claims` / `entities.meta.limits` | 정책·entity·그룹 한도 | INTEGRATION_PASS |
+| 관리자 검수·취소 | `v1_review_task` · `v1_cancel_task` | 완료/재작업/차단/재개/취소·event·권한 | INTEGRATION_PASS |
+| `/agent` P2 UI | `src/features/agent/AgentPage.tsx`, `src/lib/requestId.ts`, `src/lib/auroraApi.ts` | MOCK 13건 + UNIT 4건 | UNIT_PASS (MOCK) |
 | 관리자 부트스트랩 | `supabase/seed/0001_admin_entity.sql.example` | 수동 1회 SQL(템플릿) | IMPLEMENTED_UNTESTED |
 | CI | `.github/workflows/ci.yml` (사용자 추가, `main`) | 실행 `48747884471` 성공 (2026-12-11 08:46Z) | 검증됨 |
 | P0 smoke (생성→claim→submit) | `/agent` + `v1_create_smoke_task`/`v1_claim_task`/`v1_submit_task_result` | 모의 7건 + INTEGRATION 19건 | IMPLEMENTED_UNTESTED (실제 DB 적용 전) |
@@ -35,15 +49,15 @@ SQL을 적용하지 않았고**, 실제 외부 AI 앱 왕복도 아직 없습니
 
 | ID | 요구사항(요약) | 단계 | 구현 위치(예정) | 검증 | 상태 |
 |---|---|---|---|---|---|
-| D01 | 완전 자동 운영형(기획→배정→수행→검증→보고→후속) | P2·P4 | `supabase/functions`, `src/domain` | T01·T09 | NOT_STARTED (P0: 상태 머신 미러만) |
+| D01 | 완전 자동 운영형(기획→배정→수행→검증→보고→후속) | P2·P4 | 상태 전이·검수·취소 RPC, `/agent` | T01·T09 | PARTIAL (P2 라이프사이클 폐쇄, 기획·하위 업무는 P4) |
 | D02 | 인격 ID와 앱/계정/실행 바인딩 분리 | P1 | `app_private.entities`(`auth_user_id`·`role`·`kind`) | T02·T16 | PARTIAL (entities·role만, binding 테이블 없음) |
-| D03 | 규칙 엔진 + AI 의미 판단 혼합 지휘 | P2·P4 | RPC + PLAN 작업 | T09·T11 | NOT_STARTED |
-| D04 | 능력 기반 동적 조직·주업무 보호 | P2 | 배정 점수 RPC | T01·T02 | NOT_STARTED |
+| D03 | 규칙 엔진 + AI 의미 판단 혼합 지휘 | P2·P4 | 전이 트리거·한도·검수 RPC | T09·T11 | PARTIAL (규칙 강제만, PLAN은 P4) |
+| D04 | 능력 기반 동적 조직·주업무 보호 | P2 | 동시 실행·quota 한도 | T01·T02 | PARTIAL (한도만, 능력 점수·주업무 보호 없음) |
 | D05 | 다중 연결 + 대체 경로 | P3 | `ExecutionBinding.mode` | T21·T22 | NOT_STARTED |
 | D06 | 계층형 기억(user/global/workspace/project/agent/task) | P1·P5 | `app_private.knowledge` | T13 | IMPLEMENTED_UNTESTED (테이블·제약만, 조회 RPC 없음) |
-| D07 | 무료 최대 활용 + 지능형 대기열 | P2 | `v1_claim_task`, quota group | T07 | PARTIAL (원자 claim만, quota group 없음) |
+| D07 | 무료 최대 활용 + 지능형 대기열 | P2 | `v1_claim_task`, 동시 실행·quota 한도 | T07 | PARTIAL (원자 claim·quota group 한도, 무료 한도 관측은 P5) |
 | D08 | 계층형 자율 기획(목표→계획→하위) | P4 | `v1_submit_plan` | T09·T10 | NOT_STARTED |
-| D09 | 위험도 기반 승인·외부 행동 통제 | P2 | `policies`, approvals | T06·T24 | NOT_STARTED (테이블만) |
+| D09 | 위험도 기반 승인·외부 행동 통제 | P2·P4 | `policies`(limit), 관리자 검수 | T06·T24 | PARTIAL (한도 정책·관리자 검수, 승인/EFFECT 키 없음) |
 | D10 | 적응형 교차검증(규칙/자체/독립/반론/승인) | P4 | `reports`, verification RPC | T12 | NOT_STARTED |
 | D11 | 비동기 병렬 실행(의존성만 대기) | P2 | `tasks.depends_on` | T01·T18 | NOT_STARTED |
 | D12 | 분산 실행(앱 자체 + 무료 클라우드) | P3 | `/agent`, worker 후보 | T21·T22 | PARTIAL (화면·RPC 경로만) |
@@ -57,19 +71,20 @@ SQL을 적용하지 않았고**, 실제 외부 AI 앱 왕복도 아직 없습니
 | D20 | 기존 자산 보존 + 단계적 재편 | P8 | 이관 스크립트·비교 운전 | T26 | NOT_STARTED |
 | D21 | 웹 자율 접속 + 다중 인증(API 없이) | P0·P3 | `/agent`, `/login` | T21·T22 | PARTIAL (실제 호출 코드·모의 테스트, 실제 앱·실제 로그인 미검증) |
 | D22 | 관리자 UI + AI UI + 표준 인터페이스 | P6 | `src/app`, `src/features` | T23 | PARTIAL (라우트 3개 + v1 RPC 실연결) |
-| D23 | 적응형 분산 접속·연속 처리 | P2·P3 | claim 루프·임대 정책 | T22 | PARTIAL (재접속·1임대 제한, 하트비트·연속 루프 없음) |
+| D23 | 적응형 분산 접속·연속 처리 | P2·P3 | 하트비트·최대 임대·회수 | T22 | PARTIAL (임대 수명 관리·재배정, 실제 앱 연속 실행 미실측) |
 | D24 | 다단계 업무 전달(의존성·인수인계) | P4 | `tasks`/`reports` | T09·T10 | NOT_STARTED |
-| D25 | 원인 기반 자율 복구 | P2 | failure code 처리 | T04·T17 | NOT_STARTED |
-| D26 | 적응형 통합 관제 | P6 | `/ops` | T27 | NOT_STARTED |
+| D25 | 원인 기반 자율 복구 | P2·P4 | 만료 회수·재작업·차단 | T04·T17 | PARTIAL (LEASE_EXPIRED·회수·재작업 경로, 실패 코드 분류는 P4) |
+| D26 | 적응형 통합 관제 | P2·P6 | `/agent` 임대·하트비트 현황 | T27 | PARTIAL (임대·하트비트 표시, `/ops` 없음) |
 | D27 | 다차원 성과 최적화 | P5 | 평가 테이블/지표 | T28 | NOT_STARTED |
 | D28 | 자율 개발 + 검증 + 안전 배포 | P0·P7 | 브랜치·PR·CI·배포 게이트 | T25 | PARTIAL (PR·CI 동작, 배포·원복 없음) |
 | D29 | 적응형 통합 워크스페이스 UI | P6 | 반응형 레이아웃 | T23 | PARTIAL (기본 셸·모바일) |
-| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT 77 · INTEGRATION 19 · REAL-APP 0) |
+| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 71 · INTEGRATION 49 · REAL-APP 0) |
 
 ## 갱신 규칙
 
 - 상태를 올릴 때는 **증거 링크**(CI 실행, 테스트 출력, event ID, 스크린샷 경로, 관측 시각)를 같은 행에 적는다.
 - `REAL_APP_VERIFIED`는 실제 앱 실행 기록이 있을 때만. UI 배포만으로는 올리지 않는다.
 - INTEGRATION은 실제 PostgreSQL 엔진에 마이그레이션을 적용한 경우만. Supabase 호스팅 프로젝트에
-  적용한 뒤의 확인은 별도 증거(적용 시각·`select` 결과)로 남긴다.
+  적용한 뒤의 확인은 별도 증거(적용 시각·`select` 결과)로 남긴다. P1의 적용·라이브 왕복은 사용자
+  확인이며, 이 저장소에는 실행 ID·행 캡처가 없다(P2 적용 시 함께 남긴다).
 - 요구사항 해석이 바뀌면 `DECISIONS.md`에 새 항목을 추가하고 이 표의 “구현 위치”를 고친다.
