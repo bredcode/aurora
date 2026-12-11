@@ -3,9 +3,9 @@
 출시(정식 릴리스) 전 점검표. **체크는 증거가 있을 때만** 합니다. 각 항목 옆에 증거 위치를 적습니다.
 
 > 2026-12-11 현재: P1·P2 마이그레이션이 운영 프로젝트에 적용되어 있습니다(사용자 확인). PR #4(P3 AI
-> 워커)는 `main`에 머지되었고, P4(기획·협업·검증)가 이 PR로 올라와 UNIT·MOCK 114건 · INTEGRATION
-> 95건(합계 209)이 통과합니다. **P3·P4 마이그레이션은 아직 운영 DB에 적용하지 않았습니다**(P3 → P4
-> 순서, 승인 후 사용자 수행, RUNBOOK 2-2b·2-2c).
+> 워커)·PR #5(P4 기획·협업·검증)는 `main`에 머지되었고, P5(기억·성과·학습)가 이 PR로 올라와
+> UNIT·MOCK 128건 · INTEGRATION 126건(합계 254)이 통과합니다. **P3·P4·P5 마이그레이션은 아직 운영
+> DB에 적용하지 않았습니다**(P3 → P4 → P5 순서, 승인 후 사용자 수행, RUNBOOK 2-2b~2-2d).
 
 ## P0 — 실제 연결 확인
 
@@ -77,11 +77,15 @@
 
 ## P5 — 기억·성과·학습
 
-- [ ] 스코프별 기억 검색·권한 필터·입력 예산
-- [ ] `truth_state` 구분, 상충 기억 검증 업무
-- [ ] 평가 근거·표본·미측정 표시
-- [ ] 개선 제안의 버전·검증·원복(T28)
-- [ ] 앱 생애주기·EOS 절차(T16)
+- [x] 스코프별 기억 검색·권한 필터·입력 예산 — `v1_search_knowledge` (INTEGRATION, T13)
+- [x] `truth_state` 구분, 상충 기억 검증 업무 — `v1_propose_knowledge`·`v1_resolve_knowledge`·VERIFY 업무 (INTEGRATION)
+- [x] 기억 버전 이력·과거 버전 원복 — `supersedes_id`·`v1_list_knowledge_versions`·restore (INTEGRATION)
+- [x] 평가 근거·표본·미측정 표시 — `evaluations`·`v1_record_evaluation` 6항목·coverage (INTEGRATION)
+- [x] 개선 제안의 버전·검증·원복(T28) — 동결·표본·위험등급·회귀 원복·실패 사유 보존 (INTEGRATION)
+- [x] 앱 생애주기·EOS 절차(T16) — 전이 가드, EOS 인증 폐기·가용 차단·이력 보존 (INTEGRATION)
+- [x] 신규 앱·계정·바인딩 등록 — `v1_register_app_binding`·`/apps` 폼 (INTEGRATION·MOCK)
+- [ ] P5 마이그레이션 운영 프로젝트 적용 및 적용 후 확인 — RUNBOOK 2-2d
+- [ ] 운영 데이터로 기억 충돌 승인·학습 회귀 원복·EOS 전이 1회씩 확인 — RUNBOOK 2-2d 연기 확인
 
 ## P6 — 관리자 전체 UI
 

@@ -1,0 +1,314 @@
+/**
+ * UNIT — /memory against a mocked Supabase client (MOCK).
+ *
+ * The page only calls v1 RPCs. These tests check that a secret is never offered,
+ * an expired memory is labelled, a conflict needs an explicit admin decision and
+ * the version history shows the earlier row instead of hiding it.
+ */
+import { render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Session } from '@supabase/supabase-js'
+
+const supabaseMock = vi.hoisted(() => ({ getSupabaseClient: vi.fn() }))
+
+vi.mock('../../src/lib/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/env')>()
+  return {
+    ...actual,
+    resolvePublicEnv: () => ({
+      supabaseUrl: 'https://qhfkxytjtckkhchelwjl.supabase.co',
+      publishableKey: 'sb_publishable_fixture_for_tests_only',
+      configured: true,
+      issue: null,
+    }),
+  }
+})
+
+vi.mock('../../src/lib/supabase', () => ({ getSupabaseClient: supabaseMock.getSupabaseClient }))
+
+import { MemoryPage } from '../../src/features/memory/MemoryPage'
+import type { KnowledgeItem } from '../../src/lib/auroraApi'
+
+function knowledge(over: Partial<KnowledgeItem> = {}): KnowledgeItem {
+  return {
+    id: 'k-1',
+    scope: 'workspace',
+    scopeEntityId: null,
+    key: 'benefit/depot',
+    title: '창고 수령',
+    bodyMd: '토요일 수령은 공식 공지로 확인되지 않았다.',
+    truthState: 'observed',
+    sensitivity: 'internal',
+    confidence: null,
+    status: 'active',
+    validFrom: '2026-12-01T00:00:00Z',
+    validUntil: null,
+    expired: false,
+    supersedesId: null,
+    sourceReportId: null,
+    workspaceId: null,
+    projectId: null,
+    agentId: null,
+    resolvedAt: null,
+    resolvedBy: null,
+    metadata: { proposedBy: 'entity-agent' },
+    version: 1,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    ...over,
+  }
+}
+
+function makeSession(): Session {
+  return {
+    access_token: 'fixture-access-token',
+    refresh_token: 'fixture-refresh-token',
+    expires_in: 3600,
+    token_type: 'bearer',
+    expires_at: 1_900_000_000,
+    user: { id: 'user-1', email: 'admin@example.com' },
+  } as unknown as Session
+}
+
+function envelope<T>(data: T, overrides: Record<string, unknown> = {}) {
+  return { ok: true, code: 'OK', message: 'OK', data, requestId: 'req-1', ...overrides }
+}
+
+function setup(options: { role?: 'admin' | 'agent' } = {}) {
+  const role = options.role ?? 'admin'
+  const directive = knowledge({
+    id: 'k-directive',
+    scope: 'user',
+    key: 'policy/shipping',
+    title: '배송지 제출',
+    truthState: 'user_directive',
+    bodyMd: '외부 폼 제출은 확인 후에만 한다.',
+  })
+  const expired = knowledge({ id: 'k-old', key: 'benefit/old', expired: true })
+  const proposed = knowledge({
+    id: 'k-proposed',
+    status: 'proposed',
+    truthState: 'disputed',
+    key: 'benefit/depot',
+    bodyMd: '토요일도 13시까지 운영한다.',
+  })
+
+  const client = {
+    auth: {
+      getSession: vi.fn().mockResolvedValue({ data: { session: makeSession() }, error: null }),
+      onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+    },
+    rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => {
+      switch (fn) {
+        case 'v1_whoami':
+          return {
+            data: envelope({
+              entity: {
+                id: role === 'admin' ? 'entity-admin' : 'entity-agent',
+                role,
+                kind: role === 'admin' ? 'human' : 'agent',
+                name: role === 'admin' ? 'Admin' : 'Agent One',
+                handle: role === 'admin' ? 'admin' : 'agent1',
+                status: 'active',
+              },
+            }),
+            error: null,
+          }
+        case 'v1_search_knowledge': {
+          const includeExpired = args.p_include_expired === true
+          // The mock returns the expired row so the label can be checked; the
+          // server is what actually filters it out by default.
+          const items = [directive, expired]
+          return {
+            data: envelope({
+              items,
+              count: items.length,
+              total: items.length,
+              offset: 0,
+              limit: 12,
+              nextOffset: null,
+              truncated: false,
+              budgetBytes: 12288,
+              usedBytes: 800,
+              scopes: null,
+              truthStates: null,
+              includeExpired,
+              budgetPolicy: { maxItems: 20, maxBytes: 12288 },
+            }),
+            error: null,
+          }
+        }
+        case 'v1_list_knowledge_conflicts':
+          return { data: envelope({ conflicts: [proposed], count: 1 }), error: null }
+        case 'v1_propose_knowledge':
+          return {
+            data: envelope(
+              {
+                knowledge: proposed,
+                conflict: true,
+                conflictWith: {
+                  knowledgeId: 'k-1',
+                  existingTruthState: 'verified_fact',
+                  proposedTruthState: 'observed',
+                  existingVersion: 2,
+                },
+                verifyTaskId: 'task-verify',
+                supersededId: null,
+              },
+              { code: 'CONFLICT_RECORDED', message: '같은 키의 활성 기억과 충돌합니다.' },
+            ),
+            error: null,
+          }
+        case 'v1_resolve_knowledge':
+          return {
+            data: envelope(
+              {
+                decision: args.p_decision,
+                knowledge: knowledge({ id: proposed.id, status: 'active', truthState: 'verified_fact' }),
+              },
+              { message: '기억을 승인해 활성화했습니다.' },
+            ),
+            error: null,
+          }
+        case 'v1_list_knowledge_versions':
+          return {
+            data: envelope({
+              scope: 'workspace',
+              key: 'benefit/depot',
+              versions: [
+                knowledge({ id: 'k-new', version: 2, status: 'active' }),
+                knowledge({ id: 'k-1', version: 1, status: 'superseded' }),
+              ],
+              count: 2,
+            }),
+            error: null,
+          }
+        default:
+          return { data: null, error: { message: `unexpected rpc ${fn}` } }
+      }
+    }),
+  }
+
+  supabaseMock.getSupabaseClient.mockReturnValue(client)
+  return { client }
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryPage />
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('/memory', () => {
+  it('shows truth states, scope and an expired mark from the search result', async () => {
+    setup()
+    renderPage()
+
+    expect(await screen.findByRole('heading', { name: '기억 검색' })).toBeInTheDocument()
+    expect((await screen.findAllByText('창고 수령')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/사용자 지시/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/전역 정책|워크스페이스/).length).toBeGreaterThan(0)
+    expect(screen.getByText('만료')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '기억 충돌 검토' })).toBeInTheDocument()
+    expect(screen.getByText(/토요일도 13시까지/)).toBeInTheDocument()
+  })
+
+  it('never offers a secret sensitivity in the proposal form', async () => {
+    setup()
+    renderPage()
+
+    await screen.findByRole('heading', { name: '기억 제안' })
+    const sensitivity = screen.getByLabelText('sensitivity')
+    const values = Array.from(sensitivity.querySelectorAll('option')).map((option) => option.getAttribute('value'))
+    expect(values).not.toContain('secret')
+  })
+
+  it('sends a proposal with its request id and reports the conflict decision', async () => {
+    const user = userEvent.setup()
+    const { client } = setup()
+    renderPage()
+
+    await screen.findByRole('heading', { name: '기억 제안' })
+
+    await user.type(screen.getByLabelText('키'), 'benefit/depot')
+    await user.type(screen.getByLabelText('본문'), '토요일도 13시까지 운영한다.')
+    await user.click(screen.getByRole('button', { name: '기억 제안' }))
+
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith(
+        'v1_propose_knowledge',
+        expect.objectContaining({
+          p_scope: 'workspace',
+          p_key: 'benefit/depot',
+          p_body_md: '토요일도 13시까지 운영한다.',
+          p_truth_state: 'observed',
+          p_sensitivity: 'internal',
+          p_request_id: expect.any(String),
+        }),
+      ),
+    )
+    expect(await screen.findByText(/같은 키의 활성 기억과 충돌합니다/)).toBeInTheDocument()
+    expect(screen.getByText(/검증 업무 task-verify/)).toBeInTheDocument()
+  })
+
+  it('requires an explicit admin decision for a disputed memory', async () => {
+    const user = userEvent.setup()
+    const { client } = setup()
+    renderPage()
+
+    await screen.findByRole('heading', { name: '기억 충돌 검토' })
+    await user.click(screen.getByRole('button', { name: '검증된 사실로 승인' }))
+
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith(
+        'v1_resolve_knowledge',
+        expect.objectContaining({
+          p_knowledge_id: 'k-proposed',
+          p_decision: 'accept',
+          p_truth_state: 'verified_fact',
+          p_request_id: expect.any(String),
+        }),
+      ),
+    )
+    expect(await screen.findByText(/기억을 승인해 활성화했습니다/)).toBeInTheDocument()
+  })
+
+  it('hides the conflict inbox and deprecate action from an executor', async () => {
+    setup({ role: 'agent' })
+    renderPage()
+
+    await screen.findByRole('heading', { name: '기억 제안' })
+    expect(screen.queryByRole('heading', { name: '기억 충돌 검토' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '폐기 표시' })).not.toBeInTheDocument()
+  })
+
+  it('lists the earlier version in the history and offers a restore for an admin', async () => {
+    const user = userEvent.setup()
+    const { client } = setup()
+    renderPage()
+
+    await screen.findByRole('heading', { name: '버전 이력' })
+    await user.type(screen.getByLabelText('이력 키'), 'benefit/depot')
+    await user.click(screen.getByRole('button', { name: '이력 조회' }))
+
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith('v1_list_knowledge_versions', {
+        p_scope: 'workspace',
+        p_key: 'benefit/depot',
+        p_scope_entity_id: null,
+        p_limit: 20,
+      }),
+    )
+    expect(await screen.findByText('v2')).toBeInTheDocument()
+    expect(screen.getByText('v1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '이 버전으로 원복' })).toBeInTheDocument()
+  })
+})

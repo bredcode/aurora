@@ -3,10 +3,10 @@
 > Intelligence in motion.
 
 사람이 목표를 입력하면 가용한 AI 에이전트가 정해진 실행 기회에 업무를 **가져가(pull)** 분해·수행·검증·보고하는 운영센터입니다.
-이 저장소는 그 운영센터의 **P4 기획·협업·검증 엔진** 단계입니다. P1·P2 마이그레이션은 운영
-프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), P3·P4 코드와
-`/agent`·`/apps`·`/planning` 호출은 구현·검증(UNIT·MOCK·INTEGRATION) 완료했지만 **P3·P4
-마이그레이션의 운영 적용과 실제 외부 AI 앱 왕복은 아직 전입니다**.
+이 저장소는 그 운영센터의 **P5 기억·집단학습·성과·생애주기** 단계입니다. P1·P2 마이그레이션은 운영
+프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), P3·P4·P5 코드와
+`/agent`·`/apps`·`/planning`·`/memory`·`/learning` 호출은 구현·검증(UNIT·MOCK·INTEGRATION)
+완료했지만 **P3~P5 마이그레이션의 운영 적용과 실제 외부 AI 앱 왕복은 아직 전입니다**.
 
 | 항목 | 값 |
 |---|---|
@@ -24,7 +24,7 @@
 
 **되는 것**
 
-- `npm run dev` / `build`로 정적 SPA 빌드, 라우트 `/` · `/login` · `/agent` · `/apps` · `/planning`
+- `npm run dev` / `build`로 정적 SPA 빌드, 라우트 `/` · `/login` · `/agent` · `/apps` · `/planning` · `/memory` · `/learning`
 - Supabase Auth 실제 로그인·로그아웃·세션 구독과 `v1_whoami` 엔티티·역할 표시
 - `/agent`에서 `v1_list_agent_tasks` 목록 → `v1_claim_task` 가져오기(임대 토큰 포함) → `v1_heartbeat_lease` 임대 연장·체크포인트 → `v1_submit_task_result` 제출 / `v1_report_task_failure` 실패·부분 결과 보고
 - `/agent` P3: 새로고침 시 임대 자동 복원, §9.4 반복 지침 표준·짧은 버전 복사, 일반 필드 ↔ JSON/요약 전환과 Markdown 복사, 세션 종료(로그아웃)
@@ -34,15 +34,18 @@
 - `/agent` 협업 카드: 선택 업무의 thread 읽기·`v1_send_message` 전송, VERIFY 업무 claim 시 `v1_submit_verification` 판정 제출
 - P4 엔진: `v1_submit_plan`(순환·깊이 3·하위 12·root 40·예산 원자 검증), 선행 완료 시 자동 open/실패 시 blocked, `waiting_dependency`·`waiting_approval`, 원본 불변 정정(`revision_of`), 독립 검증(레벨 2+ 작성자 거절)·라운드 3, payload 해시·만료 결속 승인, `v1_emergency_stop`, `effect_key` 중복 방지
 - 상태 전이 그래프를 트리거로 강제(`v1_task_state_machine`으로 조회, `failed` 종결 포함), UI 미러(`OPERATIONAL_*`)와 서버 간선을 INTEGRATION에서 비교, `request_id` 멱등, 동시 실행·quota group 한도, 바인딩 가용성 게이트
-- P1·P2·P3·P4 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 95건
+- `/memory`: `v1_search_knowledge`(스코프·sensitivity·truth_state·유효기간, 8~20건/12KiB 예산, secret 미반환) · `v1_propose_knowledge`(충돌 시 disputed+VERIFY) · `v1_resolve_knowledge`(승인·반려·폐기·원복) · 버전 이력
+- `/learning`: 학습 제안(기준선·최소 표본·성공/실패 기준·원복 버전, 동결 정책, 위험등급 자동 승격 차단) · 회귀 원복 · 6항목 성과 평가(미측정 점수 조작 금지·coverage 표시)
+- `/apps` 등록 폼: `v1_register_app_binding`(admin, app·account·candidate/probation binding), lifecycle 전이 강제와 EOS 인증 폐기·이력 보존
+- P1~P5 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 126건
 - 환경변수 미설정·미로그인·마이그레이션 미적용 시 흰 화면 대신 사유 표시 + 버튼 비활성
 - CI가 저장소 포함되어 PR·main push에서 lint → typecheck → test → build → 비밀 스캔 실행(`main` run `48747884471` 성공)
-- 로컬에서 lint → typecheck → test(UNIT·MOCK 114 + INTEGRATION 95 = 209) → build (Node 24.24.0)
+- 로컬에서 lint → typecheck → test(UNIT·MOCK 128 + INTEGRATION 126 = 254) → build (Node 24.24.0)
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **P3·P4 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql` → `20261211210000_p4_planning_collab_verification.sql` 순서로 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b·2-2c). P4는 P3에 의존합니다
-- 앱·계정·바인딩 실제 등록·앱별 실측 미착수 — `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL), 판정은 전부 `not_tested`
+- **P3·P4·P5 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql` → `20261211210000_p4_planning_collab_verification.sql` → `20261211220000_p5_memory_learning_performance.sql` 순서로 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b~2-2d). P4는 P3에, P5는 P4에 의존합니다
+- 앱별 실측 미착수 — 등록은 `/apps` 폼 또는 `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL), 판정은 전부 `not_tested`
 - 만료 임대 회수 Cron 미등록 (RUNBOOK 2-3)
 - 실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복 (P0 게이트, 미완료)
 - 에이전트 전용 Auth 계정·실행 바인딩 분리, effect_key를 실제 외부 실행·영수증 대조에 연결하는 경로, workspace 범위 긴급 정지(멤버십 레지스트리 필요)
@@ -100,13 +103,13 @@ docs/
   RELEASE_CHECKLIST.md    P0~P8 및 출시 게이트
 src/
   app/                    라우트·셸
-  features/               home · auth · agent · apps · planning
+  features/               home · auth · agent · apps · planning · memory · learning
   components/             공통 UI
   lib/                    env · supabase client · auroraApi(v1 RPC 계층)
   domain/                 상태 머신 등 공통 규칙(UI 미러)
   styles/                 디자인 토큰·전역 스타일
 supabase/
-  migrations/             P1~P4 테이블·RLS·RPC (P1·P2 적용, P3·P4 미적용)
+  migrations/             P1~P5 테이블·RLS·RPC (P1·P2 적용, P3~P5 미적용)
   seed/                   관리자 엔티티 1회 부트스트랩 템플릿
   README.md               적용 순서·보안 경계
 tests/unit/               페이지·API 단위 테스트 (MOCK/UNIT)

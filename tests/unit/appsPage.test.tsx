@@ -136,6 +136,30 @@ function setup(options: { role?: 'admin' | 'agent'; bindings?: BindingSummary[] 
             }),
             error: null,
           }
+        case 'v1_list_agents':
+          return {
+            data: envelope({
+              agents: [
+                { id: 'entity-agent', name: 'Agent One', handle: 'agent1', kind: 'agent', status: 'active' },
+                { id: 'entity-agent2', name: 'Agent Two', handle: 'agent2', kind: 'agent', status: 'active' },
+              ],
+              count: 2,
+            }),
+            error: null,
+          }
+        case 'v1_register_app_binding':
+          return {
+            data: envelope(
+              {
+                app: { id: 'app-new', name: args.p_app && (args.p_app as { name: string }).name, handle: 'new-app', meta: {}, created: true },
+                account: { id: 'account-new', name: '계정 1', created: true },
+                binding: makeBinding({ id: 'binding-new', name: '새 앱 · 계정 1', lifecycle: 'candidate' }),
+                lifecycle: 'candidate',
+              },
+              { message: '새 앱·계정·바인딩을 등록했습니다.' },
+            ),
+            error: null,
+          }
         case 'v1_update_binding_state': {
           const target = all.find((binding) => binding.id === args.p_binding_id)
           const lifecycle = (args.p_lifecycle as string | null) ?? target?.lifecycle ?? null
@@ -260,6 +284,33 @@ describe('/apps', () => {
     )
   })
 
+  it('registers a new app for an admin as a candidate binding', async () => {
+    const user = userEvent.setup()
+    const { client } = setup()
+    renderPage()
+
+    await screen.findByRole('heading', { name: '새 앱·계정·바인딩 등록' })
+
+    await user.type(screen.getByLabelText('앱 이름'), '새 앱')
+    await user.type(screen.getByLabelText(/안정 식별자/), 'new-app')
+    await user.type(screen.getByLabelText('계정 label'), '계정 1')
+    await user.type(screen.getByLabelText(/무료 정책 출처/), 'https://example.com/free')
+    await user.click(screen.getByRole('button', { name: '등록' }))
+
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith(
+        'v1_register_app_binding',
+        expect.objectContaining({
+          p_app: expect.objectContaining({ name: '새 앱', handle: 'new-app' }),
+          p_account: expect.objectContaining({ label: '계정 1' }),
+          p_binding: expect.objectContaining({ agentId: 'entity-agent', lifecycle: 'candidate' }),
+          p_request_id: expect.any(String),
+        }),
+      ),
+    )
+    expect(await screen.findByText(/새 앱 \/ 계정 1/)).toBeInTheDocument()
+  })
+
   it('hides the admin controls from a non-admin executor', async () => {
     setup({ role: 'agent' })
     renderPage()
@@ -267,5 +318,6 @@ describe('/apps', () => {
     expect(await screen.findByRole('heading', { name: '연결된 바인딩' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '전체 바인딩 관제' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '상태 적용' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '새 앱·계정·바인딩 등록' })).not.toBeInTheDocument()
   })
 })

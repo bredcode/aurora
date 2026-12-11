@@ -335,6 +335,41 @@
 - **검증**: UNIT(MOCK) — 목록·DAG 대기 상태·승인 RPC 인자·payload 변경 거절 표시·세션 없음 비활성, 협업 카드 전송·검증 제출·자체 검증 거절·승인 대기 안내. INTEGRATION — 상태·간선 미러 일치.
 - **상태**: 구현 결정(위임 범위) · UNIT_PASS(MOCK) · INTEGRATION_PASS · 운영 DB 미적용
 
+## D-042 계층형 기억의 버전·충돌·입력 예산
+
+- **결정**: `knowledge`에 `workspace_id`·`project_id`·`agent_id`·`scope_entity_id`·`valid_from`·`valid_until`·`supersedes_id`를 추가하고, 상태 집합에 `proposed`를 넣었다. 활성 버전은 `(scope, scope_entity_id, key)`당 하나만 존재하도록 부분 unique 인덱스로 강제한다. `v1_propose_knowledge`는 같은 키의 활성 행이 있으면 그 행을 덮어쓰지 않고 `status='proposed'`, `truth_state='disputed'` 행과 VERIFY 업무를 만든다. `v1_resolve_knowledge`(admin)가 `accept`·`reject`·`deprecate`·`restore`로 정리하며, `restore`는 현재 활성 행을 superseded로 내리고 과거 행을 새 버전 번호로 다시 활성화한다. `v1_search_knowledge`는 스코프→truth_state(user_directive → verified_fact → observed → inference) → 최신 유효기간 순으로 정렬하고, 기본 12건·12KiB(최대 20건)에서 멈추며 `nextOffset`으로 다음 페이지를 알려 준다.
+- **이유**: §4.4·§8.1·§8.2, T13 “잘못된 사실 자동 승격 금지, 이전 버전 조회/원복”. AI가 같은 키에 새 관측을 했다는 이유만으로 기존의 검증된 사실을 조용히 바꾸면, 그 사실에 기반한 승인·보고가 무엇을 근거로 했는지 사라진다.
+- **영향**: `disputed`/`deprecated`는 제안 API로 직접 만들 수 없다. `version`은 행 리비전이 아니라 키 이력의 순서로 쓰며, 상태 변경 시 올리지 않는다. 만료된 기억은 기본 검색에서 빠지고 `p_include_expired`로만 `expired=true`와 함께 보인다. `proposed` 행은 검색 결과에 포함하지 않는다(충돌함에서만).
+- **검증**: INTEGRATION — 정상 제안·검색, 사용자 지시 우선 정렬, 충돌 시 기존 행 불변·disputed 제안·VERIFY 업무 생성, 승인 후 버전 이력 2건, 과거 버전 원복 후 새 행 보존, 만료 기본 제외/표시, 3000바이트 5건에서 4KiB 예산 1건·nextOffset, 실행자의 user_directive/global 거절, verified_fact의 source_report 필수.
+
+## D-043 비밀값은 기억에 저장하지 않는다
+
+- **결정**: `v1_propose_knowledge`는 `sensitivity='secret'`을 `SECRET_NOT_STORED`로 거절하고, `v1_search_knowledge`는 어떤 역할(admin 포함)에게도 secret 행을 반환하지 않는다. `restricted`·`sensitive`는 소유 에이전트 또는 그 스코프 엔티티, admin만 본다. 실행자는 `user` 스코프에서는 승인된 `user_directive`만, `global` 스코프는 만들 수 없다.
+- **이유**: §4.4 “개인정보·비밀키 저장 금지”, §8.2 “민감 정보는 원문 대신 최소한의 안전한 요약만”, AGENTS.md §1. 기억은 프롬프트 패킷으로 여러 실행자에게 흘러가므로, 한 번 저장된 비밀은 회수할 수 없다.
+- **영향**: 비밀은 볼트에 두고 기억에는 참조(이름·용도)만 남긴다. 화면의 sensitivity 선택지에도 secret이 없다. admin도 secret 행을 읽을 수 없으므로, 운영에서 secret 행이 생겼다면 그 자체가 사고 신호다(현재 API로는 생성 불가).
+- **검증**: INTEGRATION — secret 제안 거절과 미저장, restricted 기억이 소유자에게만 보이고 다른 실행자에게 0건.
+
+## D-044 학습 제안: 동결·표본·위험 등급·원복
+
+- **결정**: `learning_proposals`는 `baseline`·`sample.minSampleSize`·`success_criteria`·`failure_criteria`·`rollback_version`을 필수로 저장한다. `v1_evaluate_learning_proposal`은 ① `policy.learning_experiment_freeze`(data.frozen=true, 만료 전)가 있으면 `EXPERIMENT_FROZEN`으로 아무것도 바꾸지 않고, ② 표본이 최소치에 못 미치면 `evaluating`으로 두고 `INSUFFICIENT_SAMPLE`, ③ 어떤 지표든 허용 오차를 넘겨 악화되면 승격하지 않고(이미 승격된 경우 `applied_knowledge_id`를 원복) `failure_reason`을 보존한다. `risk_class`가 `low`가 아니면(보안·비용·사용자 목표·핵심 코드·승인 정책) 실행자는 승격할 수 없고 admin만 승인한다. 실행자가 자기 제안을 스스로 평가해 low 위험을 자동 승격하는 것도 막는다(`selfReview`).
+- **이유**: §8.3 “검증된 저위험 절차만 제한적으로 자동 승격”, “보안·비용·사용자 목표·핵심 코드·승인 정책 변경은 자동 승격 금지”, T28. 자동 승격을 넓히면 AI가 자기 지침을 스스로 완화할 수 있다.
+- **영향**: 승격은 `target_knowledge_id`가 있을 때만 지식 버전을 만든다(없으면 절차 변경 기록만). 원복은 적용 행을 superseded로 내리고 `supersedes_id`의 이전 행을 다시 활성화하며, 실패 사유·표본·지표는 지우지 않는다. 동결 정책은 `policies`의 최신 활성 행을 따른다(해제는 state 변경).
+- **검증**: INTEGRATION — 필수 필드 거절, 표본 미달 상태 유지, low 위험 승격과 지식 버전 생성, 원복 후 이전 행 활성·새 행 보존, security/cost 자동 승격 차단과 admin 승인, 동결 중 EXPERIMENT_FROZEN·상태 불변, 자가 평가 거절, 회귀 시 rejected/rolled_back과 실패 사유.
+
+## D-045 성과 평가는 미측정을 0점으로 만들지 않는다
+
+- **결정**: `evaluations.items`는 §8.4의 6개 항목(정확성·품질 25, 목표 기여 25, 활용 가치 20, 실행 성공률 10, 무료 자원 효율 10, 사용자 시간 절감 10)을 모두 요구한다. 가중치는 서버 상수이며 클라이언트가 보낸 weight는 무시한다. `measurement`가 `unmeasured`이면 `score`는 반드시 null이어야 하고(숫자를 보내면 `UNMEASURED_SCORE`), 총점은 측정·추정 항목만 합산한다. `measured_weight`와 `coverage(0~1)`를 함께 저장해 “무엇을 모르는지”를 드러낸다. 기록은 admin만, 조회는 admin 전체·실행자는 자기 평가만.
+- **이유**: §8.4 “미확인 항목은 0점이나 만점으로 조작하지 않고 미측정 표시; 비교 시 공통 측정 항목 및 표본을 고려”, T28. 총점만 보이면 미측정 70점이 0점처럼 읽혀 순위가 왜곡된다.
+- **영향**: 모든 항목이 미측정이면 `total_score`는 null이다. 점수 자동 재배정은 이 PR 범위 밖이며(§8.4의 표본 이후 규칙), 배정 가중치 변경은 학습 제안 + admin 승인 경로로만 한다.
+- **검증**: INTEGRATION — 6항목 기록 시 총점 55·측정 비중 70%·coverage 0.7, 미측정 점수 거절, 항목 누락·배점 초과 거절, 비관리자 기록 거절, 실행자별 조회 범위.
+
+## D-046 앱 생애주기·EOS·신규 앱 등록
+
+- **결정**: 트리거 `entities_binding_lifecycle_guard`가 binding의 lifecycle 전이를 `candidate → probation → active → reserve → disabled → eos`로 제한한다(active→probation 같은 강등, disabled→active 재활성은 허용, eos는 종결). `eos`로 갈 때 availability를 `blocked`로, `meta.authRevokedAt`·`eosAt`을 기록하며 행·기억·보고서·업무 이력은 지우지 않는다. `v1_register_app_binding`(admin)이 app·app_account·binding을 한 트랜잭션에서 만들고, 신규 binding은 `candidate`/`probation`만 허용하며 같은 (agent, account) 중복을 `BINDING_EXISTS`로 거절한다. `/apps`에 등록 폼을 붙였다.
+- **이유**: §9.1·§9.3, T16 “기존 인격/업무 이력 보존, 종료 바인딩 인증 폐기, 새 웹 호환 앱 데이터 등록”. EOS를 행 삭제로 처리하면 그 에이전트가 남긴 보고서·평가의 주체가 사라진다.
+- **영향**: claim 가드가 이미 eos/disabled를 제외하므로 EOS 이후 새 임대는 없다. 인증 자체는 저장하지 않으므로 “폐기”는 재사용 금지 표시와 가용 차단이다. 신규 앱은 수습 업무 증거 없이 active로 등록할 수 없다(등록 API가 거절).
+- **검증**: INTEGRATION — app/account/binding 생성과 `app.registered` event, 비관리자·중복·active 등록 거절, candidate→active 직접 전이 23514, candidate→probation→active, active→eos 후 availability blocked·meta 기록·행 유지·claim 거절·재활성 거절, `/apps` 등록 폼 UNIT(MOCK).
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
@@ -347,8 +382,8 @@
 | 실제 앱 실측 일정 | 앱별 예약 확인·로그인 협조 | P0 게이트(1개 앱 왕복) |
 | 기획 담당 | 이명박 외 대체 기획 AI 지정 여부 | 부재 시 PLAN 대기 |
 | `event-entries` 이관 착수 | P8 일정과 방식 | 기존 운영 중단 금지 |
-| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` 순서로 승인 후 적용 | P3·P4 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`이 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3 컬럼·함수에 의존한다. 절차는 RUNBOOK 2-2b·2-2c |
-| 앱·계정·바인딩 등록 | 실제 앱/계정 label·quota group·capability 확정 후 `0002_app_bindings.sql.example` 실행 | 등록은 관리자 SQL 1회. 이후 `/apps`에서 상태만 변경 |
+| 마이그레이션 실제 적용 | ~~P1 2개 파일~~·~~P2~~ **적용됨(2026-12-11 사용자 확인)** / P3 `20261211190000_p3_worker_failure_bindings.sql` → P4 `20261211210000_p4_planning_collab_verification.sql` → P5 `20261211220000_p5_memory_learning_performance.sql` 순서로 승인 후 적용 | 적용 전에는 새 RPC가 실제 서버에 없고 `/agent`·`/planning`·`/memory`·`/learning`이 SCHEMA_NOT_DEPLOYED를 표시한다. P4는 P3에, P5는 P4의 task·verification 컬럼에 의존한다. 절차는 RUNBOOK 2-2b~2-2d |
+| 앱·계정·바인딩 등록 | 실제 앱/계정 label·quota group·capability 확정 후 `/apps` 등록 폼(P5 `v1_register_app_binding`) 또는 기존 SQL 시드 | P5부터 admin 화면 등록 가능. 등록은 candidate/probation만, active 승격은 수습 증거 후 |
 | P3 재시도 예산 | 기본 2회 유지 vs 정책으로 증설 | `limit.task_retry_attempts`. 변경은 사용자 |
 | 만료 임대 회수 Cron | Supabase Cron 등록 승인(5분 간격) | `v1_reclaim_expired_leases_scheduler`는 service_role 전용. RUNBOOK 2-3 |
 | P2 동시 실행 기본값 | 에이전트당 1건 유지 vs 정책으로 증설 | 기본 1. 병렬 실행이 필요하면 `limit.agent_concurrent_claims` 값을 사용자가 정한다 |
