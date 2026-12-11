@@ -6218,3 +6218,21 @@ describe('P8 security boundary and protect mode', () => {
     expect(tasks[0].n).toBe(1)
   })
 })
+
+
+describe('A03 lease context access', () => {
+  it('denies another executor and exposes only bounded current lease context', async () => {
+    const { taskId } = await newPlanTask('context test')
+    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
+    const rows = await query<{ lease_token: string }>(`select lease_token from app_private.tasks where id = '${taskId}'`)
+    const token = rows[0].lease_token
+    expect(token).toBeTruthy()
+    const rejected = await call('agent2', 'public.v1_get_task_context', `'${taskId}', '${token}'`)
+    expect(rejected.ok).toBe(false)
+    const allowed = await call('agent', 'public.v1_get_task_context', `'${taskId}', '${token}'`)
+    expect(allowed.ok).toBe(true)
+    expect(allowed.data).toMatchObject({ taskId, memory: [], predecessors: [], budgetBytes: 12288 })
+    const missing = await call('agent', 'public.v1_get_task_context', `'${taskId}', null`)
+    expect(missing.ok).toBe(false)
+  })
+})

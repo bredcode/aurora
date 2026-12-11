@@ -25,6 +25,7 @@ import { BindingStatusCard } from './BindingStatusCard'
 import { CollaborationCard } from './CollaborationCard'
 import { FailureReportCard } from './FailureReportCard'
 import { RepeatInstructionCard } from './RepeatInstructionCard'
+import { TaskContextCard } from './TaskContextCard'
 import {
   buildResultMarkdown,
   buildTaskBriefMarkdown,
@@ -749,7 +750,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   const hasOpenTask = tasks.some((task) => task.status === 'open')
   // The token is bound to the selected task; picking another task hides it.
   const leaseToken = selectedTask && lease?.taskId === selectedTask.id ? lease.token : null
-  const taskFields = taskBriefFields(selectedTask?.payload)
+  const taskFields = taskBriefFields(selectedTask?.payload, selectedTask?.objective)
   const jsonPreview = JSON.stringify(resultPayloadFromDraft(draft), null, 2)
 
   const leaseDeadline = selectedTask?.lockedUntil ? Date.parse(selectedTask.lockedUntil) : null
@@ -1037,11 +1038,17 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                   {selectedTask.kind} · {statusLabel(selectedTask.status)}
                 </dd>
                 <dt>목표</dt>
-                <dd>{taskFields.objective ?? '미확인 (payload에 objective 없음)'}</dd>
+                <dd>{taskFields.objective ?? '미확인 — 실행 전 목표를 확인하세요'}</dd>
+                <dt>필수 능력</dt>
+                <dd>{selectedTask.requiredCapabilities?.join(' · ') || '별도 요구 없음'}</dd>
+                <dt>위험도·검증 수준</dt>
+                <dd>{selectedTask.risk ?? '미확인'} · {selectedTask.verificationLevel ?? '미확인'}</dd>
                 <dt>제약</dt>
                 <dd>{taskFields.constraints.length > 0 ? taskFields.constraints.join(' · ') : '없음'}</dd>
                 <dt>제출 조건</dt>
                 <dd>{taskFields.acceptance.length > 0 ? taskFields.acceptance.join(' · ') : '없음'}</dd>
+                <dt>허용 행동 제안 (서버 승인 정책 우선)</dt>
+                <dd>{taskFields.allowedActions.join(' · ') || '없음'}</dd>
                 <dt>payload</dt>
                 <dd>
                   <span className="code-inline">
@@ -1069,6 +1076,10 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           </p>
         </section>
       </div>
+
+      {selectedTask && selectedTask.kind !== 'SMOKE' && selectedIsMineToSubmit && !leaseExpired ? (
+        <TaskContextCard key={identity.userId + ':' + selectedTask.id} client={client} taskId={selectedTask.id} leaseToken={leaseToken} enabled={role === 'admin' || !!leaseToken} />
+      ) : null}
 
       {actionError ? (
         <p className="notice notice--warn" role="alert">

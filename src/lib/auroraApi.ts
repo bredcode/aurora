@@ -176,6 +176,26 @@ export interface ClaimData {
   reconnected: boolean
 }
 
+export interface TaskContextItem {
+  id: string
+  title: string
+  text: string
+  state: string
+  sourceReportId?: string | null
+  sourceUrl?: string | null
+  observedAt?: string | null
+  version?: number
+}
+export interface TaskContextData {
+  taskId: string
+  memory: TaskContextItem[]
+  predecessors: TaskContextItem[]
+  usedBytes: number
+  budgetBytes: number
+  truncated: boolean
+  scopeNote: string
+}
+
 export interface SubmitData {
   reportId: string
   taskStatus: string
@@ -836,6 +856,9 @@ export const auroraApi = {
       p_task_id: taskId,
       p_request_id: options.requestId ?? null,
     }),
+
+  getTaskContext: (client: RpcClient, taskId: string, leaseToken: string | null) =>
+    callAurora<TaskContextData>(client, 'v1_get_task_context', { p_task_id: taskId, p_lease_token: leaseToken }),
 
   heartbeatLease: (client: RpcClient, input: HeartbeatInput) =>
     callAurora<HeartbeatData>(client, 'v1_heartbeat_lease', {

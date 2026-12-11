@@ -108,3 +108,16 @@ describe('copyable Markdown', () => {
     expect(markdown).toContain('최종 성공 여부는 서버')
   })
 })
+
+
+describe('canonical task objective', () => {
+  it('prefers the database column to a legacy payload and includes capability requirements', () => {
+    const task = { ...TASK, objective: 'DB 실제 목표', requiredCapabilities: ['research'], verificationLevel: 2 }
+    expect(taskBriefFields(task.payload, task.objective).objective).toBe('DB 실제 목표')
+    const copy = buildTaskBriefMarkdown(task)
+    expect(copy).toContain('DB 실제 목표')
+    expect(copy).toContain('research')
+    expect(copy).toContain('검증 수준: 2')
+    expect(copy).not.toContain('secret-lease-token')
+  })
+})

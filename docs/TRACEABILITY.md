@@ -132,6 +132,10 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | T29 | 보안·백업·배정 정책 변경 | admin 전용 RPC·정책 버전·감사 | INTEGRATION_PASS |
 | T30 | 전체 30개 요구사항 회귀 | 이 문서의 D01~D30 표 + `npm run test` 전체 375건 | PARTIAL — 추적표 완성, REAL-APP·운영 적용 미완 |
 
+## A03 후속 구현 (검증 전)
+
+#12: canonical objective/능력 표시, 현재 임대의 한정된 기억·선행 결과 RPC/HTML 카드. 프로젝트/워크스페이스 membership 및 전체 정책 맥락은 A07/A04와 연결 필요. CI/실측 전 IMPLEMENTED_UNTESTED.
+
 ## 무엇이 아직 “완료”가 아닌가
 
 1. **실제 외부 AI 앱 왕복(REAL-APP) 0건.** T21·T22와 D12·D21은 화면·RPC·모의 테스트까지만
