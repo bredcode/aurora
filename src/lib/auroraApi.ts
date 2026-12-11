@@ -335,6 +335,12 @@ export interface PlanNodeInput {
   depends_on?: string[]
   verify_target?: string
   required_capabilities?: string[]
+  priority?: number
+  difficulty?: 'LOW' | 'MEDIUM' | 'HIGH'
+  due_at?: string
+  constraints?: string[]
+  acceptance?: string[]
+  allowed_actions?: string[]
 }
 
 export interface PlanGraphInput {

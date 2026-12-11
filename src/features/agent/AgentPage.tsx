@@ -25,6 +25,7 @@ import { BindingStatusCard } from './BindingStatusCard'
 import { CollaborationCard } from './CollaborationCard'
 import { FailureReportCard } from './FailureReportCard'
 import { RepeatInstructionCard } from './RepeatInstructionCard'
+import { PlanSubmitCard, clearPlanDraft } from './PlanSubmitCard'
 import {
   buildResultMarkdown,
   buildTaskBriefMarkdown,
@@ -355,6 +356,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
   function handleEndSession() {
     clearDraft(identity)
+    clearPlanDraft(identity)
     setDraft(EMPTY_RESULT_DRAFT)
     setSmokeTitle('')
     setDraftMessage('이 계정·업무의 로컬 임시 결과를 지웠습니다(로컬). 서버 임대는 그대로 남아 있습니다.')
@@ -413,7 +415,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   }
 
   async function handleSubmit() {
-    if (!client || !entity || !selectedTask) return
+    if (!client || !entity || !selectedTask || selectedTask.kind === 'PLAN' || selectedTask.kind === 'VERIFY') return
 
     const summary = draft.title.trim()
     const resultPayload = {
@@ -1196,6 +1198,13 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
         </p>
       </section>
 
+      {selectedTask?.kind === 'PLAN' ? (
+        <PlanSubmitCard key={identity.userId + ':' + identity.taskId} client={client} task={selectedTask} identity={identity}
+          enabled={!serverReason && !!selectedIsMineToSubmit && !leaseExpired && busy === null}
+          onSubmitted={async () => { setLease(null); await refreshTasks() }} />
+      ) : selectedTask?.kind === 'VERIFY' ? (
+        <section className="card"><h2 className="card-title">독립 검증 업무</h2><p className="help">아래 협업 카드의 검증 결과 제출을 사용하세요.</p></section>
+      ) : (
       <section className="card" aria-labelledby="result-title">
         <div className="card-head">
           <h2 className="card-title" id="result-title">
@@ -1425,6 +1434,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           </p>
         </form>
       </section>
+      )}
 
       <FailureReportCard
         task={selectedTask}

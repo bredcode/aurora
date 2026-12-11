@@ -6218,3 +6218,28 @@ describe('P8 security boundary and protect mode', () => {
     expect(tasks[0].n).toBe(1)
   })
 })
+
+
+describe('A01 typed web planning contract', () => {
+  it('preserves optional plan node metadata and refuses generic PLAN submission', async () => {
+    const { taskId } = await newPlanTask('typed web plan')
+    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
+    expect((await submitWithRequest(taskId, null, 'agent')).ok).toBe(false)
+    const result = await submitPlan(taskId, { goal: 'test', nodes: [
+      { ...planNode('a'), priority: 77, difficulty: 'HIGH', due_at: '2099-01-01T00:00:00Z',
+        constraints: ['no cost'], acceptance: ['source'], allowed_actions: ['read only'] },
+    ] })
+    expect(result.ok).toBe(true)
+    const nodes = result.data.nodes as Array<{ priority: number; dueAt: string; payload: Record<string, unknown> }>
+    expect(nodes[0].priority).toBe(77)
+    expect(nodes[0].dueAt).toContain('2099-01-01')
+    expect(nodes[0].payload).toMatchObject({ difficulty: 'HIGH', constraints: ['no cost'], acceptance: ['source'], allowed_actions: ['read only'] })
+  })
+  it('rejects invalid node metadata atomically', async () => {
+    const { taskId } = await newPlanTask('invalid metadata')
+    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
+    const result = await submitPlan(taskId, { nodes: [planNode('a'), { ...planNode('b'), priority: 101 }] })
+    expect(result.ok).toBe(false)
+    expect(await query(`select id from app_private.tasks where parent_task_id = '${taskId}'`)).toHaveLength(0)
+  })
+})

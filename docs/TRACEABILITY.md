@@ -154,3 +154,7 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 - 요구사항 해석이 바뀌면 `docs/DECISIONS.md`에 새 항목을 추가하고 이 표의 “구현 위치”를 고칩니다.
 - 새 단계(PR)를 올릴 때마다 ① 단계 이력 표 ② D 표의 해당 행 ③ T 표의 해당 시나리오 ④ 합계 건수를
   함께 고칩니다. 합계를 코드보다 먼저 적지 않습니다.
+
+### A01 후속 구현 (검증 전)
+
+- #10: PLAN 전용 HTML 폼, 일반 PLAN/VERIFY 제출 차단, 노드 메타데이터 보존 신규 migration. UNIT/INTEGRATION 추가; CI 및 실제 웹 검증 전에는 IMPLEMENTED_UNTESTED. D01/D08/D21/D22/D24/T09/T10/T21의 기존 미검증 상태 유지.
