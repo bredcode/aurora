@@ -87,6 +87,8 @@ GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비�
     where relnamespace = 'app_private'::regnamespace and relkind = 'r' order by 1;  -- 7행, 모두 true
    select count(*) from app_private.idempotency_keys;  -- 테이블 존재
    ```
+1. PostgREST 스키마 캐시가 새 시그니처를 모르면 `/agent`가 `SCHEMA_NOT_DEPLOYED`를 표시합니다. 그때는
+   SQL Editor에서 `notify pgrst, 'reload schema';`를 실행하고 새로고침합니다.
 1. 연기 확인(운영 데이터로 1회, 관리자 계정): `/agent`에서 테스트 업무 생성 → 가져오기 → 하트비트 →
    체크포인트 저장 → 제출 → 완료 처리를 각 1회. `app_private.tasks`·`events`·`idempotency_keys` 행과
    `v1_task_state_machine()` 응답을 증거로 남깁니다.
