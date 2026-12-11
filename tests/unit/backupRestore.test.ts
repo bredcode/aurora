@@ -148,7 +148,7 @@ describe('restore plan', () => {
     const tasks = planned.dataset.tables['app_private.tasks'].rows
     const resumed = tasks.find((task: Record<string, unknown>) => task.title === '진행 중 업무')
 
-    expect(resumed?.status).toBe('open')
+    expect(resumed?.status).toBe('blocked')
     expect(resumed?.claimed_by).toBeNull()
     expect(resumed?.locked_until).toBeNull()
     expect(planned.suppressed.claimedTasks).toHaveLength(1)
@@ -186,4 +186,19 @@ describe('restore plan', () => {
       ),
     ).toThrowError(/순환/)
   })
+})
+
+
+describe('A09 backup scope and malformed input',()=>{
+ it('includes all three legacy ledgers and rejects an extra table even with a matching payload checksum',()=>{
+ const {dataset,manifest}=buildDataset({tables:sampleTables(),schemaVersion:SCHEMA,exportAt:'2026-12-11T13:00:00Z'})
+ for(const name of ['batches','items','comparisons'])expect(dataset.tables['app_private.legacy_migration_'+name]).toBeDefined()
+ dataset.tables['app_private.unapproved']={columns:[],rows:[]};manifest.payloadSha256=sha256Hex(JSON.stringify(dataset))
+ expect(verifyDataset(dataset,manifest).problems.map(p=>p.code)).toContain('TABLE_NOT_ALLOWED')
+ })
+ it('rejects a mismatched column manifest without throwing',()=>{
+ const {dataset,manifest}=buildDataset({tables:sampleTables(),schemaVersion:SCHEMA,exportAt:'2026-12-11T13:00:00Z'})
+ dataset.tables['app_private.tasks'].columns.push('secret_token');manifest.payloadSha256=sha256Hex(JSON.stringify(dataset))
+ expect(verifyDataset(dataset,manifest).problems.map(p=>p.code)).toContain('TABLE_SHAPE')
+ })
 })
