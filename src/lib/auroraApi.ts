@@ -21,6 +21,11 @@ export interface ApiEnvelope<T> {
   message: string
   data: T | null
   requestId: string | null
+  /**
+   * Set by the server's idempotency layer when this answer was replayed from an
+   * earlier call with the same request_id (nothing was executed twice).
+   */
+  replayed?: boolean
 }
 
 export interface EntitySummary {
@@ -48,6 +53,15 @@ export interface TaskSummary {
   version: number
   createdAt: string
   updatedAt: string
+  // P2 lease fields. Optional so a P1-shaped response still renders.
+  leaseStartedAt?: string | null
+  lastHeartbeatAt?: string | null
+  heartbeatCount?: number
+  attemptCount?: number
+  hasCheckpoint?: boolean
+  checkpoint?: Record<string, unknown> | null
+  checkpointSavedAt?: string | null
+  finishedAt?: string | null
 }
 
 export interface TaskListData {
@@ -58,12 +72,52 @@ export interface TaskListData {
 export interface ClaimData {
   task: TaskSummary
   leaseExpiresAt: string | null
+  leaseMaxAt?: string | null
+  limits?: {
+    concurrentClaims?: number
+    quotaGroup?: string | null
+    quotaGroupLimit?: number | null
+  }
   reconnected: boolean
 }
 
 export interface SubmitData {
   reportId: string
   taskStatus: string
+  version?: number
+}
+
+export interface HeartbeatData {
+  task: TaskSummary
+  leaseExpiresAt: string
+  leaseMaxAt: string
+  heartbeatCount: number
+  checkpointSaved: boolean
+}
+
+export interface ReviewData {
+  task: TaskSummary
+  decision: string
+  fromStatus: string
+  toStatus: string
+}
+
+export interface CancelData {
+  task: TaskSummary
+  fromStatus: string
+  toStatus: string
+}
+
+export interface ReclaimData {
+  reclaimed: number
+  taskIds: string[]
+  batchLimit: number
+}
+
+export interface TaskStateMachineData {
+  statuses: string[]
+  terminal: string[]
+  transitions: { from: string; to: string; actor: string }[]
 }
 
 export interface WhoamiData {
@@ -78,6 +132,30 @@ export interface SubmitInput {
   taskId: string
   summary: string
   result: Record<string, unknown>
+  requestId?: string | null
+  expectedVersion?: number | null
+}
+
+export interface HeartbeatInput {
+  taskId: string
+  progressNote?: string | null
+  nextStep?: string | null
+  checkpoint?: Record<string, unknown> | null
+  requestId?: string | null
+  expectedVersion?: number | null
+}
+
+export interface ReviewInput {
+  taskId: string
+  decision: 'done' | 'rework' | 'blocked' | 'reopen'
+  note?: string | null
+  requestId?: string | null
+}
+
+export interface CancelInput {
+  taskId: string
+  reason?: string | null
+  requestId?: string | null
 }
 
 const SCHEMA_NOT_DEPLOYED_MESSAGE =
@@ -144,12 +222,14 @@ export async function callAurora<T>(
   }
 
   const envelope = response.data
+  const replayed = (envelope as { replayed?: unknown }).replayed === true
   return {
     ok: envelope.ok,
     code: envelope.code,
     message: typeof envelope.message === 'string' ? envelope.message : '',
     data: (envelope.data as T | null) ?? null,
     requestId: typeof envelope.requestId === 'string' ? envelope.requestId : null,
+    ...(replayed ? { replayed: true } : {}),
   }
 }
 
@@ -159,15 +239,54 @@ export const auroraApi = {
   listAgentTasks: (client: RpcClient, status?: TaskStatus | null) =>
     callAurora<TaskListData>(client, 'v1_list_agent_tasks', { p_status: status ?? null }),
 
-  claimTask: (client: RpcClient, taskId: string) =>
-    callAurora<ClaimData>(client, 'v1_claim_task', { p_task_id: taskId }),
+  claimTask: (client: RpcClient, taskId: string, options: { requestId?: string | null } = {}) =>
+    callAurora<ClaimData>(client, 'v1_claim_task', {
+      p_task_id: taskId,
+      p_request_id: options.requestId ?? null,
+    }),
+
+  heartbeatLease: (client: RpcClient, input: HeartbeatInput) =>
+    callAurora<HeartbeatData>(client, 'v1_heartbeat_lease', {
+      p_task_id: input.taskId,
+      p_progress_note: input.progressNote ?? null,
+      p_next_step: input.nextStep ?? null,
+      p_checkpoint: input.checkpoint ?? null,
+      p_request_id: input.requestId ?? null,
+      p_expected_version: input.expectedVersion ?? null,
+    }),
 
   submitTaskResult: (client: RpcClient, input: SubmitInput) =>
     callAurora<SubmitData>(client, 'v1_submit_task_result', {
       p_task_id: input.taskId,
       p_summary: input.summary,
       p_result: input.result,
+      p_request_id: input.requestId ?? null,
+      p_expected_version: input.expectedVersion ?? null,
     }),
+
+  reviewTask: (client: RpcClient, input: ReviewInput) =>
+    callAurora<ReviewData>(client, 'v1_review_task', {
+      p_task_id: input.taskId,
+      p_decision: input.decision,
+      p_note: input.note ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  cancelTask: (client: RpcClient, input: CancelInput) =>
+    callAurora<CancelData>(client, 'v1_cancel_task', {
+      p_task_id: input.taskId,
+      p_reason: input.reason ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
+
+  reclaimExpiredLeases: (client: RpcClient, options: { limit?: number; requestId?: string | null } = {}) =>
+    callAurora<ReclaimData>(client, 'v1_reclaim_expired_leases', {
+      p_limit: options.limit ?? 50,
+      p_request_id: options.requestId ?? null,
+    }),
+
+  taskStateMachine: (client: RpcClient) =>
+    callAurora<TaskStateMachineData>(client, 'v1_task_state_machine'),
 
   createSmokeTask: (client: RpcClient, title: string, payload: Record<string, unknown> = {}) =>
     callAurora<CreateSmokeTaskData>(client, 'v1_create_smoke_task', {

@@ -12,17 +12,20 @@ export function HomePage() {
   return (
     <>
       <section className="page-head" aria-labelledby="home-title">
-        <p className="page-eyebrow">AURORA · P1 DB·RLS·RPC + P0 실연결</p>
+        <p className="page-eyebrow">AURORA · P2 실행 코어 (임대·멱등·상태 전이)</p>
         <h1 id="home-title" className="page-title">
           사람은 목표만 말하고,
           <br />
           에이전트가 가져가 일합니다.
         </h1>
         <p className="page-lead">
-          Personal AI OS의 운영센터입니다. 이번 단계에서 6개 업무 테이블·RLS·v1 RPC를 마이그레이션으로
-          정의하고 <span className="code-inline">/login</span>과 <span className="code-inline">/agent</span>
-          를 실제 서버 호출에 연결했습니다. 다만 실제 Supabase 프로젝트에는 아직 SQL을 적용하지 않았고,
-          외부 AI 앱 1개의 예약→접속→claim→submit 왕복도 아직 실측 전입니다.
+          Personal AI OS의 운영센터입니다. P1에서 6개 업무 테이블·RLS·v1 RPC를 정의하고{' '}
+          <span className="code-inline">/login</span>·<span className="code-inline">/agent</span>를 실제
+          서버 호출에 연결했으며, 이번 P2에서 <strong>임대 하트비트·체크포인트, 만료 임대 회수,
+          request_id 멱등, 동시 실행 한도, 상태 전이 강제, 관리자 검수·취소</strong>를 서버 RPC와 화면에
+          추가했습니다. P1 마이그레이션은 운영 프로젝트에 적용되어 생성→가져오기→제출 왕복까지
+          확인했지만(사용자 확인), <strong>P2 마이그레이션은 아직 운영 DB에 적용하지 않았습니다</strong>.
+          적용 전까지 이번 P2 동작은 실제 서버가 아니라 INTEGRATION 테스트(PGlite)로만 검증된 상태입니다.
         </p>
         <div className="btn-row">
           <Link className="btn btn--primary" to="/agent">
@@ -45,9 +48,9 @@ export function HomePage() {
               <span className="badge badge--ok">준비됨</span>
             </div>
             <p className="card-text">
-              <span className="code-inline">bredcode/aurora</span> (Private). PR #1(P0 부트스트랩)은{' '}
-              <code>main</code>에 머지되었고, 이번 PR은 <code>feat/p1-db-and-p0-smoke</code>에서 P1
-              스키마·RPC와 화면 실연결을 올립니다.
+              <span className="code-inline">bredcode/aurora</span> (Private). PR #1(P0 부트스트랩)과 PR
+              #2(P1 DB·RPC·화면 실연결)는 <code>main</code>에 머지되었고, 이번 PR은{' '}
+              <code>feat/p2-lease-idempotency-state-machine</code>에서 P2 실행 코어를 올립니다.
             </p>
             <p className="card-meta">MASTER_SPEC.md 원문 그대로 포함 · CI 해시 검사 통과</p>
           </article>
@@ -61,8 +64,10 @@ export function HomePage() {
             </div>
             <p className="card-text">
               무료 프로젝트 1개(서울, ref <span className="code-inline">qhfkxytjtckkhchelwjl</span>)를
-              씁니다. 마이그레이션은 <span className="code-inline">supabase/migrations/</span>에 있고,
-              적용은 검토·승인 뒤 사용자가 수행합니다(에이전트는 적용하지 않습니다).
+              씁니다. P1 마이그레이션 2건은 적용되어 admin·agent 계정으로 라이브 왕복을 확인했습니다
+              (사용자 확인). P2 마이그레이션 1건은{' '}
+              <span className="code-inline">supabase/migrations/20261211180000_p2_lease_idempotency.sql</span>
+              에 있고, 검토·승인 뒤 사용자가 적용합니다(에이전트는 적용하지 않습니다).
             </p>
             <p className="card-meta">
               {env.configured
@@ -116,7 +121,16 @@ export function HomePage() {
             </li>
             <li>
               6개 테이블·RLS·RPC 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용해 권한·상태 전이·
-              이벤트를 검증하는 INTEGRATION 테스트
+              이벤트를 검증하는 INTEGRATION 테스트(49건, P2 포함)
+            </li>
+            <li>
+              P2: 상태 전이 그래프를 트리거로 강제, 임대 하트비트·체크포인트, 만료 임대 회수(관리자 RPC +
+              스케줄러 전용 함수), request_id 멱등, 동시 실행·quota group 한도, 관리자 완료/재작업/차단/
+              취소
+            </li>
+            <li>
+              <span className="code-inline">/agent</span>의 임대 연장·체크포인트 저장·중복 제출 방지
+              request_id·임대 만료 표시, 관리자 검수 카드
             </li>
             <li>환경변수 미설정·미로그인·마이그레이션 미적용 시 사유를 표시하고 버튼 비활성</li>
             <li>공개 키 자리·비밀키 패턴 차단(런타임 + 빌드 전 검사)</li>
@@ -129,10 +143,14 @@ export function HomePage() {
             <span className="badge badge--warn">미검증</span>
           </div>
           <ul className="list">
-            <li>실제 Supabase 프로젝트에 마이그레이션 적용(승인 전 — 에이전트가 적용하지 않음)</li>
+            <li>
+              <strong>P2 마이그레이션 운영 DB 적용</strong>(승인 전 — 적용 전에는 하트비트·회수·멱등
+              RPC가 실제 서버에 없습니다)
+            </li>
+            <li>만료 임대 회수 Cron 등록(Supabase Cron → <span className="code-inline">v1_reclaim_expired_leases_scheduler</span>)</li>
             <li>실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복(REAL-APP)</li>
             <li>에이전트 전용 Auth 계정·실행 바인딩 분리(현재는 entity role로 구분)</li>
-            <li>임대 하트비트·체크포인트·만료 회수 Cron, 멱등 request_id</li>
+            <li>EFFECT 키 기반 외부 행동 중복 방지, 긴급 정지(`v1_emergency_stop`), 스케줄 작업 생성</li>
             <li>운영 배포·백업·복원 (P7)</li>
           </ul>
         </article>
@@ -145,20 +163,20 @@ export function HomePage() {
         <ol className="steps">
           <li>
             이 PR 검토·머지 후 승인된 사람이 Supabase SQL Editor에서{' '}
-            <span className="code-inline">supabase/migrations</span>를 순서대로 적용하고, 관리자 Auth
-            계정에 entities 행을 연결합니다(docs/RUNBOOK.md).
+            <span className="code-inline">20261211180000_p2_lease_idempotency.sql</span>을 실행합니다
+            (P1이 적용된 프로젝트 기준, docs/RUNBOOK.md 2-2).
           </li>
           <li>
-            P0 smoke 마감: 같은 화면에서 admin이 테스트 업무를 만들고 claim·submit 1건을 실제 DB에
-            저장합니다(INTEGRATION→PRODUCTION 증거).
+            같은 화면에서 하트비트·체크포인트·재시도 멱등·만료 회수·완료 처리를 실제 DB로 1회씩
+            수행해 INTEGRATION을 PRODUCTION 증거로 바꿉니다.
+          </li>
+          <li>
+            Supabase Cron에 만료 임대 회수(5분 간격)를 등록하고, 회수 batch·감사 events를 확인합니다.
           </li>
           <li>
             실제 앱 1개로 예약→접속→claim→submit 왕복과 2회차 연속 실행을 실측하고{' '}
-            <span className="code-inline">docs/APP_CAPABILITY_MATRIX.md</span>에 기록합니다.
-          </li>
-          <li>
-            P2: 임대 하트비트·만료 회수·멱등·quota group 동시 실행 제한과 상태 전이 전체 표를 서버에
-            강제합니다.
+            <span className="code-inline">docs/APP_CAPABILITY_MATRIX.md</span>에 기록합니다. 이어서 P3
+            (AI 워커 UI·연결)로 진행합니다.
           </li>
         </ol>
         <p className="card-meta">

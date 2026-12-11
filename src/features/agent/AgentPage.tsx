@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
 import { ENV_ISSUE_MESSAGE, resolvePublicEnv } from '../../lib/env'
 import { getSupabaseClient } from '../../lib/supabase'
 import { auroraApi, type EntitySummary, type TaskSummary } from '../../lib/auroraApi'
+import { payloadFingerprint, requestIdFor } from '../../lib/requestId'
 import {
   ANONYMOUS_USER_ID,
   COMPLETION_OPTIONS,
@@ -31,7 +32,20 @@ export interface AgentPageProps {
 
 const EMPTY_MESSAGE = '아직 저장된 임시 결과가 없습니다.'
 
-type Busy = null | 'whoami' | 'tasks' | 'claim' | 'submit' | 'create'
+type Busy =
+  | null
+  | 'whoami'
+  | 'tasks'
+  | 'claim'
+  | 'submit'
+  | 'create'
+  | 'heartbeat'
+  | 'checkpoint'
+  | 'review'
+  | 'cancel'
+  | 'reclaim'
+
+type ReviewDecision = 'done' | 'rework' | 'blocked' | 'reopen'
 
 function messageForStatus(status: DraftLoadStatus): string {
   switch (status) {
@@ -51,6 +65,15 @@ function formatTime(iso: string | null | undefined): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return '—'
   return date.toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })
+}
+
+function formatRemaining(ms: number): string {
+  if (!Number.isFinite(ms)) return '—'
+  if (ms <= 0) return '만료됨'
+  const totalMinutes = Math.ceil(ms / 60_000)
+  if (totalMinutes < 60) return `${totalMinutes}분 남음`
+  const hours = Math.floor(totalMinutes / 60)
+  return `${hours}시간 ${totalMinutes % 60}분 남음`
 }
 
 function badgeClass(status: string): string {
@@ -120,6 +143,13 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [smokeTitle, setSmokeTitle] = useState('')
+  const [progressNote, setProgressNote] = useState('')
+  const [nextStep, setNextStep] = useState('')
+  const [reviewNote, setReviewNote] = useState('')
+  const [leaseNow, setLeaseNow] = useState(() => Date.now())
+  // One id per attempt: reused when the same content is retried, replaced when
+  // the content changes (see src/lib/requestId.ts).
+  const pendingRequest = useRef<{ key: string; id: string } | null>(null)
 
   const [draft, setDraft] = useState<ResultDraft>(EMPTY_RESULT_DRAFT)
   const [draftMessage, setDraftMessage] = useState(EMPTY_MESSAGE)
@@ -141,6 +171,12 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     setDraft(result.draft)
     setDraftMessage(messageForStatus(result.status))
   }, [identity])
+
+  // A lease countdown is a UI hint only; the server decides expiry on each call.
+  useEffect(() => {
+    const timer = window.setInterval(() => setLeaseNow(Date.now()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   // Session: read once, then follow sign-in/sign-out and expiry.
   useEffect(() => {
@@ -251,7 +287,12 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     setActionError(null)
     setActionMessage(null)
 
-    const result = await auroraApi.claimTask(client, target.id)
+    const key = `claim:${target.id}`
+    const result = await auroraApi.claimTask(client, target.id, { requestId: takeRequestId(key) })
+    // A claim answer is final for this click: the server's lease rules (and the
+    // stored request) already prevent a second lease, so the next click is a
+    // new attempt with its own id.
+    clearRequest(key)
     setBusy(null)
 
     if (result.ok && result.data?.task) {
@@ -292,31 +333,43 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
   async function handleSubmit() {
     if (!client || !entity || !selectedTask) return
+
+    const summary = draft.title.trim()
+    const resultPayload = {
+      schema: 'aurora.agent-result.v1',
+      body: draft.body,
+      sourceUrl: draft.sourceUrl.trim() || null,
+      observedAt: draft.observedAt || null,
+      unknowns: draft.unknowns.trim() || null,
+      completion: draft.completion,
+    }
+    // Same task + same content → same request id, so a retry after a timeout
+    // can never create a second report. Editing the report makes a new attempt.
+    const key = `submit:${selectedTask.id}:${payloadFingerprint({ summary, result: resultPayload })}`
+    const requestId = takeRequestId(key)
+
     setBusy('submit')
     setActionError(null)
     setActionMessage(null)
 
     const result = await auroraApi.submitTaskResult(client, {
       taskId: selectedTask.id,
-      summary: draft.title.trim(),
-      result: {
-        schema: 'aurora.agent-result.v1',
-        body: draft.body,
-        sourceUrl: draft.sourceUrl.trim() || null,
-        observedAt: draft.observedAt || null,
-        unknowns: draft.unknowns.trim() || null,
-        completion: draft.completion,
-      },
+      summary,
+      result: resultPayload,
+      requestId,
     })
 
     setBusy(null)
 
     if (result.ok && result.data) {
+      clearRequest(key)
       clearDraft(identity)
       setDraft(EMPTY_RESULT_DRAFT)
       setDraftMessage('서버에 제출했습니다. 같은 업무는 다시 제출되지 않습니다.')
       setActionMessage(
-        `결과를 제출했습니다. 보고서 ${result.data.reportId} · 업무 상태 ${result.data.taskStatus}.`,
+        result.replayed
+          ? `이미 처리된 제출입니다. 같은 request_id로 다시 보내 보고서 ${result.data.reportId}를 그대로 받았습니다.`
+          : `결과를 제출했습니다. 보고서 ${result.data.reportId} · 업무 상태 ${result.data.taskStatus}.`,
       )
       await refreshTasks()
       return
@@ -347,6 +400,153 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     setActionError(`${result.message} (${result.code})`)
   }
 
+  function takeRequestId(key: string): string {
+    const next = requestIdFor(pendingRequest.current, key)
+    pendingRequest.current = next
+    return next.id
+  }
+
+  function clearRequest(key: string) {
+    if (pendingRequest.current?.key === key) pendingRequest.current = null
+  }
+
+  async function handleHeartbeat(saveCheckpoint: boolean) {
+    if (!client || !selectedTask) return
+
+    const note = progressNote.trim()
+    const next = nextStep.trim()
+    const key = `${saveCheckpoint ? 'checkpoint' : 'heartbeat'}:${selectedTask.id}:${payloadFingerprint({
+      note,
+      next,
+    })}`
+
+    setBusy(saveCheckpoint ? 'checkpoint' : 'heartbeat')
+    setActionError(null)
+    setActionMessage(null)
+
+    const result = await auroraApi.heartbeatLease(client, {
+      taskId: selectedTask.id,
+      progressNote: note || null,
+      nextStep: next || null,
+      checkpoint: saveCheckpoint
+        ? {
+            note: note || null,
+            nextStep: next || null,
+            meta: { savedAt: new Date().toISOString(), savedBy: entity?.name ?? null },
+          }
+        : null,
+      requestId: takeRequestId(key),
+    })
+
+    setBusy(null)
+
+    if (result.ok && result.data) {
+      clearRequest(key)
+      setLeaseNow(Date.now())
+      setActionMessage(
+        saveCheckpoint
+          ? `체크포인트를 저장하고 임대를 ${formatTime(result.data.leaseExpiresAt)}(KST)까지 연장했습니다. 하트비트 ${result.data.heartbeatCount}회.`
+          : `임대를 ${formatTime(result.data.leaseExpiresAt)}(KST)까지 연장했습니다. 하트비트 ${result.data.heartbeatCount}회.`,
+      )
+      await refreshTasks()
+      return
+    }
+
+    setActionError(`${result.message} (${result.code})`)
+    await refreshTasks()
+  }
+
+  async function handleReview(decision: ReviewDecision) {
+    if (!client || !selectedTask) return
+
+    const key = `review:${selectedTask.id}:${decision}:${payloadFingerprint(reviewNote.trim())}`
+    setBusy('review')
+    setActionError(null)
+    setActionMessage(null)
+
+    const result = await auroraApi.reviewTask(client, {
+      taskId: selectedTask.id,
+      decision,
+      note: reviewNote.trim() || null,
+      requestId: takeRequestId(key),
+    })
+
+    setBusy(null)
+
+    if (result.ok && result.data) {
+      clearRequest(key)
+      setReviewNote('')
+      setActionMessage(
+        `${result.message} ${result.data.fromStatus} → ${result.data.toStatus}.`,
+      )
+      await refreshTasks()
+      return
+    }
+
+    setActionError(`${result.message} (${result.code})`)
+    await refreshTasks()
+  }
+
+  async function handleCancel() {
+    if (!client || !selectedTask) return
+
+    const reason = reviewNote.trim()
+    const key = `cancel:${selectedTask.id}:${payloadFingerprint(reason)}`
+    setBusy('cancel')
+    setActionError(null)
+    setActionMessage(null)
+
+    const result = await auroraApi.cancelTask(client, {
+      taskId: selectedTask.id,
+      reason: reason || null,
+      requestId: takeRequestId(key),
+    })
+
+    setBusy(null)
+
+    if (result.ok) {
+      clearRequest(key)
+      setReviewNote('')
+      setActionMessage(`${result.message} 취소한 업무는 다시 열 수 없습니다.`)
+      await refreshTasks()
+      return
+    }
+
+    setActionError(`${result.message} (${result.code})`)
+    await refreshTasks()
+  }
+
+  async function handleReclaim() {
+    if (!client) return
+
+    // Reclaim is naturally idempotent (already-open work no longer matches); a
+    // per-click id keeps a failed attempt from replaying an old answer.
+    const key = `reclaim:${Date.now()}`
+    setBusy('reclaim')
+    setActionError(null)
+    setActionMessage(null)
+
+    const result = await auroraApi.reclaimExpiredLeases(client, {
+      limit: 50,
+      requestId: takeRequestId(key),
+    })
+
+    setBusy(null)
+
+    if (result.ok && result.data) {
+      clearRequest(key)
+      setActionMessage(
+        result.data.reclaimed === 0
+          ? '회수할 만료 임대가 없습니다.'
+          : `만료 임대 ${result.data.reclaimed}건을 open으로 회수했습니다.`,
+      )
+      await refreshTasks()
+      return
+    }
+
+    setActionError(`${result.message} (${result.code})`)
+  }
+
   const role = entity?.role ?? null
   const canWork = role === 'admin' || role === 'agent'
   const selectedIsOpen = selectedTask?.status === 'open' && canWork
@@ -355,6 +555,21 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     selectedTask?.status === 'claimed' &&
     (role === 'admin' || selectedTask.claimedBy === entity?.id)
   const hasOpenTask = tasks.some((task) => task.status === 'open')
+
+  const leaseDeadline = selectedTask?.lockedUntil ? Date.parse(selectedTask.lockedUntil) : null
+  const leaseExpired =
+    selectedTask?.status === 'claimed' &&
+    leaseDeadline !== null &&
+    Number.isFinite(leaseDeadline) &&
+    leaseDeadline <= leaseNow
+  const leaseRemaining =
+    leaseDeadline !== null && Number.isFinite(leaseDeadline)
+      ? formatRemaining(leaseDeadline - leaseNow)
+      : null
+  const pendingSubmitId =
+    pendingRequest.current && pendingRequest.current.key.startsWith(`submit:${selectedTask?.id ?? ''}:`)
+      ? pendingRequest.current.id
+      : null
 
   const envNote = env.issue ? ENV_ISSUE_MESSAGE[env.issue] : ENV_ISSUE_MESSAGE.missing
 
@@ -385,16 +600,53 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       ? '먼저 업무를 가져오세요.'
       : selectedTask.status === 'claimed'
         ? role === 'admin' || selectedTask.claimedBy === entity?.id
-          ? '제출하면 보고서 1건이 생성되고 업무는 submitted로 바뀝니다.'
+          ? leaseExpired
+            ? '임대가 만료되었습니다. 관리자가 회수하거나 다시 가져온 뒤 제출하세요.'
+            : '제출하면 보고서 1건이 생성되고 업무는 submitted로 바뀝니다.'
           : '본인이 가져간 업무만 제출할 수 있습니다.'
         : 'claimed 상태의 업무만 제출할 수 있습니다.')
 
   const canSubmit =
     !serverReason &&
     !!selectedIsMineToSubmit &&
+    !leaseExpired &&
     draft.title.trim() !== '' &&
     draft.body.trim() !== '' &&
     busy !== 'submit'
+
+  const canTouchLease = !serverReason && !!selectedTask && !!selectedIsMineToSubmit && !leaseExpired
+  const canReview = !serverReason && role === 'admin' && selectedTask?.status === 'submitted'
+  const canCancel =
+    !serverReason &&
+    role === 'admin' &&
+    !!selectedTask &&
+    ['open', 'claimed', 'submitted', 'blocked'].includes(selectedTask.status)
+  const canReclaim = !serverReason && role === 'admin'
+  const canReopen = !serverReason && role === 'admin' && selectedTask?.status === 'blocked'
+
+  const reviewReason =
+    serverReason ??
+    (!selectedTask
+      ? '검수할 업무를 목록에서 고르세요.'
+      : selectedTask.status === 'submitted'
+        ? 'submitted 업무를 완료·재작업·차단 중 하나로 정합니다. 재작업으로 되돌리면 다음 실행자가 다시 가져갑니다.'
+        : selectedTask.status === 'blocked'
+          ? '차단된 업무는 다시 열 수 있습니다.'
+          : selectedTask.status === 'done' || selectedTask.status === 'cancelled'
+            ? '끝난 업무는 상태를 바꿀 수 없습니다.'
+            : 'submitted 업무만 완료·재작업·차단할 수 있고, 끝나지 않은 업무는 취소할 수 있습니다.')
+
+  const leaseReason =
+    serverReason ??
+    (!selectedTask
+      ? '먼저 업무를 가져오세요.'
+      : selectedTask.status !== 'claimed'
+        ? 'claimed 상태의 업무만 임대를 연장할 수 있습니다.'
+        : !(role === 'admin' || selectedTask.claimedBy === entity?.id)
+          ? '본인이 가져간 업무만 임대를 연장할 수 있습니다.'
+          : leaseExpired
+            ? '임대가 만료되었습니다. 관리자 회수나 다시 가져오기 후 이어서 하세요.'
+            : '하트비트는 서버 시각으로 임대를 연장하고 진행 요약을 events에 남깁니다. 임대 최대 시간은 서버 정책을 따릅니다.')
 
   const listBadge = tasksNote ? '목록 오류' : tasks.length > 0 ? `${tasks.length}건` : '없음'
 
@@ -447,7 +699,19 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
             <dt>현재 업무</dt>
             <dd>{selectedTask ? `${selectedTask.title} · ${statusLabel(selectedTask.status)}` : '없음'}</dd>
             <dt>임대 만료</dt>
-            <dd>{selectedTask?.lockedUntil ? `${formatTime(selectedTask.lockedUntil)} (KST)` : '없음'}</dd>
+            <dd>
+              {selectedTask?.lockedUntil
+                ? `${formatTime(selectedTask.lockedUntil)} (KST) · ${leaseRemaining ?? '—'}`
+                : '없음'}
+            </dd>
+            <dt>하트비트</dt>
+            <dd>
+              {selectedTask?.lastHeartbeatAt
+                ? `${formatTime(selectedTask.lastHeartbeatAt)} (KST) · ${selectedTask.heartbeatCount ?? 0}회`
+                : '없음'}
+            </dd>
+            <dt>체크포인트</dt>
+            <dd>{selectedTask?.hasCheckpoint ? '저장됨 (이어서 작업 가능)' : '없음'}</dd>
             <dt>다음 예약</dt>
             <dd>미확인 — 외부 AI 앱의 자체 예약은 이 화면에서 알 수 없습니다</dd>
           </dl>
@@ -567,6 +831,109 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
         </p>
       ) : null}
 
+      <section className="card" aria-labelledby="lease-title">
+        <div className="card-head">
+          <h2 className="card-title" id="lease-title">
+            임대·체크포인트
+          </h2>
+          <span
+            className={`badge ${
+              leaseExpired ? 'badge--warn' : selectedIsMineToSubmit ? 'badge--ok' : 'badge--muted'
+            }`}
+          >
+            {leaseExpired ? '임대 만료' : selectedIsMineToSubmit ? '연장 가능' : '임대 없음'}
+          </span>
+        </div>
+        <p className="card-text">
+          긴 작업은 하트비트로 임대를 연장합니다. 체크포인트는 중간 결과와 다음 단계를 저장해, 임대가
+          회수되어도 다음 실행자가 이어서 할 수 있게 합니다. 임대 연장·회수 판정은 서버 시각과 서버
+          정책이 최종 결정합니다.
+        </p>
+        <dl className="dl">
+          <dt>임대 만료</dt>
+          <dd>
+            {selectedTask?.lockedUntil
+              ? `${formatTime(selectedTask.lockedUntil)} (KST) · ${leaseRemaining ?? '—'}`
+              : '없음'}
+          </dd>
+          <dt>임대 시작</dt>
+          <dd>{selectedTask?.leaseStartedAt ? `${formatTime(selectedTask.leaseStartedAt)} (KST)` : '—'}</dd>
+          <dt>마지막 하트비트</dt>
+          <dd>
+            {selectedTask?.lastHeartbeatAt
+              ? `${formatTime(selectedTask.lastHeartbeatAt)} (KST) · ${selectedTask.heartbeatCount ?? 0}회`
+              : '없음'}
+          </dd>
+          <dt>체크포인트</dt>
+          <dd>
+            {selectedTask?.hasCheckpoint
+              ? `저장됨${selectedTask.checkpointSavedAt ? ` · ${formatTime(selectedTask.checkpointSavedAt)}` : ''}`
+              : '없음'}
+          </dd>
+        </dl>
+
+        <div className="field">
+          <label className="label" htmlFor="progress-note">
+            진행 요약
+          </label>
+          <input
+            id="progress-note"
+            name="progressNote"
+            className="input"
+            type="text"
+            maxLength={500}
+            value={progressNote}
+            onChange={(event) => setProgressNote(event.target.value)}
+            aria-describedby="progress-note-help"
+          />
+          <p className="help" id="progress-note-help">
+            실제로 확인한 것만 적습니다(예: “5건 중 2건 공식 사이트 확인”). 확인 없는 임의 진행률은 쓰지
+            않습니다.
+          </p>
+        </div>
+
+        <div className="field">
+          <label className="label" htmlFor="next-step">
+            다음 단계
+          </label>
+          <input
+            id="next-step"
+            name="nextStep"
+            className="input"
+            type="text"
+            maxLength={500}
+            value={nextStep}
+            onChange={(event) => setNextStep(event.target.value)}
+          />
+        </div>
+
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void handleHeartbeat(false)}
+            disabled={!canTouchLease || busy !== null}
+            aria-describedby="lease-reason"
+          >
+            {busy === 'heartbeat' ? '연장하는 중…' : '임대 연장 (하트비트)'}
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => void handleHeartbeat(true)}
+            disabled={
+              !canTouchLease || busy !== null || (progressNote.trim() === '' && nextStep.trim() === '')
+            }
+            aria-describedby="lease-reason"
+          >
+            {busy === 'checkpoint' ? '저장하는 중…' : '체크포인트 저장'}
+          </button>
+        </div>
+        <p className="help" id="lease-reason">
+          {leaseReason}
+        </p>
+      </section>
+
       <section className="card" aria-labelledby="result-title">
         <div className="card-head">
           <h2 className="card-title" id="result-title">
@@ -582,6 +949,12 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           <span className="code-inline">aurora:draft:*</span>). 다른 계정·업무의 임시 결과와 섞이지 않으며
           로그아웃 시 지웁니다.
         </p>
+        {leaseExpired ? (
+          <p className="notice notice--warn" role="alert">
+            임대가 만료되었습니다(서버 판정이 최종). 제출 버튼이 잠겨 있습니다. 관리자가 만료 임대를
+            회수하거나, 다시 가져오기로 새 임대를 받은 뒤 제출하세요.
+          </p>
+        ) : null}
 
         <form className="form" onSubmit={handleSaveDraft} noValidate>
           <div className="field">
@@ -718,14 +1091,110 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
           </div>
           <p className="help" id="submit-reason">
             {submitReason} 제출 버튼을 여러 번 눌러도 결과는 1건이어야 하며, 그 보장은 서버 상태
-            전이(v1_submit_task_result)가 담당합니다.
+            전이(v1_submit_task_result)와 request_id 멱등이 담당합니다.
           </p>
+          {pendingSubmitId ? (
+            <p className="help">
+              같은 내용으로 다시 제출하면 같은 request_id{' '}
+              <span className="code-inline">{pendingSubmitId}</span> 로 재전송되어 중복 보고서가 생기지
+              않습니다. 내용을 고치면 새 request_id가 발급됩니다.
+            </p>
+          ) : null}
 
           <p className="help" role="status" aria-live="polite">
             {draftMessage}
           </p>
         </form>
       </section>
+
+      {role === 'admin' ? (
+        <section className="card" aria-labelledby="review-title">
+          <div className="card-head">
+            <h2 className="card-title" id="review-title">
+              검수·종료
+            </h2>
+            <span className="badge badge--ok">admin 전용</span>
+          </div>
+          <p className="card-text">
+            제출된 업무를 완료로 닫거나, 근거가 부족하면 재작업·차단으로 남깁니다. 만료 임대 회수는
+            관리자 호출이며, 실제 회수는 서버 시각 기준 <span className="code-inline">locked_until</span>이
+            지난 업무만 대상입니다. 모든 결정은 감사 events에 남습니다.
+          </p>
+          <div className="field">
+            <label className="label" htmlFor="review-note">
+              검수 메모·사유
+            </label>
+            <textarea
+              id="review-note"
+              name="reviewNote"
+              className="textarea"
+              maxLength={2000}
+              value={reviewNote}
+              onChange={(event) => setReviewNote(event.target.value)}
+              aria-describedby="review-reason"
+            />
+          </div>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => void handleReview('done')}
+              disabled={!canReview || busy !== null}
+              aria-describedby="review-reason"
+            >
+              {busy === 'review' ? '처리 중…' : '완료 처리'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleReview('rework')}
+              disabled={!canReview || busy !== null}
+              aria-describedby="review-reason"
+            >
+              재작업으로 되돌리기
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleReview('blocked')}
+              disabled={!canReview || busy !== null}
+              aria-describedby="review-reason"
+            >
+              차단으로 남기기
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleReview('reopen')}
+              disabled={!canReopen || busy !== null}
+              aria-describedby="review-reason"
+            >
+              차단 해제
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleCancel()}
+              disabled={!canCancel || busy !== null}
+              aria-describedby="review-reason"
+            >
+              {busy === 'cancel' ? '취소 중…' : '업무 취소'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleReclaim()}
+              disabled={!canReclaim || busy !== null}
+              aria-describedby="review-reason"
+            >
+              {busy === 'reclaim' ? '회수 중…' : '만료 임대 회수'}
+            </button>
+          </div>
+          <p className="help" id="review-reason">
+            {reviewReason}
+          </p>
+        </section>
+      ) : null}
 
       {role === 'admin' ? (
         <section className="card" aria-labelledby="smoke-title">

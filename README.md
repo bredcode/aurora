@@ -3,8 +3,10 @@
 > Intelligence in motion.
 
 사람이 목표를 입력하면 가용한 AI 에이전트가 정해진 실행 기회에 업무를 **가져가(pull)** 분해·수행·검증·보고하는 운영센터입니다.
-이 저장소는 그 운영센터의 **P1 DB·RLS·RPC + P0 화면 실연결** 단계입니다. 마이그레이션과 `/login`·`/agent`
-호출은 구현·검증(UNIT·INTEGRATION) 완료했지만, **실제 Supabase 프로젝트 적용과 실제 외부 AI 앱 왕복은 아직 전입니다**.
+이 저장소는 그 운영센터의 **P2 실행 코어(임대·멱등·상태 전이·검수)** 단계입니다. P1 DB·RLS·RPC는 운영
+프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), P2 마이그레이션과 `/login`·`/agent` 호출은
+구현·검증(UNIT·MOCK·INTEGRATION) 완료했지만 **P2 마이그레이션의 운영 적용과 실제 외부 AI 앱 왕복은 아직
+전입니다**.
 
 | 항목 | 값 |
 |---|---|
@@ -24,17 +26,20 @@
 
 - `npm run dev` / `build`로 정적 SPA 빌드, 라우트 `/` · `/login` · `/agent`
 - Supabase Auth 실제 로그인·로그아웃·세션 구독과 `v1_whoami` 엔티티·역할 표시
-- `/agent`에서 `v1_list_agent_tasks` 목록 → `v1_claim_task` 가져오기 → `v1_submit_task_result` 제출
-- 6개 테이블·RLS·RPC 마이그레이션과 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트
+- `/agent`에서 `v1_list_agent_tasks` 목록 → `v1_claim_task` 가져오기 → `v1_heartbeat_lease` 임대 연장·체크포인트 → `v1_submit_task_result` 제출
+- 관리자 검수: `v1_review_task`(완료/재작업/차단/재개) · `v1_cancel_task` · `v1_reclaim_expired_leases`
+- 상태 전이 그래프를 트리거로 강제(`v1_task_state_machine`으로 조회), `request_id` 멱등, 동시 실행·quota group 한도
+- P1·P2 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 49건
 - 환경변수 미설정·미로그인·마이그레이션 미적용 시 흰 화면 대신 사유 표시 + 버튼 비활성
 - CI가 저장소 포함되어 PR·main push에서 lint → typecheck → test → build → 비밀 스캔 실행(`main` run `48747884471` 성공)
-- 로컬에서 lint → typecheck → test(UNIT 77 + INTEGRATION 19) → build (Node 24.24.0)
+- 로컬에서 lint → typecheck → test(UNIT·MOCK 71 + INTEGRATION 49) → build (Node 24.24.0)
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **실제 Supabase 프로젝트에 마이그레이션 미적용** — 적용은 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`)
+- **P2 마이그레이션 운영 미적용** — `20261211180000_p2_lease_idempotency.sql`은 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2)
+- 만료 임대 회수 Cron 미등록 (RUNBOOK 2-3)
 - 실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복 (P0 게이트, 미완료)
-- 에이전트 전용 Auth 계정·실행 바인딩 분리, 임대 하트비트·만료 회수·멱등 제출 (P2)
+- 에이전트 전용 Auth 계정·실행 바인딩 분리, EFFECT 키·긴급 정지 (P4)
 - 운영 배포·백업·복원 (P7)
 - E2E 자동화 (`npm run test:e2e`는 현재 의도적으로 실패합니다 — P3)
 
