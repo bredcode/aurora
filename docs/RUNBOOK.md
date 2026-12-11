@@ -1,9 +1,10 @@
 # RUNBOOK — 운영·장애·복구 절차
 
 대상: AURORA 운영센터. 2026-12-11 기준 **정적 SPA + P1·P2 마이그레이션 코드**가 운영 프로젝트에
-적용되어 있습니다(사용자 확인). 이번 P3 코드(실패 보고·바인딩)는 **아직 운영 DB에 적용하지 않았습니다**.
-스케줄러(Cron)는 아직 등록하지 않았습니다. 아래 절차 중 “미구현”으로 표시된 것은 지금 실행할 수 없으며,
-해당 단계에서 실제 검증 후 이 문서를 갱신합니다.
+적용되어 있습니다(사용자 확인). P3~P7 코드(실패 보고·바인딩, 기획·검증, 기억·학습, 관리자 15개 메뉴,
+무료 한도·보존·백업·배포 게이트)는 **아직 운영 DB에 적용하지 않았습니다**. 스케줄러(Cron)는 아직
+등록하지 않았습니다. 아래 절차 중 “미구현”으로 표시된 것은 지금 실행할 수 없으며, 해당 단계에서 실제
+검증 후 이 문서를 갱신합니다.
 
 ## 0. 기본 정보
 
@@ -280,6 +281,33 @@ GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비�
 1. 운영 팁: 운영 DB에서는 P6 적용 전에 `notification_candidates()`가 조건을 잘못 잡지 않는지
    `select * from app_private.notification_candidates();`(SQL Editor, service_role)로 먼저 눈으로 확인합니다.
 
+## 2-2f. P7 마이그레이션 적용 (승인 후 1회, P6 다음)
+
+파일: `supabase/migrations/20261211235000_p7_quota_retention_backup.sql`
+
+P7은 P6 함수 두 개(`v1_get_ops_summary`·`v1_get_settings`)와 P1·P4 함수 두 개
+(`v1_create_smoke_task`·`v1_submit_plan`)를 **이름 그대로** 두고 본문을 `app_private`로 옮긴 뒤 얇은
+`public` 래퍼로 감쌉니다. 화면·호출자는 바뀌지 않습니다.
+
+1. 사전: `select public.v1_get_ops_summary();`로 현재 답을 저장해 둡니다(적용 후 비교용).
+2. 적용: SQL Editor에서 파일 전체를 1회 실행합니다. `begin; … commit;` 한 트랜잭션이므로 중간 실패 시
+   전부 롤백됩니다.
+3. 확인:
+   ```sql
+   select proname, pronamespace::regnamespace
+     from pg_proc
+    where proname in ('v1_get_ops_summary','v1_get_settings','v1_create_smoke_task','v1_submit_plan')
+    order by 2, 1;  -- public 래퍼와 app_private 본문이 각각 1개
+   select public.v1_get_resource_budget();
+   select public.v1_list_backup_manifests();
+   select public.v1_list_release_gates();
+   ```
+4. 적용 후 `v1_get_ops_summary` 답에서 P6 필드는 그대로이고 `freeResources.protectMode`만 추가되었는지
+   확인합니다. `v1_get_settings`에는 `protectMode`가 추가됩니다.
+5. 되돌림(신중): P7 테이블 3개(`backup_manifests`·`release_gates`·`resource_controls`)와 P7 RPC를 지우고,
+   `alter function app_private.v1_get_ops_summary() set schema public;`처럼 본문 함수를 되돌려 놓아야
+   합니다. P7 이전 답으로 완전히 돌아가려면 P7 이전 커밋의 함수 정의를 다시 실행하는 편이 안전합니다.
+
 ## 2-3. 만료 임대 회수 Cron (승인 후)
 
 `v1_reclaim_expired_leases_scheduler`는 **service_role 전용**이며 end-user JWT가 없는 호출만 받습니다.
@@ -408,13 +436,74 @@ select public.v1_clear_emergency_stop('원인 해소');
 - 외부 앱: 서버에 연결되지 않은 앱은 원격 정지가 불가능하므로 **사용자가 해당 앱에서 직접 중지**해야 한다.
 - 이미 실행된 외부 행동은 `EFFECT_UNKNOWN`/확인 필요로 남긴다. 취소 요청은 새 실행 금지일 뿐, 외부 행동을 되돌리지 않는다.
 
-## 8. 백업·복원 (P7)
+## 8. 백업·복원·보존 (P7 구현·로컬 검증 완료, 운영 실행 전)
 
-- 주기: 일 증분/변경 export, 주 1회 논리 전체 백업. 실행 주체가 없으면 화면에 “수동 백업 필요”로 표시하고 완료인 척하지 않는다.
-- 형식: manifest(schema_version, export_at, table counts, SHA-256) + SQL/NDJSON + Markdown/CSV.
-- 암호화 압축 파일은 승인된 개인 PC/Drive에, 키는 별도 사용자 관리. Git에 데이터 백업 금지.
-- 복원 훈련: 분리 환경에 복원 → checksum·행 수·FK 관계·권한·업무 상태 확인. 스케줄은 기본 비활성으로 복원 후 중복 실행 확인.
-- 목표(보장 아님): RPO 24시간, RTO 4시간(가능한 경우).
+도구: `scripts/backup-export.mjs`, `scripts/backup-restore-verify.mjs`
+(`npm run backup:export`, `npm run backup:verify`).
+화면: `/ops`의 “암호화 백업·복원 검증” 카드(조회·기록·검증·정리 미리보기/적용).
+
+### 8-1. 수동 백업 (일 1회 증분, 주 1회 전체 권장)
+
+1. 암호를 환경변수로만 넣습니다(파일·인자·로그·manifest 금지).
+   ```bash
+   export AURORA_BACKUP_PASSPHRASE='(승인된 개인 암호, 12자 이상)'
+   ```
+2. export — 소스는 `pglite:<경로>` 또는 이미 뽑아 둔 JSON(`fixture:<파일>`).
+   운영 Supabase는 `supabase db dump`/`pg_dump`로 뽑은 JSON/NDJSON을 fixture 형식으로 넣어 암호화합니다.
+   ```bash
+   npm run backup:export -- --source fixture:export.json --out backups --name aurora-backup-$(date +%Y%m%dT%H%M)
+   ```
+   결과: `<name>.aur`(AES-256-GCM) + `<name>.manifest.json`(행 수·표별 SHA-256·payload SHA-256·파일 해시).
+   `lease_token` 등 자격증명 모양 컬럼은 export에서 제거되고 `redactedColumns`에 기록됩니다.
+3. 파일은 승인된 개인 PC/Drive에 두고, 키는 별도로 관리합니다. **Git·DB·채팅에 백업 파일과 암호를 두지
+   않습니다.**
+4. `/ops` 백업 카드에 파일 이름·스키마 버전·export 시각·크기·SHA-256을 기록합니다. 기록은 검증이 아닙니다.
+
+### 8-2. 복원 검증 (월 1회 또는 정리 전)
+
+```bash
+npm run backup:verify -- --bundle backups/<name>.aur --manifest backups/<name>.manifest.json
+```
+
+- 먼저 파일 해시를 manifest와 비교하고(다르면 즉시 실패), 복호화 후 표별 행 수·체크섬·payload 체크섬을
+  다시 계산합니다.
+- PGlite 격리 DB에 마이그레이션을 적용해 실제 복원을 수행하고 FK 고아 행·행 수를 검사합니다.
+- 복원 규칙(자동 적용, 결과에 표시): `claimed` 업무 → `open`·임대 해제(자동 재실행 금지), `schedule.*` /
+  `cron.*` 정책 → `draft`(스케줄 기본 비활성), `entities.auth_user_id` → `null`(Auth 행은 export하지 않음,
+  재인증·재연결 필요), `prepared` 효과는 재실행하지 않고 목록으로 보고.
+- 통과하면 `/ops`에서 그 manifest를 “검증 기록”(체크섬 일치, 복원 시험 통과)으로 남깁니다.
+- 주의: 격리 DB에만 씁니다. 운영 DB에 아무것도 쓰지 않습니다.
+
+### 8-3. 보존 정리 (§13.2, 기본은 미리보기)
+
+1. `/ops` → “정리 후보 미리보기”. 후보는 90일(정책 `limit.report_retention_days`) 지난
+   `result`·`checkpoint_summary`·`message`·`finding`·`notification` 중 `superseded`/`archived`만이며,
+   기억이 인용하거나, 개정본이 있거나, 알림·효과가 참조하거나, 업무가 살아 있으면 제외됩니다.
+2. 적용은 **검증·복원 시험된 백업이 후보보다 나중에 만들어진 경우에만** 됩니다. 없으면 서버가
+   `BACKUP_REQUIRED` / `UNVERIFIED_BACKUP` / `RESTORE_NOT_TESTED` / `BACKUP_STALE`로 거절합니다.
+3. 감사(`events`)는 append-only 트리거로 삭제가 불가능하며 후보가 아닙니다. 검증·반론·정정·브리핑
+   보고서, 기억 근거, 승인 대기 업무도 지우지 않습니다.
+4. 삭제 후에도 PostgreSQL 물리 용량이 즉시 줄지 않습니다. vacuum/bloat를 관측하고, 용량이 계속 90% 이상이면
+   보호 모드가 유지됩니다.
+
+### 8-4. 보호 모드 (무료 한도)
+
+- 자동: DB 비율 90% 이상이면 켜지고, 용량이 줄지 않는 한 꺼지지 않습니다(화면에서 끌 수 없음).
+- 수동: `/ops`에서 이유를 적고 켭니다. 켜고 끌 때마다 `protect_mode_changed` 감사 이벤트가 남습니다.
+- 켜진 동안 거절되는 것: `v1_create_smoke_task`(신규 업무)와 `v1_submit_plan`(자율 PLAN 전개) —
+  `PROTECT_MODE`와 `protect_mode_blocked` 이벤트.
+- 계속 허용되는 것: 조회·검수·승인·취소·긴급 정지·감사·백업·정리. 복구 경로를 막지 않습니다.
+- 유료 전환은 사용자 결정이며 자동 결제하지 않습니다(`BLOCKED_COST`).
+
+### 8-5. 배포·원복 기록 (T25)
+
+- `/development`에서 PR·CI·검수·배포·원복 게이트를 기록합니다(PR 번호 필수, 배포·원복은 커밋+환경
+  필수). 요약·증거에 비밀 모양 문자열이 있으면 서버가 거절합니다.
+- 이 화면은 배포를 실행하지 않습니다. 실행 로그는 GitHub Actions가 원본입니다.
+- 원복 후에는 `/ops` 핵심 RPC 1건(`v1_get_ops_summary`)과 `/login`·`/agent`를 다시 확인하고 원복 게이트에
+  결과를 남깁니다.
+
+목표(보장 아님): RPO 24시간, RTO 4시간(가능한 경우).
 
 ## 9. CI 실패
 

@@ -16,6 +16,8 @@
     "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest run",
     "test:watch": "vitest",
+    "backup:export": "node scripts/backup-export.mjs",
+    "backup:verify": "node scripts/backup-restore-verify.mjs",
     "test:e2e": "echo 'E2E is not configured yet (P3). See docs/RELEASE_CHECKLIST.md' >&2 && exit 1"
   },
   "dependencies": {

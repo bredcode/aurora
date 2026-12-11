@@ -12,6 +12,7 @@ import {
   PageHeader,
   PermissionNote,
 } from '../admin/ui'
+import { ReleaseGateCard } from './ReleaseGateCard'
 
 const REPO_URL = 'https://github.com/bredcode/aurora'
 const PULLS_URL = `${REPO_URL}/pulls`
@@ -89,6 +90,8 @@ export function DevelopmentPage() {
             </a>
           </article>
         </div>
+
+        {operator.client ? <ReleaseGateCard client={operator.client} /> : null}
 
         <section className="card" aria-labelledby="dev-proposals-title">
           <div className="card-head">

@@ -59,6 +59,21 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        // One 650kB entry chunk made the P6 build print a size warning and made
+        // every route wait for all of it. Vendor groups are split by package so
+        // the vendor cache survives an app change and each chunk stays small
+        // enough that the warning is gone rather than silenced.
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return undefined
+          if (id.includes('@supabase') || id.includes('/ws/')) return 'vendor-supabase'
+          if (id.includes('react-dom') || id.includes('react-router') || id.includes('/scheduler/')) return 'vendor-react'
+          if (id.includes('/react/')) return 'vendor-react'
+          return 'vendor'
+        },
+      },
+    },
   },
   test: {
     globals: true,

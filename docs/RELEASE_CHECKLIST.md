@@ -3,10 +3,11 @@
 출시(정식 릴리스) 전 점검표. **체크는 증거가 있을 때만** 합니다. 각 항목 옆에 증거 위치를 적습니다.
 
 > 2026-12-11 현재: P1·P2 마이그레이션이 운영 프로젝트에 적용되어 있습니다(사용자 확인). PR #4(P3 AI
-> 워커)·PR #5(P4 기획·협업·검증)·PR #6(P5 기억·성과·학습)은 `main`에 머지되었고, P6(관리자 15개
-> 메뉴·관제·알림·보고)가 이 PR로 올라와 UNIT·MOCK 147건 · INTEGRATION 147건(합계 294)이 통과합니다.
-> **P3~P6 마이그레이션은 아직 운영 DB에 적용하지 않았습니다**(P3 → P4 → P5 → P6 순서, 승인 후 사용자
-> 수행, RUNBOOK 2-2b~2-2e).
+> 워커)·PR #5(P4 기획·협업·검증)·PR #6(P5 기억·성과·학습)·PR #7(P6 관리자 15개 메뉴)은 `main`에
+> 머지되었고, P7(무료 한도·보존·암호화 백업·배포 게이트)이 이 PR로 올라와 UNIT·MOCK 158건 ·
+> INTEGRATION 168건(합계 326)과 로컬 백업 CLI 왕복이 통과합니다.
+> **P3~P7 마이그레이션은 아직 운영 DB에 적용하지 않았습니다**(P3 → P4 → P5 → P6 → P7 순서, 승인 후 사용자
+> 수행, RUNBOOK 2-2b~2-2f).
 
 ## P0 — 실제 연결 확인
 
@@ -105,12 +106,18 @@
 
 ## P7 — 무료·복구·자율 개발
 
-- [ ] DB 용량·egress·함수·CI·빌드 사용량 추적
-- [ ] 보호 모드 임계(90%) 동작
-- [ ] 암호화 백업 실제 생성·checksum
-- [ ] 분리 환경 복원 성공(권한·상태·예약 중복 없음) (T20)
-- [ ] 배포·롤백 절차 실제 시험(T25)
-- [ ] 실제 연결 안전성(외부 효과 중복 0)
+- [x] DB 용량 단계(50·60·70·80·90%) 계산과 `v1_get_resource_budget` 노출 — INTEGRATION(정책 한도로 25%·200% 구성)
+- [x] 보호 모드 임계(90%) 자동 동작과 수동 켜기/끄기(이유·감사) — INTEGRATION, 신규 업무·자율 PLAN `PROTECT_MODE`
+- [x] egress·Storage·Edge·CI·호스팅 사용량을 미확인으로 표시(값을 만들지 않음) — `/ops`·INTEGRATION
+- [x] 암호화 백업 실제 생성·checksum — `npm run backup:export` 로컬 실행(AES-256-GCM, manifest SHA-256), CLI 성공/변조 exit 1
+- [x] 분리 환경 복원 성공(행 수·체크섬·FK·claimed 해제·스케줄 비활성·Auth 연결 해제) (T20) — `npm run backup:verify` + PGlite 격리 복원 INTEGRATION
+- [x] 백업 없이 보존 삭제 차단(`BACKUP_REQUIRED`/`UNVERIFIED_BACKUP`/`RESTORE_NOT_TESTED`/`BACKUP_STALE`) — INTEGRATION
+- [x] 배포·원복 게이트 기록(PR·CI·검수·배포·원복, 비밀 모양 거절) (T25) — INTEGRATION·UNIT
+- [x] 빌드 청크 경고 0 (`npm run build`) — index 274kB · vendor-supabase 208kB · vendor-react 157kB
+- [ ] 운영 프로젝트에 P7 마이그레이션 적용 및 적용 후 확인 — RUNBOOK 2-2f
+- [ ] **운영 DB 백업 실행·실데이터 복원·정리 적용** — 사용자 승인·암호 보관·보관 위치 결정 후 (RUNBOOK 8)
+- [ ] 실제 배포·원복 실행 시험(T25) — Cloudflare Pages 연결 뒤
+- [ ] 실제 연결 안전성(외부 효과 중복 0) — 실제 앱 왕복 이후
 
 ## P8 — 이관·정식 출시
 
@@ -152,13 +159,13 @@
 - [ ] T16 EOS·신규 앱
 - [ ] T17 DB/네트워크 장애
 - [ ] T18 Cron 중복 tick·놓친 일정
-- [ ] T19 무료 한도 근접·요금 변경
-- [ ] T20 암호화 백업→격리 복원
+- [x] T19 무료 한도 근접·요금 변경 — INTEGRATION(P7 resource budget). 운영 사용량 확인은 미실시
+- [x] T20 암호화 backup→격리 복원 — INTEGRATION + 로컬 CLI. 실데이터 복원은 미실시
 - [ ] T21 실제 앱 예약→로그인→claim→submit
 - [ ] T22 저성능 앱 텍스트 폼·연속 처리
 - [ ] T23 UI 전체 메뉴·모바일·빈/오류
 - [ ] T24 긴급 정지·권한 회수
-- [ ] T25 코드 변경·PR·CI·원복
+- [x] T25 코드 변경·PR·CI·원복 — PR·CI·게이트 기록 INTEGRATION·UNIT. 실제 배포·원복 실행은 미실시
 - [ ] T26 기존 업무 전환
 - [ ] T27 알림 중복·브리핑·관측 지연
 - [ ] T28 지표·학습·자기 개선

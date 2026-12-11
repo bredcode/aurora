@@ -38,6 +38,14 @@ UNIT/MOCK 19건 추가(총 93건, `src` 단위 테스트 포함 147건, 합계 2
 앱 왕복(REAL-APP)은 아직 없습니다. CI는 저장소에 포함되어 `main` push 실행 `48747884471`이
 성공했습니다(D-024). 이 PR의 CI 실행 결과는 PR 화면의 Actions에서 확인합니다.
 
+이번 P7 PR(#8)은 **마이그레이션 1개(자원 단계·보호 모드·게이트, `backup_manifests`·`release_gates`·
+`resource_controls`, 백업 기록·검증·목록·보존 정리 RPC, 배포·원복 게이트 RPC, `v1_get_ops_summary`·
+`v1_get_settings`의 보호 모드 노출 + 신규 업무·자율 PLAN 생성 게이트)**, **암호화 백업 CLI 2개**
+(`scripts/backup-export.mjs`·`scripts/backup-restore-verify.mjs`, Node 표준 `crypto` AES-256-GCM + scrypt,
+SHA-256 manifest, 격리 PGlite 복원 검증), `/ops` 보호 모드·백업·정리 카드와 `/development` 배포·원복
+게이트 카드, **빌드 청크 분할**을 올립니다. **P3~P7 마이그레이션은 아직 운영 프로젝트에 적용하지
+않았습니다.** 따라서 P7 동작은 PGlite INTEGRATION과 로컬 CLI 실행까지만 검증된 상태입니다(D-052~D-056).
+
 ## P0 산출물과 증거
 
 | 산출물 | 위치 | 검증 | 상태 |
@@ -96,6 +104,12 @@ UNIT/MOCK 19건 추가(총 93건, `src` 단위 테스트 포함 147건, 합계 2
 | 워크스페이스·목표·측정 | `entities.parent_id`, `goal_measurements`, `v1_create_workspace`·`v1_create_project`·`v1_create_goal`·`v1_record_goal_measurement`·`v1_list_workspaces_goals` | admin 전용·기준선/목표 필수·미측정 표시·증가/감소 진행률 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
 | 관리자 목록(보고서·업무·스레드·인력·감사·설정) | `v1_list_reports`·`v1_get_report`·`v1_list_tasks`·`v1_list_threads`·`v1_get_agent_detail`·`v1_list_events`·`v1_get_settings` | 기간·상태·검색·페이지네이션·선행 작업·payload 해시·정책 버전 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
 | P6 15개 화면·셸 | `src/app/App.tsx`·`AppShell.tsx`·`navigation.ts`, `src/features/{home,chat,workspaces,agents,tasks,goals,collaboration,reports,approvals,notifications,ops,development,settings}`, `src/lib/preferences.ts` | UNIT 19건(15개 메뉴·즐겨찾기·테마·검색·드로어·미동작 버튼 0·브리핑·미측정·승인 해시·알림 확인) | UNIT_PASS (MOCK) |
+| P7 마이그레이션 | `supabase/migrations/20261211235000_p7_quota_retention_backup.sql` (자원 단계·보호 모드·게이트, 백업·배포 게이트·자원 제어 테이블, 백업·보존·배포 RPC 8개, P6 답 래퍼, 생성 게이트) | 같은 파일 INTEGRATION 18건(총 165건) | INTEGRATION_PASS · **호스팅 프로젝트 미적용** |
+| 자원 예산·보호 모드 | `v1_get_resource_budget`, `v1_set_protect_mode`, `app_private.protect_mode_state`·`write_gate`·`db_usage_stage` | 25%·200% 비율 단계, 자동/수동 보호 모드, `PROTECT_MODE` 거절·감사, 검수·백업은 계속 허용, P6 답 호환 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
+| 암호화 백업·복원 | `scripts/lib/backup-bundle.mjs`, `scripts/backup-export.mjs`, `scripts/backup-restore-verify.mjs`, `npm run backup:export`·`backup:verify` | AES-256-GCM·scrypt·manifest SHA-256·자격증명 컬럼 제거·claimed 해제·스케줄 비활성·Auth 연결 해제·FK 순환 처리·격리 PGlite 복원 | UNIT 7건 + INTEGRATION 3건 · CLI 수동 export→verify 성공, 잘못된 암호/변조 exit 1 |
+| 백업 기록·보존 게이트 | `backup_manifests`, `v1_record_backup_manifest`·`v1_verify_backup_manifest`·`v1_list_backup_manifests`·`v1_apply_retention_policy` | 체크섬·키 라벨 검증, 미검증/미복원/오래된 백업에서 정리 차단, 안전한 보고서만 삭제, 감사·검증·기억·활성 업무 보존 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
+| 배포·원복 게이트 | `release_gates`, `v1_record_release_gate`·`v1_list_release_gates`, `/development` 카드 | PR/CI/검수 PR 번호 필수, 배포/원복 커밋·환경 필수, 비밀 모양 거절, 원복 여부 계산 | INTEGRATION_PASS · UNIT_PASS(MOCK) |
+| 번들 청크 분할 | `vite.config.ts` (`manualChunks`) | 500kB 초과 경고 0 (`index` 274kB·`vendor-supabase` 208kB·`vendor-react` 157kB) | `npm run build`·`scan:dist` 통과 |
 | 바인딩 등록 시드 | `supabase/seed/0002_app_bindings.sql.example` | 템플릿(수동 1회). P5부터 화면 등록 가능 | IMPLEMENTED_UNTESTED |
 | 관리자 부트스트랩 | `supabase/seed/0001_admin_entity.sql.example` | 수동 1회 SQL(템플릿) | IMPLEMENTED_UNTESTED |
 | CI | `.github/workflows/ci.yml` (사용자 추가, `main`) | 실행 `48747884471` 성공 (2026-12-11 08:46Z) | 검증됨 |
@@ -123,7 +137,7 @@ UNIT/MOCK 19건 추가(총 93건, `src` 단위 테스트 포함 147건, 합계 2
 | D15 | 통합 채팅 + 개별 채팅 + 대시보드 | P6 | `src/features/chat`·`collaboration`·`home`, `v1_list_threads` | T23 | PARTIAL (통합 채팅·타임라인·브리핑 INTEGRATION·UNIT_PASS, 개별 ‘인력과의 1:1 채팅 스레드’ 자동 생성은 미구현) |
 | D16 | 지능형 보고·알림(중복 억제) | P6 | `notifications`, `notification_candidates`·`v1_list_notifications`·`v1_ack_notification`, `v1_briefing` | T27 | PARTIAL (중복·중요도·확인·방해 금지·SQL 브리핑 INTEGRATION_PASS, 이메일/푸시 실제 전송은 미연결) |
 | D17 | 제로트러스트(최소 권한·격리·감사) | P1 | RLS·RPC grant·`events` | T14·T15 | INTEGRATION_PASS (RLS·grant·append-only) · 프로젝트 미적용 |
-| D18 | 완전 이식형 백업·복구 | P7 | `scripts/backup` | T20 | NOT_STARTED |
+| D18 | 완전 이식형 백업·복구 | P7 | `scripts/lib/backup-bundle.mjs`·`backup-export`·`backup-restore-verify`, `backup_manifests`·`v1_apply_retention_policy`, `/ops` 백업 카드 | T20 | PARTIAL (암호화 export·manifest·격리 복원·보존 게이트 INTEGRATION/CLI 검증, 운영 DB 백업·실데이터 복원은 미실행) |
 | D19 | AI 인력 생애주기 | P3·P5 | `entities.lifecycle` 전이 트리거, `v1_register_app_binding`, EOS 인증 폐기·이력 보존 | T16 | PARTIAL→INTEGRATION_PASS (신규 등록·전이 강제·EOS 폐기, 수습 자동 평가는 미구현) |
 | D20 | 기존 자산 보존 + 단계적 재편 | P8 | 이관 스크립트·비교 운전 | T26 | NOT_STARTED |
 | D21 | 웹 자율 접속 + 다중 인증(API 없이) | P0·P3 | `/agent`, `/login`, 반복 지침·짧은 지침 | T21·T22 | PARTIAL (실제 호출 코드·모의 테스트, 실제 앱·실제 로그인 미검증) |
@@ -133,9 +147,9 @@ UNIT/MOCK 19건 추가(총 93건, `src` 단위 테스트 포함 147건, 합계 2
 | D25 | 원인 기반 자율 복구 | P2·P3 | §10.2 실패 코드 분류·차단/재시도/종료·부분 결과 보존 | T04·T17 | PARTIAL (코드 분류·재시도 예산·체크포인트 보존 완료, 대체 실행자 자동 재배정은 P4) |
 | D26 | 적응형 통합 관제 | P2·P3·P6 | `/ops` `v1_get_ops_summary`, `/notifications`, `/agent` 임대·`/apps` 바인딩 | T27 | PARTIAL ( §10.3 지표·장애·알림 INTEGRATION_PASS, 실제 provider 쿼터·AI 앱 내부 행동은 미관측으로 표시) |
 | D27 | 다차원 성과 최적화 | P5 | `evaluations`, `v1_record_evaluation`·`v1_list_evaluations`, `/learning` | T28 | PARTIAL (6항목 기록·미측정 표시 INTEGRATION_PASS, 점수 자동 재배정·비교 규칙은 미구현) |
-| D28 | 자율 개발 + 검증 + 안전 배포 | P0·P7 | 브랜치·PR·CI·배포 게이트 | T25 | PARTIAL (PR·CI 동작, 배포·원복 없음) |
+| D28 | 자율 개발 + 검증 + 안전 배포 | P0·P7 | 브랜치·PR·CI, `release_gates`·`v1_record_release_gate` | T25 | PARTIAL (PR·CI 동작·게이트 기록 INTEGRATION_PASS, 실제 배포·원복 실행은 미실시) |
 | D29 | 적응형 통합 워크스페이스 UI | P6 | `AppShell`(PC 사이드바·모바일 드로어/하단 내비), 테마·즐겨찾기·위젯 설정 | T23 | UNIT_PASS(MOCK) (반응형 셸·테마·즐겨찾기·위젯 순서/숨김, 실제 기기 확인은 미실시) |
-| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 147 · INTEGRATION 147 · 합계 294 · REAL-APP 0) |
+| D30 | 전수+실전+회귀 검증 | P0~P8 | `tests/*`, 실측표 | T01~T30 | PARTIAL (UNIT·MOCK 158 · INTEGRATION 168 · 합계 326 · REAL-APP 0) |
 
 ## 갱신 규칙
 
@@ -150,3 +164,7 @@ UNIT/MOCK 19건 추가(총 93건, `src` 단위 테스트 포함 147건, 합계 2
 - P6는 T23(15개 메뉴·모바일·빈/오류·미동작 버튼), T27(알림 중복·중요도·브리핑·관측 지연 placeholder)과
   §10.3 관제 지표를 INTEGRATION·UNIT으로 덮습니다. 실제 외부 앱 행동·provider 쿼터·기기 반응형 확인은
   REAL-APP/PRODUCTION 증거가 생길 때만 올립니다.
+- P7은 T19(자원 단계·보호 모드·게이트·유료 전환 0), T20(암호화 export→manifest→격리 복원→보존 차단)과
+  T25(배포·원복 게이트 기록)를 INTEGRATION·UNIT·로컬 CLI로 덮습니다. **운영 프로젝트 백업 실행·복원·
+  정리 적용은 하지 않았고**, 실데이터 복원·실제 배포 원복은 운영 절차(RUNBOOK 8)에서 증거를 남길 때만
+  상태를 올립니다.

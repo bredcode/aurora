@@ -174,6 +174,122 @@ const OPS = {
   unobservable: ['AI 앱 내부에서 일어나는 행동은 서버에서 관측할 수 없습니다.'],
 }
 
+
+const BUDGET = {
+  observedAt: '2026-12-11T12:00:00Z',
+  db: {
+    observed: true,
+    observedBytes: 104857600,
+    limitBytes: 524288000,
+    limitSource: 'policy limit.db_free_bytes (기본 500MB, Supabase Free 2026-12-11 확인)',
+    ratio: 0.2,
+    percent: 20,
+    stage: 'normal',
+    stages: ['normal', 'review_cleanup', 'archive_start', 'backup_cleanup', 'protect_mode', 'over_limit'],
+    thresholds: { normal: 0.5, reviewCleanup: 0.6, archiveStart: 0.7, backupCleanup: 0.8, protectMode: 0.9, overLimit: 1.0 },
+  },
+  protectMode: {
+    active: false,
+    source: 'none',
+    stage: 'normal',
+    observed: true,
+    ratio: 0.2,
+    percent: 20,
+    manual: { active: false, reason: null, actorName: null, updatedAt: null, version: 1 },
+    gated: ['task.create', 'autonomy'],
+    note: '정상 범위입니다. 비율이 90%에 닿으면 자동으로 보호 모드가 켜집니다.',
+  },
+  gates: [
+    { category: 'task.create', label: '신규 업무 생성', state: 'open', allowed: true, enforcedBy: 'v1_create_smoke_task', note: '보호 모드에서는 거절되고 감사 이벤트가 남습니다.' },
+    { category: 'autonomy', label: '자율 PLAN 전개', state: 'open', allowed: true, enforcedBy: 'v1_submit_plan', note: '보호 모드에서는 새 하위 업무를 만들지 않습니다.' },
+    { category: 'review-and-backup', label: '검수·긴급 정지·백업·정리', state: 'open', allowed: true, enforcedBy: 'none', note: '보호 모드에서도 막지 않습니다.' },
+  ],
+  providerQuotas: [
+    { name: 'database', state: 'observed', observedBytes: 104857600, limitBytes: 524288000 },
+    { name: 'egress', state: 'unconfirmed', note: 'Supabase 대시보드 확인 전에는 값을 만들지 않습니다.' },
+  ],
+  backup: {
+    total: 1,
+    unverified: 0,
+    failed: 0,
+    restoreTested: 1,
+    latestManifestId: 'backup-1',
+    latestExportAt: '2026-12-11T11:00:00Z',
+    latestState: 'verified',
+    verifiedManifestId: 'backup-1',
+    verifiedExportAt: '2026-12-11T11:00:00Z',
+    verifiedAt: '2026-12-11T11:10:00Z',
+    verifiedRestoreTested: true,
+    nextDailyDueAt: '2026-12-12T11:00:00Z',
+    state: 'verified_present',
+    note: '검증·복원 시험된 백업이 있습니다.',
+  },
+  retention: {
+    reportRetentionDays: 90,
+    allowed: true,
+    requiresVerifiedBackup: true,
+    note: '정리는 기본이 미리보기입니다.',
+  },
+  nextSteps: ['정상 범위입니다. 주간 전체 백업만 유지하세요.'],
+  unobservable: ['Supabase egress·Storage·Edge 호출·CI·호스팅 사용량은 이 서버에서 조회할 수 없습니다.'],
+}
+
+const BACKUPS = {
+  manifests: [
+    {
+      id: 'backup-1',
+      backupKind: 'incremental',
+      storage: 'user_pc',
+      fileName: 'aurora-backup-20261211T1100.aur',
+      sizeBytes: 2048,
+      schemaVersion: '20261211235000_p7_quota_retention_backup',
+      exportAt: '2026-12-11T11:00:00Z',
+      checksumSha256: 'e'.repeat(64),
+      encryption: 'aes-256-gcm',
+      keyReference: 'AURORA_BACKUP_PASSPHRASE',
+      tableCounts: { 'app_private.tasks': 3 },
+      verificationState: 'verified',
+      verifiedAt: '2026-12-11T11:10:00Z',
+      verifiedBy: 'entity-admin',
+      restoreTested: true,
+      restoreTestedAt: '2026-12-11T11:20:00Z',
+      note: null,
+      createdAt: '2026-12-11T11:00:00Z',
+    },
+  ],
+  count: 1,
+  total: 1,
+  limit: 10,
+  status: BUDGET.backup,
+  note: '자동 백업 실행 주체가 없으면 이 목록은 수동 기록입니다.',
+}
+
+const GATES = {
+  gates: [
+    {
+      id: 'gate-1',
+      gateType: 'ci',
+      status: 'passed',
+      prNumber: 8,
+      commitSha: 'abc1234',
+      branch: 'feat/p7-quota-backup-release',
+      environment: 'ci',
+      summary: 'lint·typecheck·test·build 통과',
+      evidence: [{ url: 'https://github.com/bredcode/aurora/pull/8' }],
+      recordedBy: 'entity-admin',
+      recordedAt: '2026-12-11T12:00:00Z',
+    },
+  ],
+  count: 1,
+  total: 1,
+  limit: 25,
+  lastPassedDeployAt: null,
+  lastPassedDeployCommit: null,
+  lastPassedRollbackAt: null,
+  rollbackAfterLastDeploy: null,
+  note: 'GitHub Actions 실행 로그가 원본입니다.',
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   window.localStorage.clear()
@@ -481,7 +597,7 @@ describe('P6 /ops', () => {
 
     expect(await screen.findByText('통합 관제')).toBeInTheDocument()
     expect(screen.getAllByText('측정값 없음').length).toBeGreaterThan(0)
-    expect(screen.getByText('정상 (50% 미만)')).toBeInTheDocument()
+    expect(screen.getAllByText('정상 (50% 미만)').length).toBeGreaterThan(0)
     expect(screen.getByText(/AI 앱 내부에서 일어나는 행동은 서버에서 관측할 수 없습니다/)).toBeInTheDocument()
   })
 })
@@ -704,5 +820,119 @@ describe('P6 remaining menus', () => {
     renderPage(<DevelopmentPage />)
     expect(screen.getByRole('heading', { level: 1, name: '개발·배포' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'GitHub PR 목록' })).toHaveAttribute('href', 'https://github.com/bredcode/aurora/pulls')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P7 — protect mode, backup records and release gates (T19·T20·T25)
+// ---------------------------------------------------------------------------
+describe('P7 /ops budget and protect mode', () => {
+  it('requires a reason before the server may be asked to protect', async () => {
+    const client = setup({
+      v1_get_ops_summary: () => envelope(OPS),
+      v1_get_resource_budget: () => envelope(BUDGET),
+      v1_list_backup_manifests: () => envelope(BACKUPS),
+      v1_set_protect_mode: () => envelope({ protectMode: { ...BUDGET.protectMode, active: true, source: 'manual' } }),
+    })
+    const user = userEvent.setup()
+    renderPage(<OpsPage />)
+
+    expect(await screen.findByText('무료 한도·보호 모드')).toBeInTheDocument()
+    const on = screen.getByRole('button', { name: '보호 모드 켜기' })
+    expect(on).toBeDisabled()
+    expect(screen.getByText(/이유를 적기 전에는 서버가 거절하므로/)).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText(/보호 모드를 켜는 이유/), '무료 500MB의 85% 도달')
+    expect(on).toBeEnabled()
+    await user.click(on)
+
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith(
+        'v1_set_protect_mode',
+        expect.objectContaining({ p_active: true, p_reason: '무료 500MB의 85% 도달' }),
+      ),
+    )
+  })
+
+  it('shows the gate table and keeps the verification button closed until a real checksum is typed', async () => {
+    setup({
+      v1_get_ops_summary: () => envelope(OPS),
+      v1_get_resource_budget: () => envelope(BUDGET),
+      v1_list_backup_manifests: () => envelope(BACKUPS),
+    })
+    const user = userEvent.setup()
+    renderPage(<OpsPage />)
+
+    expect(await screen.findByText('신규 업무 생성')).toBeInTheDocument()
+    expect(screen.getByText('자율 PLAN 전개')).toBeInTheDocument()
+    expect(screen.getByText(/외부 백업 실행 주체가 없으면|수동 기록입니다/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '검증 기록' }))
+    const confirm = screen.getByRole('button', { name: '체크섬 일치 · 검증됨으로 기록' })
+    expect(confirm).toBeDisabled()
+    await user.type(screen.getByLabelText(/파일에서 다시 계산한 SHA-256/), 'a'.repeat(64))
+    expect(confirm).toBeEnabled()
+  })
+
+  it('previews retention and only then enables apply, with a verified restore-tested backup present', async () => {
+    const client = setup({
+      v1_get_ops_summary: () => envelope(OPS),
+      v1_get_resource_budget: () => envelope(BUDGET),
+      v1_list_backup_manifests: () => envelope(BACKUPS),
+      v1_apply_retention_policy: () =>
+        envelope({
+          mode: 'dry_run',
+          retentionDays: 90,
+          cutoff: '2026-09-12T00:00:00Z',
+          candidates: { total: 2, byKind: { result: 1, message: 1 }, oldestAt: '2026-08-01T00:00:00Z' },
+          deleted: 0,
+          protected: { auditEvents: 32, verificationReports: 1, citedByMemory: 1, liveWork: 1, waitingApproval: 0 },
+          backup: BUDGET.backup,
+          note: '미리보기입니다. 아무 행도 지우지 않았습니다.',
+        }),
+    })
+    const user = userEvent.setup()
+    renderPage(<OpsPage />)
+
+    const apply = await screen.findByRole('button', { name: '정리 적용' })
+    expect(apply).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '정리 후보 미리보기' }))
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith('v1_apply_retention_policy', expect.objectContaining({ p_apply: false })),
+    )
+    await waitFor(() => expect(screen.getAllByText(/후보 2건/).length).toBeGreaterThan(0))
+    expect(screen.getByText(/감사 32/)).toBeInTheDocument()
+    expect(apply).toBeEnabled()
+  })
+})
+
+describe('P7 /development release gates', () => {
+  it('lists the recorded gates and records a PR gate with its number', async () => {
+    const client = setup({
+      v1_list_reports: () => envelope({ reports: [], total: 0, count: 0, limit: 20, offset: 0, nextOffset: null }),
+      v1_list_tasks: () => envelope({ tasks: [], total: 0, count: 0, limit: 20, offset: 0, nextOffset: null }),
+      v1_list_release_gates: () => envelope(GATES),
+      v1_record_release_gate: () =>
+        envelope({ gate: { ...GATES.gates[0], id: 'gate-2', gateType: 'pr', summary: 'P7 PR 생성' } }),
+    })
+    const user = userEvent.setup()
+    renderPage(<DevelopmentPage />)
+
+    expect(await screen.findByText('배포·원복 게이트 기록')).toBeInTheDocument()
+    expect(screen.getByText('lint·typecheck·test·build 통과')).toBeInTheDocument()
+    expect(screen.getByText(/배포 기록이 없어 원복 여부를 말하지 않습니다/)).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText(/^종류$/), 'pr')
+    await user.type(screen.getByLabelText(/^요약/), 'P7 PR 생성')
+    await user.type(screen.getByLabelText(/^커밋/), 'abc1234')
+    await user.click(screen.getByRole('button', { name: '게이트 기록 저장' }))
+
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith(
+        'v1_record_release_gate',
+        expect.objectContaining({ p_gate_type: 'pr', p_pr_number: 8, p_commit_sha: 'abc1234' }),
+      ),
+    )
   })
 })

@@ -38,3 +38,5 @@ backups/
 exports/
 *.dump
 *.dump.enc
+*.aur
+*.manifest.json
