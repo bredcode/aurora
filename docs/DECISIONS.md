@@ -305,7 +305,7 @@
 
 ## D-038 비동기 협업 메시지와 원본 불변
 
-- **결정**: `v1_send_message`는 `reports`에 `kind='message'|'rebuttal'|'correction'`을 남기고 `thread_id`·`parent_task_id`로 연결한다. `rebuttal`·`correction`은 `revision_of`가 필수이며 같은 대화(또는 같은 업무)의 보고서만 가리킬 수 있다. 원본 보고서는 UPDATE하지 않고, 정정은 새 행이다. `/agent`의 죽어 있던 “추가 요청(미연결)” 블록을 이 RPC와 `v1_list_thread_messages`에 연결했다.
+- **결정**: `v1_send_message`는 `reports`에 `kind='message'|'rebuttal'|'correction'`을 남기고 `thread_id`·`parent_task_id`로 연결한다. `rebuttal`·`correction`은 `revision_of`가 필수이며 같은 대화(또는 같은 업무)의 보고서만 가리킬 수 있다. 원본 보고서는 UPDATE하지 않고, 정정은 새 행이다. 검증 보고서(`kind='verification'`)도 같은 대화 목록에 요약으로 나타나, 실행자가 관리자 그래프 없이도 왜 업무가 멈췄는지 볼 수 있다. `/agent`의 죽어 있던 “추가 요청(미연결)” 블록을 이 RPC와 `v1_list_thread_messages`에 연결했다.
 - **이유**: §4.5 “원본은 제출 후 불변, 정정은 새 버전/새 행과 revision_of”, §7.2 “실시간 채팅을 흉내 내지 않고 비동기 수신함”. 제출된 결과를 덮어쓰면 검증·승인이 무엇을 승인했는지 잃는다.
 - **영향**: 대화 가시성은 admin, 그 대화에 글을 쓴 사람, 그 대화에 연결된 업무를 볼 수 있는 실행자(open·본인 claim/assign·본인 작성)로 제한한다. 메시지는 업무 결과를 대체하지 않는다.
 - **검증**: INTEGRATION — 메시지 전송·목록, 정정의 revision_of 연결과 원본 불변, 정정 대상 없는 correction 거절, 다른 대화 보고서 정정 거절, 볼 수 없는 대화 FORBIDDEN. UNIT(MOCK) — 카드에서 전송 인자·거절 표시.

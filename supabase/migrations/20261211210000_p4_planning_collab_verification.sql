@@ -1203,7 +1203,7 @@ begin
       select app_private.message_json(r) as message, r.created_at
         from app_private.reports r
        where r.thread_id = v_thread.id
-         and r.kind in ('message', 'rebuttal', 'correction')
+         and r.kind in ('message', 'rebuttal', 'correction', 'verification')
        order by r.created_at desc
        limit v_limit
     ) m;

@@ -2351,7 +2351,7 @@ describe('P4 independent verification', () => {
   }
 
   it('refuses self-verification, accepts a different agent and keeps the reported verdict', async () => {
-    const { workId, verifyId } = await planWithWork({ risk: 'MEDIUM' })
+    const { workId, verifyId, threadId } = await planWithWork({ risk: 'MEDIUM' })
     expect(verifyId).toBeTruthy()
 
     await submitAs(workId, 'agent')
@@ -2411,6 +2411,16 @@ describe('P4 independent verification', () => {
       `select status, claimed_by from app_private.tasks where id = '${verifyId}'`,
     )
     expect(verifyTask[0].status).toBe('submitted')
+
+    // The verdict is visible in the collaboration thread as well, so an agent
+    // does not need the admin graph to see why a task moved.
+    const thread = await call<{ messages: { kind: string; text: string }[] }>(
+      'admin',
+      'public.v1_list_thread_messages',
+      `'${threadId}'`,
+    )
+    const verdictMessage = thread.data.messages.find((message) => message.kind === 'verification')
+    expect(verdictMessage?.text).toBe('원문 대조 완료')
   })
 
   it('requires an independent pass before an admin can complete a level 2 task', async () => {
