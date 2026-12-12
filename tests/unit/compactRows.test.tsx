@@ -182,6 +182,25 @@ describe('compact rows — /tasks', () => {
   })
 })
 
+describe('compact rows — action failures stay visible', () => {
+  it('shows a refused review inside the task sheet that is still open', async () => {
+    setup({
+      v1_list_tasks: () => envelope({ tasks: [task('t-1', '첫 업무')], count: 1, total: 1, offset: 0, limit: 25, nextOffset: null }),
+      v1_review_task: () =>
+        envelope(null, { ok: false, code: 'INVALID_TRANSITION', message: '이미 완료된 업무입니다.' }),
+    })
+    const user = userEvent.setup()
+    renderPage(<TasksPage />)
+
+    await user.click(await screen.findByRole('button', { name: /첫 업무/ }))
+    const sheet = await screen.findByRole('dialog')
+    await user.click(within(sheet).getByRole('button', { name: '검수 적용' }))
+
+    expect(await within(sheet).findByText('이미 완료된 업무입니다.')).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: '검수 적용' })).toBeEnabled()
+  })
+})
+
 describe('compact rows — /reports', () => {
   const REPORT = {
     id: 'r-1',

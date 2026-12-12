@@ -310,6 +310,7 @@ export function TasksPage() {
             key={selected.id}
             task={selected}
             client={operator.client!}
+            error={error}
             onClose={detail.close}
             returnFocusRef={detail.triggerRef}
             onDone={(text) => {
@@ -331,6 +332,7 @@ export function TasksPage() {
 function TaskDetail({
   task,
   client,
+  error,
   onClose,
   returnFocusRef,
   onDone,
@@ -338,6 +340,8 @@ function TaskDetail({
 }: {
   task: AdminTaskItem
   client: NonNullable<ReturnType<typeof useOperator>['client']>
+  /** A refused review or cancel is readable inside the sheet, not only behind it. */
+  error: string | null
   onClose: () => void
   returnFocusRef: RefObject<HTMLElement | null>
   onDone: (text: string) => void
@@ -416,6 +420,12 @@ function TaskDetail({
         </>
       }
     >
+      {error ? (
+        <div className="notice notice--warn" role="alert">
+          {error}
+        </div>
+      ) : null}
+
       {task.objective ? <p className="card-text">{task.objective}</p> : null}
 
       <div className="chips">
