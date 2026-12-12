@@ -23,9 +23,9 @@
 | UI-Pages | #34 | 홈 행동 순서·숨길 수 없는 긴급 배너·업무 상태 요약·AI 인력 관측, 휴대폰 채팅 단일 페인·고정 작성창·초안 격리, 업무 상태 칩·고급 필터 접이식, 승인 검토표·큰 결정 버튼·충돌 새로고침, /ops 연결 검증 상태, 이름 아바타, eyebrow·개발 용어 정리(D-064) | UNIT 10건 신규(전체 31파일 414건) · 실제 Chromium 가로 넘침 검사 320~1920px는 CI 실행 |
 | UI-Compact | #36 | 모든 관리자 목록을 요약 행(PC 52~60px·휴대폰 64px 이상)으로 바꾸고, 누르면 상세 시트가 열린다 — 휴대폰 전체화면(`100dvh`)·데스크톱 오른쪽 드로어, `Escape`/닫기 동일 동작, 닫으면 누른 행으로 포커스 복귀, 필터·페이지 보존, 상세 안에 기존 문구·버튼 전부 유지(D-066) | UNIT 6건 신규 + /memory 1건(전체 32파일 421건) · 실제 Chromium 밀도 검사(행 52~60/64px·시트 100dvh·오른쪽 도크) 9해상도 · 로그인 후 실DB 화면은 미검증 |
 | UI-Verify | #35 | `scripts/browser-smoke.mjs` 확장: 합의된 9개 해상도(320×568~1920×1080)·공개 4개 라우트(/, /login, /agent, 404) 가로 넘침 0, 라이트/다크 팔레트(시스템 설정·명시 선택 우선), 900/901 셸 전환, 휴대폰 전체화면 메뉴(19화면·검색 포커스·ESC·포커스 복귀), `/agent`·`/login` 비인증 계약, 콘솔/페이지 오류 0 (D-065) | 실제 Chromium 36개 조합(4라우트×9해상도) 브라우저 스모크 · 로컬 `npm run test:e2e` 통과 · 실기기·로그인 후 화면은 미검증 |
-| A11 최근 접속 | 이 PR | `/agents` 최근 접속 시간 — 서버가 하트비트·실행자 이벤트·바인딩 접촉 중 최신 기록을 골라 `lastSeenAt`/`lastSeenSource`로 내려 주고, 화면은 기록이 없으면 '최근 접속 없음', 권한이 없으면 '기록 권한 없음' (D-067) | UNIT 1건·INTEGRATION 4건 · 호스팅 DB 미적용(운영 화면 미검증) |
+| A11 최근 접속 | 이 PR | `/agents` 최근 접속 시간 — 서버가 **실행자 본인의** 실제 하트비트·바인딩 접촉·감사 이벤트 중 최신 기록을 골라 `lastSeenAt`/`lastSeenSource`로 내려 주고(관리자가 대신 남긴 기록·선점 초기값 제외), 화면은 기록이 없으면 '최근 접속 없음', 권한이 없으면 '기록 권한 없음' (D-067·D-068) | UNIT 1건·INTEGRATION 6건 · 호스팅 DB 미적용(운영 화면 미검증) |
 
-현재 합계: **INTEGRATION 205건 · UNIT/MOCK 221건 · 합계 426건 · REAL-APP 0건.**
+현재 합계: **INTEGRATION 207건 · UNIT/MOCK 221건 · 합계 428건 · REAL-APP 0건.**
 UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
 UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
 UI-Verify(D-065) 측정: 단위 테스트는 늘지 않았고(414건 그대로), 브라우저 스모크가 실제 Chromium에서 **4개 라우트 × 9개 해상도 + 테마 4가지 경우 × 4개 라우트 + 휴대폰 메뉴**를 확인합니다. 로컬(Node 24.24.0, Chrome for Testing 159 headless shell) 실행 **약 20초**, 통과.
@@ -181,7 +181,7 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 
 ### A11 후속 구현
 
-- A11(이 PR): `/agents` 최근 접속 시간. 새 마이그레이션 `20261213010000_a11_agent_last_seen.sql`이 `app_private.agent_last_seen`·`last_seen_source_definitions`와 `v1_list_agents`·`v1_get_agent_detail` 확장을 담고, 화면(`AgentsPage`)·타입(`AgentSummary`·`AgentDetailData`)이 새 필드를 쓴다. `npx vitest run --no-file-parallelism` **32파일 426건 통과**, `npm run lint`(오류 0, 기존 경고 2) · `npm run typecheck` · `npm run build` · `npm run scan:dist` 통과. **호스팅 Supabase 프로젝트에는 이 마이그레이션을 적용하지 않았으므로** 실제 운영 DB의 `/agents` 화면과 REAL-APP 왕복은 미검증(INTEGRATION_PASS · UNIT_PASS). 마이그레이션 적용 전 서버에서는 새 필드가 없어 화면이 '최근 접속 없음'으로 표시된다.
+- A11(이 PR): `/agents` 최근 접속 시간. 새 마이그레이션 `20261213010000_a11_agent_last_seen.sql`이 `app_private.agent_last_seen`·`last_seen_source_definitions`와 `v1_list_agents`·`v1_get_agent_detail` 확장을 담고, 화면(`AgentsPage`)·타입(`AgentSummary`·`AgentDetailData`)이 새 필드를 쓴다. 잡스·Codex 리뷰 지적을 반영해(D-068) ① 하트비트는 `claimed_by`+`heartbeat_count > 0`만(선점 초기값·관리자 대신 선점 제외) ② `login`은 `entities.last_contact_at` 대신 실행자 본인의 `binding.availability_observed` 이벤트만 ③ 두 RPC의 `search_path`를 `''`로 고정했다. `npx vitest run --no-file-parallelism` **32파일 428건 통과**, `npm run lint`(오류 0, 기존 경고 2) · `npm run typecheck` · `npm run build` · `npm run scan:dist` 통과. **호스팅 Supabase 프로젝트에는 이 마이그레이션을 적용하지 않았으므로** 실제 운영 DB의 `/agents` 화면과 REAL-APP 왕복은 미검증(INTEGRATION_PASS · UNIT_PASS). 마이그레이션 적용 전 서버에서는 새 필드가 없어 화면이 '최근 접속 없음'으로 표시된다.
 
 ### A01 후속 구현 (검증 전)
 

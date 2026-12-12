@@ -11,20 +11,30 @@
 --
 -- '최근 접속 시간'의 정의 — 이 시스템은 외부 AI 앱의 내부 실행을 관측할 수
 -- 없다(MASTER_SPEC §2.2, §10.3). 그래서 "접속했다"는 증거로 운영센터에 남은
--- 다음 세 가지 기록만 사용하고, 그중 가장 최근 것을 고른다.
+-- 다음 세 가지 기록만 사용하고, 그중 가장 최근 것을 고른다. 모두 **실행자
+-- 본인이 인증된 요청으로 남긴 기록**만 쓴다(관리자가 대신 남긴 기록 제외).
 --
---   1. heartbeat — 실행자가 v1_heartbeat로 임대를 연장한 시각
---      (tasks.last_heartbeat_at, events.event_type = 'task.heartbeat').
---      실제 작업이 진행 중이라는 가장 직접적인 증거다.
---   2. event     — 하트비트 외에 실행자 신원으로 기록된 감사 이벤트
---      (task.claimed, task.submitted, binding.availability_observed 등).
+--   1. heartbeat — 실행자 본인이 v1_heartbeat로 임대를 연장한 시각
+--      (events.event_type = 'task.heartbeat', 그리고 heartbeat_count가 1 이상인
+--      tasks.last_heartbeat_at). 실제 작업이 진행 중이라는 가장 직접적인 증거다.
+--      tasks.last_heartbeat_at은 선점(claim) 직후 초기화되고(heartbeat_count = 0),
+--      그 값은 하트비트가 아니므로 제외한다. 임대 보유자는 claimed_by이며,
+--      assigned_to는 배정자일 뿐 접속 증거가 아니다(관리자가 배정된 업무를
+--      대신 선점하면 assigned_to는 그대로 남는다 — A02 claim_task_impl).
+--   2. login     — 실행자 본인이 자기 연결 바인딩의 가용 상태를 관측한 시각
+--      (events.event_type = 'binding.availability_observed', actor = 실행자,
+--      target = 그 실행자의 바인딩). 바인딩으로 운영센터에 닿았다는 증거다.
+--      entities.last_contact_at은 쓰지 않는다: 관리자가 부르는
+--      v1_observe_binding_availability도 이 값을 now()로 갱신하므로(P3),
+--      접속한 적 없는 실행자가 '최근 접속'으로 보이게 된다(OpsPage.verificationStage가
+--      같은 이유로 이 시각을 로그인 증거로 쓰지 않는다).
+--   3. event     — 위 둘을 뺀 나머지 실행자 본인 감사 이벤트
+--      (task.claimed, task.submitted, task.failure_reported 등).
 --      운영센터에 요청을 보냈다는 뜻이며, 작업이 진행 중이라는 뜻은 아니다.
---   3. login     — 연결 바인딩의 마지막 접촉 시각(entities.last_contact_at).
---      실행자가 그 바인딩으로 운영센터에 닿았다는 기록이다. 운영센터 로그인
---      (Supabase Auth 세션) 자체의 시각은 저장하지 않으므로, 로그인 시간이
---      아니라 "바인딩으로 마지막으로 닿은 시간"이다.
+--      actor_entity_id = 실행자로 좁히므로 관리자·다른 사람이 남긴 이벤트
+--      (예: 관리자가 대신 선점해 남기는 task.claimed)는 포함되지 않는다.
 --
--- 세 기록이 같은 시각이면 하트비트를 먼저 표시한다(가장 구체적인 증거).
+-- 같은 시각이면 더 구체적인 증거를 먼저 표시한다(heartbeat > login > event).
 -- 기록이 전혀 없으면 lastSeenAt/lastSeenSource는 null이고, 화면은 '없음'을
 -- 쓴다. 마지막 접속이 오래된 경우도 그대로 그 시각을 보여 준다(추정 금지).
 --
@@ -53,12 +63,18 @@ begin
     return jsonb_build_object('at', null, 'source', null);
   end if;
 
-  -- heartbeat (1) — 임대를 가진 업무의 마지막 하트비트
+  -- heartbeat (1) — 실행자(임대 보유자)가 실제로 연장한 하트비트만.
+  --   * claimed_by만 쓴다: 관리자가 배정된 업무를 대신 선점하면 claimed_by는
+  --     관리자이고 assigned_to는 실행자로 남으므로(A02), assigned_to로 넓히면
+  --     요청한 적 없는 실행자에게 최근 접속이 생긴다.
+  --   * heartbeat_count > 0: 선점 직후 A02가 last_heartbeat_at = now(),
+  --     heartbeat_count = 0으로 초기화한다. 그 값은 하트비트가 아니다.
   select max(t.last_heartbeat_at)
     into v_heartbeat_task
     from app_private.tasks t
    where t.last_heartbeat_at is not null
-     and (t.claimed_by = p_agent_id or t.assigned_to = p_agent_id);
+     and t.heartbeat_count > 0
+     and t.claimed_by = p_agent_id;
 
   -- heartbeat (2) — 하트비트 감사 이벤트(임대가 이미 회수된 경우에도 남는다)
   select max(e.created_at)
@@ -67,31 +83,34 @@ begin
    where e.actor_entity_id = p_agent_id
      and e.event_type = 'task.heartbeat';
 
-  -- event — 하트비트 외 실행자 신원의 감사 이벤트
+  -- login — 실행자 본인이 자기 바인딩의 가용 상태를 관측한 기록만.
+  --   * entities.last_contact_at은 관리자의 v1_observe_binding_availability도
+  --     now()로 갱신하므로 실행자 접속 증거로 쓰지 않는다(Codex 리뷰 PR #34와
+  --     OpsPage.verificationStage가 같은 이유로 로그인 확인에 쓰지 않는다).
+  --   * actor = 실행자, target = 그 실행자의 바인딩인 이벤트만 인정한다.
+  select max(e.created_at)
+    into v_login
+    from app_private.events e
+    join app_private.entities b on b.id = e.target_id
+   where e.actor_entity_id = p_agent_id
+     and e.event_type = 'binding.availability_observed'
+     and e.target_type = 'entity'
+     and b.kind = 'binding'
+     and b.agent_id = p_agent_id;
+
+  -- event — 위 둘을 뺀 실행자 본인의 감사 이벤트(actor 기준으로만 좁힌다)
   select max(e.created_at)
     into v_event
     from app_private.events e
    where e.actor_entity_id = p_agent_id
-     and e.event_type <> 'task.heartbeat';
-
-  -- login — 바인딩이 기록한 마지막 접촉. 가용성 '관측'은 관리자가 기록할 수도
-  -- 있으므로 접촉 시각(last_contact_at)만 로그인 근거로 쓴다.
-  select max(b.last_contact_at)
-    into v_login
-    from app_private.entities b
-   where b.kind = 'binding'
-     and b.agent_id = p_agent_id;
+     and e.event_type not in ('task.heartbeat', 'binding.availability_observed');
 
   v_heartbeat := greatest(v_heartbeat_task, v_heartbeat_event);
 
+  -- 같은 시각이면 더 구체적인 증거를 먼저 쓴다: heartbeat > login > event.
   if v_heartbeat is not null then
     v_at := v_heartbeat;
     v_source := 'heartbeat';
-  end if;
-
-  if v_event is not null and (v_at is null or v_event > v_at) then
-    v_at := v_event;
-    v_source := 'event';
   end if;
 
   if v_login is not null and (v_at is null or v_login > v_at) then
@@ -99,12 +118,17 @@ begin
     v_source := 'login';
   end if;
 
+  if v_event is not null and (v_at is null or v_event > v_at) then
+    v_at := v_event;
+    v_source := 'event';
+  end if;
+
   return jsonb_build_object('at', v_at, 'source', v_source);
 end;
 $$;
 
 comment on function app_private.agent_last_seen(uuid) is
-  '최근 접속 기록 = max(하트비트, 실행자 감사 이벤트, 바인딩 마지막 접촉). 관측된 기록만 반환하며 없으면 null. 앱 내부 실행은 관측할 수 없다.';
+  '최근 접속 기록 = max(실제 하트비트, 실행자 본인의 바인딩 접촉 이벤트, 그 밖의 실행자 이벤트). 관리자가 대신 남긴 기록(last_contact_at·관리자 actor 이벤트)은 제외. 없으면 null.';
 
 -- ---------------------------------------------------------------------------
 -- 2. 출처 정의 — 응답에 함께 실어 화면이 '무엇을 근거로 한 시각인지' 밝힌다
@@ -116,14 +140,14 @@ immutable
 set search_path = ''
 as $$
   select jsonb_build_object(
-    'heartbeat', 'v1_heartbeat로 임대를 연장한 시각 (진행 중인 작업의 증거)',
-    'event', '하트비트 외에 실행자 신원으로 기록된 감사 이벤트 시각 (요청을 보낸 증거)',
-    'login', '연결 바인딩이 기록한 마지막 접촉 시각 (운영센터 로그인 시각 자체는 저장하지 않음)'
+    'heartbeat', '실행자 본인이 v1_heartbeat로 임대를 연장한 시각 (진행 중인 작업의 증거)',
+    'login', '실행자 본인이 자기 바인딩을 관측한 시각 (그 바인딩으로 운영센터에 닿은 증거, 관리자 관측 제외)',
+    'event', '위 둘을 뺀 실행자 본인의 감사 이벤트 시각 (요청을 보낸 증거)'
   );
 $$;
 
 comment on function app_private.last_seen_source_definitions() is
-  'lastSeenSource 값의 의미. 화면과 응답이 같은 정의를 쓰도록 한 곳에 둔다.';
+  'lastSeenSource 값의 의미. 화면과 응답이 같은 정의를 쓰도록 한 곳에 둔다. 세 출처 모두 실행자 본인의 인증된 기록만 가리킨다.';
 
 -- ---------------------------------------------------------------------------
 -- 3. v1_list_agents — 기존 필드 유지 + lastSeenAt/lastSeenSource 추가
@@ -135,7 +159,7 @@ returns jsonb
 language plpgsql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_entity app_private.entities;
@@ -151,6 +175,8 @@ begin
   end if;
 
   v_is_admin := v_entity.role = 'admin';
+  -- SECURITY DEFINER 본문의 모든 객체 참조는 스키마 한정이므로 search_path는
+  -- 빈 문자열로 고정한다(AGENTS.md §4). pg_catalog만 암묵적으로 검색된다.
   v_limit := greatest(1, least(100, coalesce(p_limit, 50)));
 
   select coalesce(jsonb_agg(item order by name), '[]'::jsonb), count(*)::integer
@@ -201,7 +227,7 @@ returns jsonb
 language plpgsql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_entity app_private.entities;

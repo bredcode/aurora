@@ -26,8 +26,9 @@ const LAST_SEEN_SOURCE_LABELS: Record<string, string> = {
 /**
  * 서버가 정한 '최근 접속 시간'을 한 줄로 옮긴다.
  *
- * 정의는 서버(v1_list_agents / v1_get_agent_detail)가 정한다: 하트비트·실행자
- * 감사 이벤트·바인딩 마지막 접촉 중 가장 최근 기록. 외부 AI 앱 내부 실행은
+ * 정의는 서버(v1_list_agents / v1_get_agent_detail)가 정한다: 실행자 본인이 남긴
+ * 실제 하트비트·바인딩 접촉·감사 이벤트 중 가장 최근 기록. 관리자가 대신 남긴
+ * 기록(바인딩 last_contact_at 등)은 쓰지 않는다. 외부 AI 앱 내부 실행은
  * 관측할 수 없으므로 이 값은 '지금 접속 중'이 아니라 '마지막으로 확인된 접속'
  * 이다. 기록이 없으면 '없음'을 쓰고 현재 시각으로 채우지 않는다(AGENTS.md §3).
  * 관리자가 아닌 역할에는 값 대신 제한 표시가 온다.
@@ -245,7 +246,7 @@ export function AgentsPage() {
                 </p>
                 <p className="card-meta">
                   {sourceDefinition(agentDetail.agent.lastSeenSource) ??
-                    '정의: 하트비트·실행자 감사 이벤트·바인딩 마지막 접촉 중 가장 최근 기록. 외부 앱 내부 실행은 관측할 수 없습니다.'}
+                    '정의: 실행자 본인의 실제 하트비트·바인딩 접촉·감사 이벤트 중 가장 최근 기록. 관리자가 대신 남긴 기록은 제외하며, 외부 앱 내부 실행은 관측할 수 없습니다.'}
                 </p>
 
                 <p className="card-meta">

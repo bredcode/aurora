@@ -536,6 +536,23 @@
 
 ---
 
+## D-068 A11 리뷰 반영 — '최근 접속'은 실행자 본인이 인증된 요청으로 남긴 기록만 센다
+
+- **결정**: D-067의 세 출처 정의를 다음처럼 좁힌다(마이그레이션 `20261213010000_a11_agent_last_seen.sql` 안에서 수정, 새 마이그레이션 파일을 추가하지 않음 — 아직 어느 환경에도 적용되지 않은 이 PR의 파일이다).
+  - (1) `heartbeat` — **`tasks.claimed_by = 실행자` + `heartbeat_count > 0`** 인 `last_heartbeat_at`, 그리고 `actor = 실행자`의 `task.heartbeat` 이벤트. `assigned_to`는 쓰지 않는다: A02 `claim_task_impl`은 관리자가 배정된 업무를 대신 선점할 때 `claimed_by`만 관리자로 바꾸고 `assigned_to`는 실행자로 남기므로, `assigned_to`로 넓히면 요청한 적 없는 실행자에게 최근 접속이 생긴다. `last_heartbeat_at`은 선점 시 `now()`·`heartbeat_count = 0`으로 초기화되므로(A02) 그 값만 있는 경우는 하트비트가 아니라 `event`로 표시한다.
+  - (2) `login` — **`entities.last_contact_at`을 쓰지 않는다.** P3 `v1_observe_binding_availability`가 관리자 호출에도 `last_contact_at = now()`를 찍어, 접속한 적 없는 실행자가 `login`으로 보이기 때문이다. 대신 `actor = 실행자`·`target = 그 실행자의 바인딩`인 `binding.availability_observed` 이벤트 시각을 쓴다(실행자 본인이 자기 바인딩으로 운영센터에 닿은 기록). `OpsPage.verificationStage`가 같은 이유로 `last_contact_at`을 로그인 확인에 쓰지 않는 것과 기준을 맞췄다.
+  - (3) `event` — `actor_entity_id = 실행자`인 감사 이벤트 중 `task.heartbeat`·`binding.availability_observed`를 뺀 나머지. actor 기준이므로 관리자·다른 사람이 남긴 이벤트(관리자가 대신 선점한 `task.claimed` 등)는 포함되지 않는다.
+  - (4) 같은 시각이면 `heartbeat > login > event` 순으로 더 구체적인 증거를 쓴다. `last_seen_source_definitions()` 문구도 이 정의와 일치시켰다.
+  - (5) `v1_list_agents`·`v1_get_agent_detail`의 `search_path`를 `public`에서 **`''`(빈 문자열)**로 고정했다(AGENTS.md §4). 두 함수 본문의 객체 참조는 모두 `app_private.*`/`public.*`로 한정되어 있고, 남는 것은 `pg_catalog`(암묵 검색)뿐임을 INTEGRATION 테스트로 확인했다.
+  - 지적 중 이번 범위가 아닌 것: `v1_list_agents`의 `lateral`을 관리자일 때만 실행하는 성능 개선 제안은 반영하지 않았다(별도 제안).
+- **이유**: 2026-12-13 `/agent` 업무 `8ed49534`(“[수정 검토] PR #39 잡스 리뷰 지적 1·2·3번 판단 후 반영”)와 PR #39 Codex 리뷰 P2 3건. 세 지적 모두 코드로 확인해 **타당**했다: A02 `claim_task_impl`의 `assigned_to = coalesce(tk.assigned_to, p_entity.id)`와 `last_heartbeat_at = now(), heartbeat_count = 0`, P3 `v1_observe_binding_availability`의 `last_contact_at = now()`(관리자도 호출 가능), 그리고 두 RPC의 `search_path = public`.
+- **영향**: 응답 필드·이름·타입은 그대로다(값의 의미만 좁아짐). 관리자 전용 경로만 바뀐다. 쿼리는 인력 1명당 인력 목록에서 3개 조회 그대로이고, `login` 조회가 `entities` max 대신 `events`(actor,event_type) 인덱스 + entities 조인으로 바뀐다. 비용·권한·승인 변화 없음.
+- **검증**: `INTEGRATION` — `tests/integration/migrations.test.ts` “A11 agent last seen” 6건: 기록 없음 `null`, 실제 하트비트 → `heartbeat`, **선점만 한 경우 `event`이고 관리자 대신 선점·대신 하트비트는 실행자 기록을 바꾸지 않음**, **관리자의 바인딩 관측은 `login`이 아니고 실행자 본인 관측만 `login`**, 더 최신 실행자 이벤트가 이김, 에이전트 계정 제한·`FORBIDDEN`·헬퍼 42501, 두 RPC `proconfig = search_path=""`이면서 정상 응답. `UNIT` — `adminPages.test.tsx` 1건(화면 표시·없음·출처 정의) 기존 통과. 전체 `npx vitest run --no-file-parallelism` **32파일 428건 통과**.
+- **확인하지 않은 것**: 운영 Supabase에 미적용(운영 DB 실데이터 화면 미검증). 외부 앱 내부 로그인·실행 시각은 여전히 관측 불가.
+- **상태**: INTEGRATION_PASS·UNIT_PASS (호스팅 DB 미적용)
+
+---
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |
