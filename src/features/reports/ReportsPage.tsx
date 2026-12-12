@@ -83,20 +83,21 @@ export function ReportsPage() {
     { enabled: operator.isAdmin && Boolean(selected) },
   )
 
+  // `useEnvelope` keeps the previous answer while the next request runs, so a
+  // detail is only usable when it belongs to the report that is selected now.
+  const detailData = detail.data && detail.data.report.id === selected ? detail.data : null
   const active: ReportSummary | null = selected
-    ? (detail.data?.report?.id === selected ? detail.data.report : null) ??
-      list.data?.reports.find((report) => report.id === selected) ??
-      null
+    ? detailData?.report ?? list.data?.reports.find((report) => report.id === selected) ?? null
     : null
 
   const exportJson = () => {
-    if (!detail.data) return
-    downloadText(`report-${detail.data.report.id}.json`, JSON.stringify(detail.data, null, 2), 'application/json')
+    if (!detailData) return
+    downloadText(`report-${detailData.report.id}.json`, JSON.stringify(detailData, null, 2), 'application/json')
   }
 
   const exportMarkdown = () => {
-    if (!detail.data) return
-    const report = detail.data.report
+    if (!detailData) return
+    const report = detailData.report
     downloadText(
       `report-${report.id}.md`,
       toMarkdown({
@@ -124,10 +125,10 @@ export function ReportsPage() {
         lead="원본·요약·출처·검증 수준을 함께 봅니다. 기간과 종류로 거르고, 원본은 JSON 또는 Markdown으로 내려받을 수 있습니다."
         actions={
           <>
-            <button type="button" className="btn" onClick={() => exportJson()} disabled={!detail.data}>
+            <button type="button" className="btn" onClick={() => exportJson()} disabled={!detailData}>
               JSON 내보내기
             </button>
-            <button type="button" className="btn" onClick={() => exportMarkdown()} disabled={!detail.data}>
+            <button type="button" className="btn" onClick={() => exportMarkdown()} disabled={!detailData}>
               Markdown 내보내기
             </button>
           </>
@@ -283,8 +284,18 @@ export function ReportsPage() {
             }
             onClose={detailSelection.close}
             returnFocusRef={detailSelection.triggerRef}
+            footer={
+              <div className="btn-row">
+                <button type="button" className="btn" onClick={() => exportJson()} disabled={!detailData}>
+                  JSON 내보내기
+                </button>
+                <button type="button" className="btn btn--ghost" onClick={() => exportMarkdown()} disabled={!detailData}>
+                  Markdown 내보내기
+                </button>
+              </div>
+            }
           >
-            {detail.loading && !detail.data ? (
+            {detail.loading && !detailData ? (
               <Loading label="원본을 불러오는 중…" />
             ) : (
               <>
@@ -297,9 +308,9 @@ export function ReportsPage() {
                       업무 {active.task.title}
                     </Link>
                   ) : null}
-                  {detail.data?.taskDetail ? (
+                  {detailData?.taskDetail ? (
                     <span className="chip">
-                      검증 {verificationLevelLabel(detail.data.taskDetail.verificationLevel)}
+                      검증 {verificationLevelLabel(detailData.taskDetail.verificationLevel)}
                     </span>
                   ) : null}
                 </div>
@@ -314,11 +325,11 @@ export function ReportsPage() {
                   </>
                 ) : null}
 
-                {detail.data ? (
+                {detailData ? (
                   <details className="details" open>
                     <summary>본문·증거 원본</summary>
-                    <pre className="pre-block">{JSON.stringify(detail.data.report.body, null, 2)}</pre>
-                    <pre className="pre-block">{JSON.stringify(detail.data.report.evidence, null, 2)}</pre>
+                    <pre className="pre-block">{JSON.stringify(detailData.report.body, null, 2)}</pre>
+                    <pre className="pre-block">{JSON.stringify(detailData.report.evidence, null, 2)}</pre>
                   </details>
                 ) : null}
 
@@ -336,11 +347,11 @@ export function ReportsPage() {
                   </ul>
                 )}
 
-                {detail.data?.revisions.length ? (
+                {detailData?.revisions.length ? (
                   <>
                     <h3 className="card-title">이 보고서를 정정한 기록</h3>
                     <ul className="list">
-                      {detail.data.revisions.map((revision) => (
+                      {detailData.revisions.map((revision) => (
                         <li key={revision.id} className="list-row">
                           <button type="button" className="link-button" onClick={() => setSelected(revision.id)}>
                             {reportKindLabel(revision.kind)} · {revision.summary}
@@ -352,9 +363,9 @@ export function ReportsPage() {
                   </>
                 ) : null}
 
-                {detail.data?.answers ? (
+                {detailData?.answers ? (
                   <p className="card-meta">
-                    이 정정이 답한 원본: {detail.data.answers.summary} ({formatTime(detail.data.answers.createdAt)})
+                    이 정정이 답한 원본: {detailData.answers.summary} ({formatTime(detailData.answers.createdAt)})
                   </p>
                 ) : null}
               </>

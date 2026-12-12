@@ -164,6 +164,12 @@ export function CollaborationPage() {
             onClose={detailSelection.close}
             returnFocusRef={detailSelection.triggerRef}
           >
+            {error ? (
+              <div className="notice notice--warn" role="alert">
+                {error}
+              </div>
+            ) : null}
+
             <div className="field">
               <label className="label" htmlFor="collab-kind">
                 종류 필터

@@ -722,10 +722,13 @@ describe('P6 /reports', () => {
     const user = userEvent.setup()
     renderPage(<ReportsPage />)
 
-    const jsonButton = screen.getByRole('button', { name: 'JSON 내보내기' })
-    expect(jsonButton).toBeDisabled()
+    // Export exists in the page header and again inside the sheet, so a phone
+    // user can download the report they are reading.
+    expect(screen.getAllByRole('button', { name: 'JSON 내보내기' })[0]).toBeDisabled()
     await user.click(await screen.findByRole('button', { name: /공식 공고 확인/ }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'JSON 내보내기' })).toBeEnabled())
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'JSON 내보내기' }).every((b) => !b.hasAttribute('disabled'))).toBe(true),
+    )
     expect(screen.getAllByText(/본문 전체/).length).toBeGreaterThan(0)
     expect(screen.getByText('공식 공고')).toBeInTheDocument()
   })
