@@ -10,17 +10,28 @@ body,
   height: 100%;
 }
 
+html {
+  /* Phones: the layout height is the visible viewport, not the URL-bar-expanded
+     100vh, so the bottom tabs never sit under the browser chrome (D-063). */
+  min-height: 100dvh;
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
+  min-height: 100dvh;
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.55;
   color: var(--ink);
   background-color: var(--bg);
-  background-image: var(--gradient-veil);
+  background-image: var(--ambient-glow), var(--gradient-veil);
+  background-repeat: no-repeat;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* The ambient glow bleeds past the viewport; a phone must not pan sideways. */
+  overflow-x: hidden;
 }
 
 h1,
@@ -64,19 +75,31 @@ a {
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100dvh;
+  transition: grid-template-columns var(--dur-slow) var(--ease);
+}
+
+/* Icon rail: the same sidebar with the labels clipped, not deleted, so the
+   links keep their accessible names (D-063). */
+.app-shell--rail {
+  grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
 }
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-  padding: var(--space-5) var(--space-4);
-  border-right: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
-  backdrop-filter: blur(14px);
+  gap: var(--space-4);
+  min-width: 0;
+  padding: calc(var(--space-5) + var(--safe-top)) var(--space-3) var(--space-4) calc(var(--space-3) + var(--safe-left));
+  border-right: 1px solid var(--glass-border);
+  /* Translucent chrome only: the sidebar, header and tabs are glass, content
+     cards stay opaque so text keeps its contrast. */
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
   position: sticky;
   top: 0;
   height: 100dvh;
+  overflow: hidden;
 }
 
 .brand {
@@ -109,6 +132,23 @@ a {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+/* A cut-off menu row should read as "there is more", not as a broken label. */
+.sidebar .nav {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+}
+
+.app-shell--rail .sidebar .nav {
+  scrollbar-width: none;
+  mask-image: none;
+  -webkit-mask-image: none;
 }
 
 .nav-label {
@@ -118,19 +158,21 @@ a {
   text-transform: uppercase;
   color: var(--ink-muted);
   padding: 0 var(--space-3);
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1);
 }
 
 .nav-link {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
   gap: var(--space-2);
+  min-height: 40px;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   color: var(--ink-soft);
   text-decoration: none;
   font-size: 0.94rem;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
 .nav-link:hover {
@@ -144,9 +186,43 @@ a {
   font-weight: 600;
 }
 
+.nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+}
+
+.nav-link:hover .nav-icon,
+.nav-link[aria-current='page'] .nav-icon {
+  color: inherit;
+}
+
+.nav-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .nav-hint {
   font-size: 0.72rem;
   color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The 252px sidebar keeps one line per menu; the fullscreen menu has room for
+   the hint beside the label. */
+.sidebar .nav-hint {
+  display: none;
+}
+
+/* The fullscreen menu has room for the hint beside the label, but the hint is
+   capped so a long one can never squeeze the menu name out of view. */
+.menu-sheet .nav-link {
+  grid-template-columns: 22px minmax(0, 1fr) minmax(0, 45%);
 }
 
 .sidebar-foot {
@@ -170,15 +246,40 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg-elevated) 65%, transparent);
-  backdrop-filter: blur(10px);
+  padding: var(--space-3) var(--space-6);
+  padding-top: calc(var(--space-3) + var(--safe-top));
+  padding-right: calc(var(--space-6) + var(--safe-right));
+  border-bottom: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   position: sticky;
   top: 0;
   z-index: 5;
 }
 
+.topbar-titles {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+}
+
+.topbar-kicker {
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.topbar-page {
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+/* Kept for pages that still render a plain title line. */
 .topbar-title {
   font-size: 0.92rem;
   color: var(--ink-muted);
@@ -188,10 +289,11 @@ a {
   width: 100%;
   max-width: var(--content-max);
   margin: 0 auto;
-  padding: var(--space-6);
+  padding: var(--space-6) var(--space-6) calc(var(--space-6) + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
+  min-width: 0;
 }
 
 /* ---------- Generic ---------- */
@@ -223,12 +325,13 @@ a {
 .card {
   background: var(--bg-elevated);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   box-shadow: var(--shadow-sm);
   padding: var(--space-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  transition: box-shadow var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease);
 }
 
 .card--flush {
@@ -333,7 +436,8 @@ a {
   justify-content: center;
   gap: var(--space-2);
   text-decoration: none;
-  transition: transform 100ms ease, box-shadow 120ms ease, background 120ms ease;
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 
 .btn:hover:not(:disabled) {
@@ -597,60 +701,12 @@ a {
   border-top: 1px solid var(--line);
 }
 
-/* ---------- Responsive ---------- */
-@media (max-width: 900px) {
-  .app-shell {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .sidebar {
-    position: static;
-    height: auto;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-  }
-
-  .nav-label,
-  .nav-hint,
-  .sidebar-foot {
-    display: none;
-  }
-
-  .nav-link {
-    padding: 6px 10px;
-    font-size: 0.88rem;
-  }
-
-  .topbar {
-    position: static;
-    padding: var(--space-3) var(--space-4);
-  }
-
-  .content {
-    padding: var(--space-4);
-    gap: var(--space-4);
-  }
-
-  .card {
-    padding: var(--space-4);
-    border-radius: var(--radius-md);
-  }
-
-  .footer-note {
-    padding: var(--space-4);
-  }
-}
+/* ---------- Responsive ----------
+   One phone breakpoint for the whole file. Two `@media (max-width: 900px)`
+   blocks used to fight each other here — the earlier one made the sidebar a
+   wrapping horizontal strip and hid the section labels and theme switch, the
+   later one turned it into a drawer, so the drawer's own navigation laid out
+   sideways. There is exactly one block now, at the end of the file. */
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -661,11 +717,16 @@ a {
   }
 }
 
-/* ---------- P6 admin shell ---------- */
+/* ---------- Shell chrome (sidebar, search, bottom tabs, phone menu) ---------- */
 .brand-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.brand--compact {
   gap: var(--space-2);
 }
 
@@ -683,18 +744,38 @@ a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 
 .icon-btn:hover {
   background: var(--bg-subtle);
 }
 
-.drawer-close {
-  display: none;
+.rail-toggle {
+  flex: none;
 }
 
 .search-field {
   gap: var(--space-1);
+  min-width: 0;
+}
+
+.search-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-icon {
+  position: absolute;
+  left: 10px;
+  display: inline-flex;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.search-control .input {
+  padding-left: 34px;
 }
 
 .search-results {
@@ -713,20 +794,28 @@ a {
 
 .search-results a {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  min-height: 36px;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   text-decoration: none;
+}
+
+.search-result-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .search-results a:hover {
   background: var(--bg-subtle);
 }
 
-.nav {
-  overflow-y: auto;
-  gap: var(--space-3);
+.nav-empty {
+  padding: 0 var(--space-3);
 }
 
 .nav-group {
@@ -739,6 +828,7 @@ a {
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
 }
 
 .nav-item .nav-link {
@@ -753,9 +843,13 @@ a {
   color: var(--ink-muted);
   font-size: 0.95rem;
   cursor: pointer;
-  padding: 6px;
+  padding: 8px;
   border-radius: var(--radius-sm);
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
 .star--on {
@@ -771,10 +865,7 @@ a {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-}
-
-.menu-button {
-  display: none;
+  min-width: 0;
 }
 
 .theme-button {
@@ -782,8 +873,120 @@ a {
   padding-inline: 8px;
 }
 
-.scrim {
+/* Collapsed rail: icons only, labels clipped so links keep their names. */
+.app-shell--rail .sidebar .brand-text,
+.app-shell--rail .sidebar .nav-label,
+.app-shell--rail .sidebar .nav-hint,
+.app-shell--rail .sidebar .search-field,
+.app-shell--rail .sidebar .nav-empty,
+.app-shell--rail .sidebar .star,
+.app-shell--rail .sidebar .sidebar-foot {
   display: none;
+}
+
+.app-shell--rail .sidebar .nav-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.app-shell--rail .sidebar .nav-link {
+  grid-template-columns: 22px;
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.app-shell--rail .sidebar .brand-row {
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.app-shell--rail .sidebar .nav-group {
+  align-items: stretch;
+}
+
+/* Fullscreen phone menu: a real modal, mounted only while open. */
+.menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  background: color-mix(in srgb, #05071a 58%, transparent);
+  animation: aurora-fade-in var(--dur-base) var(--ease);
+}
+
+.menu-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 560px);
+  max-height: 100dvh;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-left: 1px solid var(--glass-border);
+  border-right: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-lg);
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  animation: aurora-sheet-in var(--dur-slow) var(--ease);
+}
+
+.menu-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.menu-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.menu-sheet-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+@keyframes aurora-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes aurora-sheet-in {
+  from {
+    opacity: 0.7;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .bottom-nav {
@@ -1163,59 +1366,33 @@ a {
   gap: var(--space-2);
 }
 
+/* ---------- The one phone breakpoint ---------- */
 @media (max-width: 900px) {
-  .app-shell {
+  .app-shell,
+  .app-shell--rail {
     grid-template-columns: minmax(0, 1fr);
-    padding-bottom: 64px;
+    /* Room for the fixed bottom tabs plus the home indicator. */
+    padding-bottom: calc(var(--bottom-nav-height) + var(--safe-bottom));
   }
 
+  /* The phone does not render the sidebar at all; this only matters for a
+     stale tab that was open across the breakpoint. */
   .sidebar {
-    position: fixed;
-    inset: 0 auto 0 0;
-    width: min(86vw, 320px);
-    z-index: 30;
-    transform: translateX(-105%);
-    transition: transform 160ms ease;
-    height: 100dvh;
-    overflow-y: auto;
-  }
-
-  .sidebar--open {
-    transform: translateX(0);
-  }
-
-  .drawer-close {
-    display: inline-flex;
-  }
-
-  .menu-button {
-    display: inline-flex;
-  }
-
-  .scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 25;
-    border: none;
-    background: rgba(8, 10, 24, 0.45);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 160ms ease;
-  }
-
-  .scrim--on {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .content {
-    padding: var(--space-4);
-    gap: var(--space-4);
+    display: none;
   }
 
   .topbar {
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-2) var(--space-4);
+    padding-top: calc(var(--space-2) + var(--safe-top));
+    padding-right: calc(var(--space-4) + var(--safe-right));
+  }
+
+  .topbar-kicker {
+    font-size: 0.64rem;
+  }
+
+  .topbar-page {
+    font-size: 0.95rem;
   }
 
   .topbar-title {
@@ -1226,6 +1403,44 @@ a {
     display: none;
   }
 
+  .content {
+    padding: var(--space-4);
+    padding-bottom: calc(var(--space-4) + var(--safe-bottom));
+    gap: var(--space-4);
+  }
+
+  .card {
+    padding: var(--space-4);
+    border-radius: var(--radius-card);
+  }
+
+  .footer-note {
+    padding: var(--space-4);
+    padding-bottom: calc(var(--space-4) + var(--safe-bottom));
+  }
+
+  /* A phone reads the menu top-to-bottom: sections stack, labels and the
+     theme switch stay visible, and nothing runs off the side. */
+  .menu-sheet {
+    width: 100%;
+    border-left: 0;
+    border-right: 0;
+  }
+
+  .menu-sheet .nav {
+    flex-direction: column;
+    overflow: visible;
+  }
+
+  .menu-sheet .nav-label,
+  .menu-sheet .sidebar-foot {
+    display: block;
+  }
+
+  .menu-sheet .nav-link {
+    font-size: 0.98rem;
+  }
+
   .bottom-nav {
     display: flex;
     position: fixed;
@@ -1233,9 +1448,11 @@ a {
     right: 0;
     bottom: 0;
     z-index: 20;
-    background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
-    backdrop-filter: blur(12px);
-    border-top: 1px solid var(--line);
+    background: var(--glass-bg-strong);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    border-top: 1px solid var(--glass-border);
+    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
   }
 
   .bottom-nav-link {
@@ -1243,16 +1460,53 @@ a {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 1px;
-    padding: 8px 4px;
+    justify-content: center;
+    gap: 2px;
+    min-height: var(--tap);
+    padding: 6px 4px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font: inherit;
     font-size: 0.72rem;
     color: var(--ink-muted);
     text-decoration: none;
+    cursor: pointer;
+    transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
   }
 
-  .bottom-nav-link[aria-current='page'] {
+  .bottom-nav-icon {
+    display: inline-flex;
+  }
+
+  .bottom-nav-link[aria-current='page'],
+  .bottom-nav-menu.is-open {
     color: var(--violet-ink);
     font-weight: 650;
+  }
+
+  /* 44×44 minimum on every control a thumb has to hit. */
+  .btn,
+  .icon-btn,
+  .input,
+  .select,
+  .star,
+  .theme-button,
+  .thread-button {
+    min-height: var(--tap);
+  }
+
+  .icon-btn {
+    width: var(--tap);
+    height: var(--tap);
+  }
+
+  .star {
+    min-width: var(--tap);
+  }
+
+  .search-results a {
+    min-height: var(--tap);
   }
 
   .split {
@@ -1261,11 +1515,5 @@ a {
 
   .thread-list {
     max-height: 320px;
-  }
-}
-
-@media (min-width: 901px) {
-  .drawer-close {
-    display: none;
   }
 }

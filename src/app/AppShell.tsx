@@ -1,213 +1,238 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { AuroraMark } from '../components/AuroraMark'
+import {
+  IconChat,
+  IconChecklist,
+  IconClose,
+  IconCollapse,
+  IconExpand,
+  IconHome,
+  IconMenu,
+  IconShield,
+  type IconProps,
+} from '../components/icons'
 import { resolvePublicEnv } from '../lib/env'
 import {
   applyTheme,
   loadPreferences,
   nextTheme,
   savePreferences,
-  THEME_LABELS,
   toggleFavorite,
+  type Preferences,
 } from '../lib/preferences'
-import { NAV_GROUPS, NAV_ITEMS, TOOL_ITEMS, searchMenus, type NavItem } from './navigation'
+import { loadSidebarCollapsed, saveSidebarCollapsed } from '../lib/shellLayout'
+import { useMediaQuery } from '../lib/useMediaQuery'
+import { MenuPanel, ThemeButton } from './MenuPanel'
+import { menuByPath, searchMenus, NAV_ITEMS, TOOL_ITEMS, type NavItem } from './navigation'
 
-const MOBILE_NAV = ['/home', '/chat', '/tasks', '/approvals', '/settings']
+/** Phone bottom tabs: the four screens used every day, then the full menu. */
+const BOTTOM_TABS: Array<{ path: string; label: string; Icon: ComponentType<IconProps> }> = [
+  { path: '/home', label: '홈', Icon: IconHome },
+  { path: '/chat', label: '대화', Icon: IconChat },
+  { path: '/tasks', label: '업무', Icon: IconChecklist },
+  { path: '/approvals', label: '승인', Icon: IconShield },
+]
 
-function isFavorite(prefs: { favorites: string[] }, path: string): boolean {
-  return prefs.favorites.includes(path)
-}
+const PHONE_QUERY = '(max-width: 900px)'
 
 /**
  * Responsive admin shell.
  *
- * Desktop keeps the sidebar; a phone gets a drawer from the menu button and a
- * bottom bar for the five most used screens. Favourites and theme are local
- * display choices (§12.1). Every control here does something: the star writes a
- * favourite, the theme button cycles system → light → dark, and the search either
- * lists matching menus or says nothing matched.
+ * Desktop (> 900px) keeps a sidebar that can collapse to an icon rail; the
+ * choice is remembered in this browser. A phone gets five bottom tabs — 홈,
+ * 대화, 업무, 승인, 메뉴 — and the fifth opens the fullscreen menu that carries
+ * the menu search, favourites, the 15 admin menus + 4 tools of §12.1 and the
+ * theme switch. `/settings` stays one tap away inside that menu.
+ *
+ * Two pieces of markup, not one pretending to be both: the phone menu is only
+ * mounted while it is open, so it can be a real modal (scroll lock, Escape,
+ * focus returned to the button that opened it) and the sidebar is never a
+ * hidden copy of it.
+ *
+ * The header and footer say what the app is and what it has actually checked —
+ * "서비스 설정 완료" means the public configuration is present, not that a live
+ * round trip was verified (AGENTS.md §3).
  */
 export function AppShell() {
   const env = resolvePublicEnv()
   const location = useLocation()
-  const [prefs, setPrefs] = useState(() => loadPreferences())
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const isPhone = useMediaQuery(PHONE_QUERY)
+  const [prefs, setPrefs] = useState<Preferences>(() => loadPreferences())
+  const [menuOpen, setMenuOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => loadSidebarCollapsed())
+
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const overlayRootRef = useRef<HTMLDivElement>(null)
+  const restoreFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     applyTheme(prefs.theme)
   }, [prefs.theme])
 
+  // A route change closes the menu: picking a screen is also closing it.
   useEffect(() => {
-    setDrawerOpen(false)
+    setMenuOpen(false)
     setQuery('')
   }, [location.pathname])
 
+  // While the phone menu is open the page behind it must not scroll or take
+  // focus, Escape must close it, Tab must stay inside it, and focus starts in
+  // the search field. `aria-modal` alone does not stop Tab from reaching the
+  // page underneath, so the background is made inert and Tab wraps here.
   useEffect(() => {
-    if (!drawerOpen) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDrawerOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [drawerOpen])
+    if (!menuOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
 
-  const update = (next: typeof prefs) => {
+    const overlayRoot = overlayRootRef.current
+    const background = Array.from(overlayRoot?.parentElement?.children ?? []).filter(
+      (node): node is HTMLElement => node instanceof HTMLElement && Boolean(overlayRoot) && !node.contains(overlayRoot),
+    )
+    background.forEach((node) => node.setAttribute('inert', ''))
+
+    const focusable = () =>
+      Array.from(
+        overlayRootRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      )
+
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false)
+        return
+      }
+      if (event.key !== 'Tab') return
+      const items = focusable()
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement as HTMLElement | null
+      const inside = active ? overlayRootRef.current?.contains(active) ?? false : false
+      if (event.shiftKey && (active === first || !inside)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (active === last || !inside)) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    window.addEventListener('keydown', onKey)
+    const frame = window.setTimeout(() => {
+      overlayRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
+    }, 0)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', onKey)
+      window.clearTimeout(frame)
+      background.forEach((node) => node.removeAttribute('inert'))
+    }
+  }, [menuOpen])
+
+  // Closing gives focus back to the control that opened the menu.
+  useEffect(() => {
+    if (menuOpen) return
+    const target = restoreFocusRef.current
+    if (!target) return
+    restoreFocusRef.current = null
+    target.focus()
+  }, [menuOpen])
+
+  const updatePrefs = (next: Preferences) => {
     setPrefs(next)
     savePreferences(next)
   }
 
+  const openMenu = () => {
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    restoreFocusRef.current = active instanceof HTMLElement ? active : null
+    setMenuOpen(true)
+  }
+
+  const closeMenu = () => setMenuOpen(false)
+
+  const toggleRail = () => {
+    const next = !railCollapsed
+    setRailCollapsed(next)
+    saveSidebarCollapsed(next)
+  }
+
   const results = useMemo(() => searchMenus(query), [query])
   const favorites = useMemo(
-    () => prefs.favorites.map((path) => [...NAV_ITEMS, ...TOOL_ITEMS].find((item) => item.path === path)).filter(Boolean) as NavItem[],
+    () =>
+      prefs.favorites
+        .map((path) => [...NAV_ITEMS, ...TOOL_ITEMS].find((item) => item.path === path))
+        .filter((item): item is NavItem => Boolean(item)),
     [prefs.favorites],
   )
 
-  const renderItem = (item: NavItem) => {
-    const favorite = isFavorite(prefs, item.path)
-    return (
-      <div className="nav-item" key={item.path}>
-        <NavLink to={item.path} className="nav-link" end={item.path === '/home'}>
-          <span>{item.label}</span>
-          <span className="nav-hint">{item.hint}</span>
-        </NavLink>
-        <button
-          type="button"
-          className={`star ${favorite ? 'star--on' : ''}`}
-          aria-label={favorite ? `즐겨찾기 해제: ${item.label}` : `즐겨찾기 추가: ${item.label}`}
-          aria-pressed={favorite}
-          onClick={() => update(toggleFavorite(prefs, item.path))}
-        >
-          ★
-        </button>
-      </div>
-    )
+  const currentItem = menuByPath(location.pathname)
+  const pageTitle = currentItem?.label ?? '홈'
+  const menuPanelProps = {
+    prefs,
+    query,
+    results,
+    favorites,
+    onQueryChange: setQuery,
+    onToggleFavorite: (path: string) => updatePrefs(toggleFavorite(prefs, path)),
+    onNavigate: closeMenu,
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${railCollapsed ? ' app-shell--rail' : ''}`}>
       <a className="skip-link" href="#main-content">
         본문으로 건너뛰기
       </a>
 
-      <button
-        type="button"
-        className={`scrim ${drawerOpen ? 'scrim--on' : ''}`}
-        aria-label="메뉴 닫기"
-        tabIndex={drawerOpen ? 0 : -1}
-        onClick={() => setDrawerOpen(false)}
-      />
-
-      <aside id="sidebar" className={`sidebar ${drawerOpen ? 'sidebar--open' : ''}`} aria-label="주요 메뉴">
-        <div className="brand-row">
-          <Link to="/home" className="brand">
-            <AuroraMark size={38} />
-            <span className="brand-text">
-              <span className="brand-word">AURORA</span>
-              <span className="brand-sub">PERSONAL AI OS · P8</span>
-            </span>
-          </Link>
-          <button type="button" className="icon-btn drawer-close" aria-label="메뉴 닫기" onClick={() => setDrawerOpen(false)}>
-            ✕
-          </button>
-        </div>
-
-        <div className="field search-field">
-          <label className="label" htmlFor="menu-search">
-            메뉴 검색
-          </label>
-          <input
-            id="menu-search"
-            className="input"
-            type="search"
-            value={query}
-            placeholder="업무, 승인, 보고서…"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {query.trim() ? (
-            results.length > 0 ? (
-              <ul className="search-results" aria-label="메뉴 검색 결과">
-                {results.map((item) => (
-                  <li key={item.path}>
-                    <Link to={item.path} onClick={() => setQuery('')}>
-                      {item.label} <span className="nav-hint">{item.hint}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="help" role="status">
-                일치하는 메뉴가 없습니다.
-              </p>
-            )
-          ) : null}
-        </div>
-
-        <nav className="nav" aria-label="화면">
-          {favorites.length > 0 ? (
-            <div className="nav-group">
-              <span className="nav-label" aria-hidden="true">
-                즐겨찾기
+      {isPhone ? null : (
+        <aside id="sidebar" className="sidebar" aria-label="주요 메뉴">
+          <div className="brand-row">
+            <Link to="/home" className="brand">
+              <AuroraMark size={36} />
+              <span className="brand-text">
+                <span className="brand-word">AURORA</span>
+                <span className="brand-sub">PERSONAL AI WORKSPACE</span>
               </span>
-              {favorites.map(renderItem)}
-            </div>
-          ) : (
-            <p className="help">별표로 자주 쓰는 메뉴를 고정할 수 있습니다.</p>
-          )}
+            </Link>
+            <button
+              type="button"
+              className="icon-btn rail-toggle"
+              aria-label={railCollapsed ? '사이드바 펼치기' : '사이드바 접기'}
+              aria-expanded={!railCollapsed}
+              aria-controls="sidebar"
+              title={railCollapsed ? '사이드바 펼치기' : '사이드바 접기'}
+              onClick={toggleRail}
+            >
+              {railCollapsed ? <IconExpand size={20} /> : <IconCollapse size={20} />}
+            </button>
+          </div>
 
-          {NAV_GROUPS.map((group) => {
-            if (group === '도구') {
-              return (
-                <div className="nav-group" key={group}>
-                  <span className="nav-label" aria-hidden="true">
-                    도구
-                  </span>
-                  {TOOL_ITEMS.map(renderItem)}
-                </div>
-              )
-            }
-            return (
-              <div className="nav-group" key={group}>
-                <span className="nav-label" aria-hidden="true">
-                  {group}
-                </span>
-                {NAV_ITEMS.filter((item) => item.group === group).map(renderItem)}
-              </div>
-            )
-          })}
-        </nav>
+          <MenuPanel idPrefix="sidebar" {...menuPanelProps} />
 
-        <div className="sidebar-foot">
-          <span>Intelligence in motion.</span>
-          <span>{env.configured ? '공개 설정 감지됨' : 'Supabase 공개 설정 미입력'}</span>
-          <span>무료 범위 · 결제 없음</span>
-          <button
-            type="button"
-            className="btn btn--ghost theme-button"
-            onClick={() => update({ ...prefs, theme: nextTheme(prefs.theme) })}
-            aria-label={`테마: ${THEME_LABELS[prefs.theme]}. 누르면 ${THEME_LABELS[nextTheme(prefs.theme)]}로 바뀝니다.`}
-          >
-            테마 · {THEME_LABELS[prefs.theme]}
-          </button>
-        </div>
-      </aside>
+          <div className="sidebar-foot">
+            <span className="foot-text">Intelligence in motion.</span>
+            <span className="foot-text">{env.configured ? '서비스 설정 완료' : '초기 설정 필요'}</span>
+            <span className="foot-text">무료 범위 · 결제 없음</span>
+            <ThemeButton theme={prefs.theme} onChange={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })} />
+          </div>
+        </aside>
+      )}
 
       <div className="main">
         <header className="topbar">
           <div className="topbar-left">
-            <button
-              type="button"
-              className="icon-btn menu-button"
-              aria-label="메뉴 열기"
-              aria-expanded={drawerOpen}
-              aria-controls="sidebar"
-              onClick={() => setDrawerOpen(true)}
-            >
-              ☰
-            </button>
-            <p className="topbar-title">
-              운영센터 <span aria-hidden="true">·</span> P8 15개 메뉴 · 이관·전환
-            </p>
+            {isPhone ? (
+              <Link to="/home" className="brand brand--compact" aria-label="AURORA 홈">
+                <AuroraMark size={30} />
+              </Link>
+            ) : null}
+            <div className="topbar-titles">
+              <span className="topbar-kicker">Personal AI Workspace</span>
+              <span className="topbar-page">{pageTitle}</span>
+            </div>
           </div>
           <div className="topbar-right">
             <Link className="btn btn--ghost topbar-link" to="/notifications">
@@ -215,9 +240,10 @@ export function AppShell() {
             </Link>
             <span
               className={`badge ${env.configured ? 'badge--ok' : 'badge--muted'}`}
-              aria-label={`Supabase 설정 상태: ${env.configured ? '설정됨' : '미설정'}`}
+              aria-label={`서비스 설정 상태: ${env.configured ? '공개 설정 입력됨, 연결 검증 전' : '초기 설정 필요'}`}
+              title="공개 설정이 입력되어 있습니다. 실제 연결 검증은 별도입니다."
             >
-              {env.configured ? 'Supabase 설정됨' : 'Supabase 미설정'}
+              {env.configured ? '서비스 설정 완료' : '초기 설정 필요'}
             </span>
           </div>
         </header>
@@ -227,22 +253,69 @@ export function AppShell() {
         </main>
 
         <footer className="footer-note">
-          AURORA P8 · 실제 앱 왕복 검증 전에는 “연결됨”으로 표시하지 않습니다.
+          AURORA · Personal AI Workspace — 연결·검증 상태는 실제로 확인된 범위만 표시합니다.
         </footer>
       </div>
 
       <nav className="bottom-nav" aria-label="빠른 이동">
-        {MOBILE_NAV.map((path) => {
-          const item = [...NAV_ITEMS, ...TOOL_ITEMS].find((entry) => entry.path === path)
-          if (!item) return null
-          return (
-            <NavLink key={path} to={path} className="bottom-nav-link">
-              <span aria-hidden="true">{item.label.slice(0, 1)}</span>
-              <span>{item.label}</span>
-            </NavLink>
-          )
-        })}
+        {BOTTOM_TABS.map(({ path, label, Icon }) => (
+          <NavLink key={path} to={path} className="bottom-nav-link">
+            <span className="bottom-nav-icon" aria-hidden="true">
+              <Icon size={24} />
+            </span>
+            <span className="bottom-nav-label">{label}</span>
+          </NavLink>
+        ))}
+        <button
+          type="button"
+          className={`bottom-nav-link bottom-nav-menu${menuOpen ? ' is-open' : ''}`}
+          aria-label="메뉴 열기"
+          aria-expanded={menuOpen}
+          aria-controls={menuOpen ? 'mobile-menu' : undefined}
+          onClick={openMenu}
+        >
+          <span className="bottom-nav-icon" aria-hidden="true">
+            <IconMenu size={24} />
+          </span>
+          <span className="bottom-nav-label">메뉴</span>
+        </button>
       </nav>
+
+      {menuOpen ? (
+        <div
+          className="menu-overlay"
+          role="presentation"
+          ref={overlayRootRef}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeMenu()
+          }}
+        >
+          <div className="menu-sheet" id="mobile-menu" role="dialog" aria-modal="true" aria-label="전체 메뉴" ref={overlayRef}>
+            <div className="menu-sheet-head">
+              <Link to="/home" className="brand" onClick={closeMenu}>
+                <AuroraMark size={34} />
+                <span className="brand-text">
+                  <span className="brand-word">AURORA</span>
+                  <span className="brand-sub">PERSONAL AI WORKSPACE</span>
+                </span>
+              </Link>
+              <button type="button" className="icon-btn" aria-label="메뉴 닫기" onClick={closeMenu}>
+                <IconClose size={20} />
+              </button>
+            </div>
+
+            <div className="menu-sheet-body">
+              <MenuPanel idPrefix="overlay" {...menuPanelProps} />
+            </div>
+
+            <div className="menu-sheet-foot">
+              <span className="foot-text">{env.configured ? '서비스 설정 완료' : '초기 설정 필요'}</span>
+              <span className="foot-text">무료 범위 · 결제 없음</span>
+              <ThemeButton theme={prefs.theme} onChange={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })} />
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

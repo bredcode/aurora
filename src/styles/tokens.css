@@ -1,4 +1,17 @@
-/* AURORA design tokens — see docs/DECISIONS.md (design brief 2026-12-11). */
+/* AURORA design tokens — see docs/DECISIONS.md (design brief 2026-12-11, D-063).
+ *
+ * Two complete themes, one palette per theme:
+ *   · Aurora Mist  — the light palette (default)
+ *   · Aurora Night — the dark palette
+ * The operating-system preference picks between them until the operator chooses
+ * 라이트/다크 in /settings; that explicit choice is written to `data-theme` and
+ * wins over the system (2026-12-11 design agreement, §12.1).
+ *
+ * Structure: the light palette is declared once. The dark palette is declared
+ * once for the system preference (excluding an explicit light choice) and once
+ * for the explicit dark choice. Adding a token means adding it to both palettes
+ * below — a token that exists in one theme only is a bug, not a shortcut.
+ */
 :root {
   /* Brand palette (fixed by the design brief) */
   --aurora-violet: #8a5cff;
@@ -7,10 +20,12 @@
   --dawn-pink: #ffb3e8;
   --mist: #f6f8ff;
 
-  /* Derived surfaces */
+  /* Aurora Mist — light surfaces */
+  color-scheme: light;
   --bg: var(--mist);
   --bg-elevated: #ffffff;
   --bg-subtle: #eef1fb;
+  --bg-sunken: #e7ecfa;
   --ink: #0f1230;
   --ink-soft: #4b5275;
   --ink-muted: #6f7695;
@@ -26,26 +41,38 @@
   --ok: #12855f;
   --ok-bg: #e7f8f1;
 
+  /* Ambient glow + gradient accents */
   --gradient-aurora: linear-gradient(115deg, var(--aurora-violet) 0%, var(--nebula-blue) 46%, var(--aurora-teal) 100%);
-  --gradient-veil: radial-gradient(60% 60% at 12% 0%, rgba(138, 92, 255, 0.22), transparent 70%),
-    radial-gradient(50% 50% at 92% 6%, rgba(255, 179, 232, 0.28), transparent 70%),
-    radial-gradient(55% 55% at 70% 90%, rgba(46, 230, 200, 0.18), transparent 70%);
+  --gradient-veil: radial-gradient(60% 60% at 12% 0%, rgba(138, 92, 255, 0.16), transparent 70%),
+    radial-gradient(50% 50% at 92% 4%, rgba(255, 179, 232, 0.2), transparent 70%),
+    radial-gradient(55% 55% at 72% 96%, rgba(46, 230, 200, 0.14), transparent 70%);
+  --ambient-glow: radial-gradient(80% 60% at 50% -10%, rgba(138, 92, 255, 0.12), transparent 72%);
+
+  /* Translucent chrome (header, sidebar, bottom tabs, mobile menu).
+     Content cards stay opaque on purpose — heavy blur on every card costs
+     phone GPU time and washes out text (D-063). */
+  --glass-bg: color-mix(in srgb, var(--bg-elevated) 74%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  --glass-border: color-mix(in srgb, var(--line-strong) 70%, transparent);
+  --glass-blur: 16px;
 
   /* Type */
   --font-sans: 'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, -apple-system,
     'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
 
-  /* Shape & depth */
-  --radius-sm: 8px;
+  /* Shape & depth — cards 16~20px, controls 12px, chips full pill */
+  --radius-sm: 10px;
   --radius-md: 14px;
-  --radius-lg: 22px;
+  --radius-card: 18px;
+  --radius-lg: 20px;
   --radius-pill: 999px;
   --shadow-sm: 0 1px 2px rgba(15, 18, 48, 0.05), 0 1px 1px rgba(15, 18, 48, 0.03);
   --shadow-md: 0 12px 32px rgba(38, 33, 95, 0.08);
+  --shadow-lg: 0 24px 64px rgba(28, 24, 80, 0.16);
   --ring: 0 0 0 3px rgba(138, 92, 255, 0.35);
 
-  /* Spacing scale */
+  /* Spacing scale (4/8/12/16/24/32) */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -54,15 +81,34 @@
   --space-6: 32px;
   --space-7: 48px;
 
+  /* Motion — subtle, 150~200ms */
+  --dur-fast: 150ms;
+  --dur-base: 170ms;
+  --dur-slow: 200ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+
+  /* Touch + safe areas */
+  --tap: 44px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --bottom-nav-height: 60px;
+
   --sidebar-width: 252px;
+  --sidebar-rail: 76px;
   --content-max: 1120px;
 }
 
+/* System dark: every root without an explicit 라이트 choice. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
+    /* Aurora Night — dark surfaces */
+    color-scheme: dark;
     --bg: #0b0e21;
     --bg-elevated: #141935;
     --bg-subtle: #1b2143;
+    --bg-sunken: #080b1b;
     --ink: #eef1ff;
     --ink-soft: #b9c0e0;
     --ink-muted: #8f97bd;
@@ -78,21 +124,29 @@
     --ok: #66e0b6;
     --ok-bg: #12302a;
 
+    --gradient-veil: radial-gradient(60% 60% at 8% 0%, rgba(138, 92, 255, 0.26), transparent 70%),
+      radial-gradient(50% 50% at 92% 4%, rgba(255, 179, 232, 0.14), transparent 70%),
+      radial-gradient(55% 55% at 70% 92%, rgba(46, 230, 200, 0.14), transparent 70%);
+    --ambient-glow: radial-gradient(80% 60% at 50% -10%, rgba(138, 92, 255, 0.28), transparent 72%);
+
+    --glass-bg: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    --glass-bg-strong: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+    --glass-border: color-mix(in srgb, var(--line-strong) 80%, transparent);
+
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 18px 40px rgba(0, 0, 0, 0.45);
-    --gradient-veil: radial-gradient(60% 60% at 8% 0%, rgba(138, 92, 255, 0.28), transparent 70%),
-      radial-gradient(50% 50% at 92% 4%, rgba(255, 179, 232, 0.16), transparent 70%),
-      radial-gradient(55% 55% at 70% 92%, rgba(46, 230, 200, 0.16), transparent 70%);
+    --shadow-lg: 0 28px 72px rgba(0, 0, 0, 0.6);
+    --ring: 0 0 0 3px rgba(195, 173, 255, 0.45);
   }
 }
 
-/* Explicit choice wins over the operating-system preference (§12.1). The admin
-   chooses 라이트/다크/시스템 in /settings; `data-theme` is set from that local
-   preference only. */
+/* Explicit choice wins over the operating-system preference (§12.1). */
 :root[data-theme='light'] {
+  color-scheme: light;
   --bg: var(--mist);
   --bg-elevated: #ffffff;
   --bg-subtle: #eef1fb;
+  --bg-sunken: #e7ecfa;
   --ink: #0f1230;
   --ink-soft: #4b5275;
   --ink-muted: #6f7695;
@@ -108,17 +162,28 @@
   --ok: #12855f;
   --ok-bg: #e7f8f1;
 
+  --gradient-veil: radial-gradient(60% 60% at 12% 0%, rgba(138, 92, 255, 0.16), transparent 70%),
+    radial-gradient(50% 50% at 92% 4%, rgba(255, 179, 232, 0.2), transparent 70%),
+    radial-gradient(55% 55% at 72% 96%, rgba(46, 230, 200, 0.14), transparent 70%);
+  --ambient-glow: radial-gradient(80% 60% at 50% -10%, rgba(138, 92, 255, 0.12), transparent 72%);
+
+  --glass-bg: color-mix(in srgb, var(--bg-elevated) 74%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  --glass-border: color-mix(in srgb, var(--line-strong) 70%, transparent);
+
   --shadow-sm: 0 1px 2px rgba(15, 18, 48, 0.05), 0 1px 1px rgba(15, 18, 48, 0.03);
   --shadow-md: 0 12px 32px rgba(38, 33, 95, 0.08);
-  --gradient-veil: radial-gradient(60% 60% at 12% 0%, rgba(138, 92, 255, 0.22), transparent 70%),
-    radial-gradient(50% 50% at 92% 6%, rgba(255, 179, 232, 0.28), transparent 70%),
-    radial-gradient(55% 55% at 70% 90%, rgba(46, 230, 200, 0.18), transparent 70%);
+  --shadow-lg: 0 24px 64px rgba(28, 24, 80, 0.16);
+  --ring: 0 0 0 3px rgba(138, 92, 255, 0.35);
 }
 
 :root[data-theme='dark'] {
+  /* Aurora Night — dark surfaces */
+  color-scheme: dark;
   --bg: #0b0e21;
   --bg-elevated: #141935;
   --bg-subtle: #1b2143;
+  --bg-sunken: #080b1b;
   --ink: #eef1ff;
   --ink-soft: #b9c0e0;
   --ink-muted: #8f97bd;
@@ -134,9 +199,17 @@
   --ok: #66e0b6;
   --ok-bg: #12302a;
 
+  --gradient-veil: radial-gradient(60% 60% at 8% 0%, rgba(138, 92, 255, 0.26), transparent 70%),
+    radial-gradient(50% 50% at 92% 4%, rgba(255, 179, 232, 0.14), transparent 70%),
+    radial-gradient(55% 55% at 70% 92%, rgba(46, 230, 200, 0.14), transparent 70%);
+  --ambient-glow: radial-gradient(80% 60% at 50% -10%, rgba(138, 92, 255, 0.28), transparent 72%);
+
+  --glass-bg: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+  --glass-border: color-mix(in srgb, var(--line-strong) 80%, transparent);
+
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 18px 40px rgba(0, 0, 0, 0.45);
-  --gradient-veil: radial-gradient(60% 60% at 8% 0%, rgba(138, 92, 255, 0.28), transparent 70%),
-    radial-gradient(50% 50% at 92% 4%, rgba(255, 179, 232, 0.16), transparent 70%),
-    radial-gradient(55% 55% at 70% 92%, rgba(46, 230, 200, 0.16), transparent 70%);
+  --shadow-lg: 0 28px 72px rgba(0, 0, 0, 0.6);
+  --ring: 0 0 0 3px rgba(195, 173, 255, 0.45);
 }
