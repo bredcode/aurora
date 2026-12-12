@@ -17,6 +17,35 @@ import {
 } from '../admin/ui'
 import { formatPercent, taskStatusLabel, taskStatusBadge } from '../admin/labels'
 
+const LAST_SEEN_SOURCE_LABELS: Record<string, string> = {
+  heartbeat: '하트비트',
+  event: '이벤트',
+  login: '로그인',
+}
+
+/**
+ * 서버가 정한 '최근 접속 시간'을 한 줄로 옮긴다.
+ *
+ * 정의는 서버(v1_list_agents / v1_get_agent_detail)가 정한다: 실행자 본인이 남긴
+ * 실제 하트비트·바인딩 접촉·감사 이벤트 중 가장 최근 기록. 관리자가 대신 남긴
+ * 기록(바인딩 last_contact_at 등)은 쓰지 않는다. 외부 AI 앱 내부 실행은
+ * 관측할 수 없으므로 이 값은 '지금 접속 중'이 아니라 '마지막으로 확인된 접속'
+ * 이다. 기록이 없으면 '없음'을 쓰고 현재 시각으로 채우지 않는다(AGENTS.md §3).
+ * 관리자가 아닌 역할에는 값 대신 제한 표시가 온다.
+ */
+function lastSeenLine(
+  lastSeenAt: string | null | undefined,
+  lastSeenSource: string | null | undefined,
+  restricted: boolean | undefined,
+): string {
+  if (restricted) return '최근 접속 기록 권한 없음'
+  if (!lastSeenAt) return '최근 접속 없음'
+  const source = lastSeenSource
+    ? (LAST_SEEN_SOURCE_LABELS[lastSeenSource] ?? lastSeenSource)
+    : '출처 미확인'
+  return `최근 접속 ${formatTime(lastSeenAt)} · ${source}`
+}
+
 /**
  * `/agents` — personality, capability, primary/secondary work, bindings,
  * evaluation and history for each AI worker (§12.1).
@@ -48,9 +77,10 @@ export function AgentsPage() {
   // A previous agent's detail must not show while the next one is loading.
   const agentDetail = detail.data && detail.data.agent.id === activeId ? detail.data : null
 
-  // The last observed activity of a worker is the newest contact time of its
-  // execution bindings. When there is none, the row says so instead of showing an
-  // invented "active" (AGENTS.md §3).
+  // Observed availability comes from the execution bindings. The recent-access
+  // time comes from the server (v1_list_agents / v1_get_agent_detail), which
+  // also names the record it used; when there is none the row says so instead of
+  // showing an invented "active" (AGENTS.md §3).
   const bindings = useEnvelope(
     operator.client,
     'agent-bindings',
@@ -58,20 +88,21 @@ export function AgentsPage() {
     { enabled: operator.isAdmin },
   )
 
-  const observed = (agentId: string): { lastContactAt: string | null; availability: string | null } => {
+  const observed = (agentId: string): { availability: string | null } => {
     const rows = (bindings.data?.bindings ?? []).filter((binding) => binding.agentId === agentId)
-    const contacts = rows
-      .map((binding) => binding.lastContactAt)
-      .filter((value): value is string => Boolean(value))
-      .sort()
     const seen = rows
       .map((binding) => binding.availabilityObservedAt)
       .filter((value): value is string => Boolean(value))
       .sort()
     return {
-      lastContactAt: contacts.length > 0 ? contacts[contacts.length - 1] : null,
       availability: seen.length > 0 ? rows.find((binding) => binding.availabilityObservedAt === seen[seen.length - 1])?.availability ?? null : null,
     }
+  }
+
+  const sourceDefinition = (source: string | null | undefined): string | null => {
+    if (!source) return null
+    const definitions = detail.data?.lastSeenSources ?? agents.data?.lastSeenSources
+    return definitions?.[source] ?? null
   }
 
   return (
@@ -110,11 +141,12 @@ export function AgentsPage() {
                     meta={[
                       agent.handle ? `@${agent.handle}` : '핸들 없음',
                       agent.kind,
+                      lastSeenLine(agent.lastSeenAt, agent.lastSeenSource, agent.lastSeenRestricted),
                       bindings.error
-                        ? '마지막 관측 확인 불가'
-                        : last.lastContactAt
-                          ? `마지막 접속 관측 ${formatTime(last.lastContactAt)}`
-                          : '관측 기록 없음',
+                        ? '가용성 확인 불가'
+                        : last.availability
+                          ? `가용성 ${availabilityLabel(last.availability)}`
+                          : '가용성 미확인',
                     ]}
                     open={activeId === agent.id}
                     onOpen={detailSelection.openFrom(agent.id)}
@@ -131,7 +163,11 @@ export function AgentsPage() {
             title={agentDetail?.agent.name ?? (agents.data?.agents.find((agent) => agent.id === activeId)?.name ?? '인력 상세')}
             meta={
               agentDetail
-                ? `역할 ${agentDetail.agent.role} · 마지막 접속 관측 ${formatTime(observed(agentDetail.agent.id).lastContactAt)}`
+                ? `역할 ${agentDetail.agent.role} · ${lastSeenLine(
+                    agentDetail.agent.lastSeenAt,
+                    agentDetail.agent.lastSeenSource,
+                    agentDetail.agent.lastSeenRestricted,
+                  )}`
                 : '상세를 불러오는 중…'
             }
             badge={
@@ -195,6 +231,23 @@ export function AgentsPage() {
                     </p>
                   </div>
                 </div>
+
+                <h3 className="card-title">최근 접속</h3>
+                <p className="card-text">
+                  {agentDetail.agent.lastSeenRestricted
+                    ? '이 계정에는 다른 인력의 접속 기록이 표시되지 않습니다.'
+                    : agentDetail.agent.lastSeenAt
+                      ? `${formatTime(agentDetail.agent.lastSeenAt)} · ${
+                          agentDetail.agent.lastSeenSource
+                            ? (LAST_SEEN_SOURCE_LABELS[agentDetail.agent.lastSeenSource] ?? agentDetail.agent.lastSeenSource)
+                            : '출처 미확인'
+                        }`
+                      : '없음 — 이 인력의 접속 기록이 아직 없습니다.'}
+                </p>
+                <p className="card-meta">
+                  {sourceDefinition(agentDetail.agent.lastSeenSource) ??
+                    '정의: 실행자 본인의 실제 하트비트·바인딩 접촉·감사 이벤트 중 가장 최근 기록. 관리자가 대신 남긴 기록은 제외하며, 외부 앱 내부 실행은 관측할 수 없습니다.'}
+                </p>
 
                 <p className="card-meta">
                   기억 {agentDetail.memory.total}건 · 활성 {agentDetail.memory.active}건 · 분쟁{' '}
