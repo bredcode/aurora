@@ -551,6 +551,16 @@
 - **확인하지 않은 것**: 운영 Supabase에 미적용(운영 DB 실데이터 화면 미검증). 외부 앱 내부 로그인·실행 시각은 여전히 관측 불가.
 - **상태**: INTEGRATION_PASS·UNIT_PASS (호스팅 DB 미적용)
 
+## D-071 '최근 접속'의 하트비트는 행 인증된 실행자 이벤트만 센다
+
+- **결정**: `app_private.agent_last_seen`의 하트비트 출처를 `tasks.last_heartbeat_at`(claimed_by 기준)이 아니라 **`actor_entity_id = 실행자`인 `events.event_type='task.heartbeat'` 이벤트**만으로 좁힌다(새 마이그레이션 `20261213050000_a14_last_seen_heartbeat_actor.sql`). `login`(실행자 본인의 `binding.availability_observed`)·`event`(그 밖의 실행자 이벤트)·tie-break(heartbeat > login > event)는 D-068 그대로다.
+- **이유**: A11/D-068에서 `tasks.last_heartbeat_at`을 `claimed_by = 실행자` + `heartbeat_count > 0`으로 좁혔지만, `heartbeat_lease_impl`은 **관리자**가 남의 임대를 대신 연장해도 `claimed_by`를 그대로 두고 `last_heartbeat_at`·`heartbeat_count`만 갱신한다. 그래서 관리자가 대신 보낸 하트비트가 그 실행자의 '최근 접속'으로 보였다 — Codex 재리뷰 P2("Attribute heartbeats to their authenticated actor", 2026-12-12T18:58Z)와 뮤즈 R1 지적 1의 남은 부분(EXECUTE b1933c9b).
+- **대가**: 하트비트 이벤트가 보존 정책(P7 retention)으로 삭제되면 그 실행자의 하트비트 기록도 최근 접속에서 사라진다. 추정으로 채우지 않는다는 원칙(AGENTS.md §3)을 택했다. 이벤트 보존 기간이 짧아 문제가 되면 하트비트 작성자 컬럼을 별도로 남기는 후속 변경이 필요하다(이번 범위 아님).
+- **영향**: 응답 필드·이름·타입 변화 없음. 관리자 전용 경로만. 쿼리는 events(actor, event_type) 인덱스를 그대로 쓴다. 비용·권한·RLS 변화 없음.
+- **검증**: INTEGRATION `A11 agent last seen` 7건(기존 6 + 추가 1) — 추가 1건은 관리자가 에이전트의 임대를 대신 하트비트해도(claimed_by=에이전트, heartbeat_count=1, 이벤트 actor=관리자) 에이전트의 `lastSeenSource`가 변하지 않고, 이어서 에이전트 본인이 하트비트하면 `heartbeat`가 되는지 확인한다. 전체 32파일 429건 통과.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용 → 운영 `/agents` 화면 미검증. REAL-APP 아님.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
