@@ -1,5 +1,6 @@
 /**
- * UNIT — the admin shell: 15 menus, favourites, theme cycle and menu search.
+ * UNIT — the admin shell: 15 menus, favourites, theme, menu search, the five
+ * phone tabs, the fullscreen menu and the collapsible desktop sidebar.
  *
  * These are local display choices, so the tests also prove they never touch the
  * network: no RPC is mocked because none should be called from the shell.
@@ -7,7 +8,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../src/lib/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/env')>()
@@ -25,35 +26,71 @@ vi.mock('../../src/lib/env', async (importOriginal) => {
 vi.mock('../../src/lib/supabase', () => ({ getSupabaseClient: vi.fn() }))
 
 import { AppShell } from '../../src/app/AppShell'
-import { NAV_ITEMS } from '../../src/app/navigation'
+import { NAV_ITEMS, TOOL_ITEMS } from '../../src/app/navigation'
 
-function renderShell() {
+const SIDEBAR_KEY = 'aurora.shell.sidebar.v1'
+
+function renderShell(initial = '/home') {
   return render(
-    <MemoryRouter
-      initialEntries={['/home']}
-      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-    >
+    <MemoryRouter initialEntries={[initial]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>
         <Route element={<AppShell />}>
           <Route path="home" element={<p>홈 본문</p>} />
           <Route path="tasks" element={<p>업무 본문</p>} />
+          <Route path="approvals" element={<p>승인 본문</p>} />
+          <Route path="settings" element={<p>설정 본문</p>} />
         </Route>
       </Routes>
     </MemoryRouter>,
   )
 }
 
+/**
+ * jsdom has no `matchMedia`. The shell falls back to the desktop layout without
+ * it (`useMediaQuery`), so a phone test has to declare the viewport it wants.
+ */
+function setPhoneViewport(phone: boolean) {
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: phone && query === '(max-width: 900px)',
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia
+}
+
 beforeEach(() => {
   window.localStorage.clear()
   document.documentElement.removeAttribute('data-theme')
+  document.body.style.overflow = ''
 })
 
-describe('admin shell', () => {
+afterEach(() => {
+  // @ts-expect-error — jsdom starts without matchMedia; removing ours restores that.
+  delete window.matchMedia
+})
+
+describe('admin shell — desktop sidebar', () => {
   it('lists all 15 §12.1 menus exactly once', () => {
     renderShell()
     expect(NAV_ITEMS).toHaveLength(15)
     for (const item of NAV_ITEMS) {
       expect(screen.getAllByRole('link', { name: new RegExp(item.label) }).length).toBeGreaterThan(0)
+    }
+  })
+
+  it('renders a line icon next to every menu instead of a single letter', () => {
+    renderShell()
+    const sidebar = screen.getByRole('complementary', { name: '주요 메뉴' })
+    for (const item of [...NAV_ITEMS, ...TOOL_ITEMS]) {
+      const link = within(sidebar)
+        .getAllByRole('link', { name: new RegExp(item.label) })
+        .find((candidate) => candidate.getAttribute('href') === item.path)
+      expect(link, `${item.label} link`).toBeTruthy()
+      expect(link?.querySelector('.nav-icon svg'), `${item.label} icon`).not.toBeNull()
     }
   })
 
@@ -109,16 +146,192 @@ describe('admin shell', () => {
     expect(screen.getByText('일치하는 메뉴가 없습니다.')).toBeInTheDocument()
   })
 
-  it('opens the mobile drawer and marks it expanded', async () => {
+  it('collapses the sidebar to a rail and remembers the choice in this browser', async () => {
+    const user = userEvent.setup()
+    const { container } = renderShell()
+
+    const collapse = screen.getByRole('button', { name: '사이드바 접기' })
+    expect(collapse).toHaveAttribute('aria-expanded', 'true')
+    expect(container.querySelector('.app-shell')).not.toHaveClass('app-shell--rail')
+
+    await user.click(collapse)
+    expect(container.querySelector('.app-shell')).toHaveClass('app-shell--rail')
+    expect(window.localStorage.getItem(SIDEBAR_KEY)).toBe('collapsed')
+
+    const expand = screen.getByRole('button', { name: '사이드바 펼치기' })
+    expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await user.click(expand)
+    expect(container.querySelector('.app-shell')).not.toHaveClass('app-shell--rail')
+    expect(window.localStorage.getItem(SIDEBAR_KEY)).toBe('expanded')
+  })
+
+  it('restores a collapsed sidebar from the previous visit', () => {
+    window.localStorage.setItem(SIDEBAR_KEY, 'collapsed')
+    const { container } = renderShell()
+    expect(container.querySelector('.app-shell')).toHaveClass('app-shell--rail')
+    expect(screen.getByRole('button', { name: '사이드바 펼치기' })).toBeInTheDocument()
+  })
+
+  it('does not claim a verified connection in the header or footer', () => {
+    renderShell()
+    expect(screen.getByText('Personal AI Workspace')).toBeInTheDocument()
+    expect(screen.getAllByText('홈').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('서비스 설정 완료').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/15개 메뉴/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/P8/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Supabase 설정됨/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/연결됨/)).not.toBeInTheDocument()
+  })
+})
+
+describe('admin shell — phone tabs and fullscreen menu', () => {
+  it('shows five tabs — 홈, 대화, 업무, 승인, 메뉴 — with icons and no settings tab', () => {
+    renderShell()
+    const nav = screen.getByRole('navigation', { name: '빠른 이동' })
+    const tabs = within(nav).getAllByRole('link')
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['홈', '대화', '업무', '승인'])
+    for (const tab of tabs) {
+      expect(tab.querySelector('.bottom-nav-icon svg')).not.toBeNull()
+    }
+    const menuTab = within(nav).getByRole('button', { name: '메뉴 열기' })
+    expect(menuTab.querySelector('.bottom-nav-icon svg')).not.toBeNull()
+    expect(within(nav).queryByRole('link', { name: /설정/ })).toBeNull()
+    expect(within(nav).getByRole('link', { name: '홈' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('opens the fullscreen menu with search, favourites, all 19 screens and the theme switch', async () => {
     const user = userEvent.setup()
     renderShell()
 
-    const open = screen.getByRole('button', { name: '메뉴 열기' })
-    expect(open).toHaveAttribute('aria-expanded', 'false')
-    await user.click(open)
-    expect(screen.getByRole('button', { name: '메뉴 열기' })).toHaveAttribute('aria-expanded', 'true')
+    const menuTab = screen.getByRole('button', { name: '메뉴 열기' })
+    await user.click(menuTab)
 
-    await user.click(screen.getAllByRole('button', { name: '메뉴 닫기' })[0])
-    expect(screen.getByRole('button', { name: '메뉴 열기' })).toHaveAttribute('aria-expanded', 'false')
+    expect(menuTab).toHaveAttribute('aria-expanded', 'true')
+    const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(within(dialog).getByLabelText('메뉴 검색')).toBeInTheDocument()
+    expect(within(dialog).getByText('즐겨찾기')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: /테마:/ })).toBeInTheDocument()
+
+    for (const item of [...NAV_ITEMS, ...TOOL_ITEMS]) {
+      const link = within(dialog)
+        .getAllByRole('link', { name: new RegExp(item.label) })
+        .find((candidate) => candidate.getAttribute('href') === item.path)
+      expect(link, `${item.label} in the menu`).toBeTruthy()
+    }
+    // /settings is a menu entry, and it is reachable from the phone menu too.
+    expect(within(dialog).getAllByRole('link', { name: /설정/ }).some((l) => l.getAttribute('href') === '/settings')).toBe(true)
+  })
+
+  it('locks background scrolling while open and hands focus back to the tab that opened it', async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    const menuTab = screen.getByRole('button', { name: '메뉴 열기' })
+    await user.click(menuTab)
+    expect(document.body.style.overflow).toBe('hidden')
+    const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
+    expect(within(dialog).getByLabelText('메뉴 검색')).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: '메뉴 닫기' }))
+    expect(document.body.style.overflow).toBe('')
+    expect(screen.queryByRole('dialog', { name: '전체 메뉴' })).not.toBeInTheDocument()
+    expect(menuTab).toHaveAttribute('aria-expanded', 'false')
+    expect(menuTab).toHaveFocus()
+  })
+
+  it('keeps Tab inside the menu and makes the page behind it inert', async () => {
+    const user = userEvent.setup()
+    const { container } = renderShell()
+
+    await user.click(screen.getByRole('button', { name: '메뉴 열기' }))
+    const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
+    const themeButton = within(dialog).getByRole('button', { name: /테마:/ })
+
+    // The page underneath cannot be reached by keyboard while the menu is open.
+    expect(container.querySelector('.main')?.hasAttribute('inert')).toBe(true)
+    expect(container.querySelector('.bottom-nav')?.hasAttribute('inert')).toBe(true)
+
+    // Tab from the last control wraps to the first instead of escaping the dialog.
+    const firstControl = within(dialog).getAllByRole('link')[0]
+    themeButton.focus()
+    await user.tab()
+    expect(firstControl).toHaveFocus()
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    // Shift+Tab from the first control wraps to the last.
+    await user.tab({ shift: true })
+    expect(themeButton).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    expect(container.querySelector('.main')?.hasAttribute('inert')).toBe(false)
+    expect(container.querySelector('.bottom-nav')?.hasAttribute('inert')).toBe(false)
+  })
+
+  it('closes on Escape', async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole('button', { name: '메뉴 열기' }))
+    expect(screen.getByRole('dialog', { name: '전체 메뉴' })).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: '전체 메뉴' })).not.toBeInTheDocument()
+  })
+
+  it('closes when the backdrop is pressed', async () => {
+    const user = userEvent.setup()
+    const { container } = renderShell()
+
+    await user.click(screen.getByRole('button', { name: '메뉴 열기' }))
+    const overlay = container.querySelector('.menu-overlay')
+    expect(overlay).not.toBeNull()
+    await user.click(overlay as Element)
+    expect(screen.queryByRole('dialog', { name: '전체 메뉴' })).not.toBeInTheDocument()
+  })
+
+  it('closes when a screen is chosen from the menu', async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole('button', { name: '메뉴 열기' }))
+    const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
+    const approvals = within(dialog)
+      .getAllByRole('link', { name: /승인/ })
+      .find((link) => link.getAttribute('href') === '/approvals')
+    await user.click(approvals as HTMLElement)
+
+    expect(await screen.findByText('승인 본문')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '전체 메뉴' })).not.toBeInTheDocument()
+  })
+
+  it('searches and pins favourites from inside the menu', async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole('button', { name: '메뉴 열기' }))
+    const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
+
+    await user.type(within(dialog).getByLabelText('메뉴 검색'), '기억')
+    const results = within(dialog).getByRole('list', { name: '메뉴 검색 결과' })
+    expect(within(results).getAllByRole('link').some((link) => link.getAttribute('href') === '/memory')).toBe(true)
+
+    await user.click(within(dialog).getByRole('button', { name: '즐겨찾기 추가: 목표' }))
+    const stored = JSON.parse(window.localStorage.getItem('aurora.preferences.v1') ?? '{}')
+    expect(stored.favorites).toContain('/goals')
+  })
+
+  it('replaces the sidebar with the menu on a phone viewport', async () => {
+    setPhoneViewport(true)
+    const user = userEvent.setup()
+    renderShell()
+
+    expect(screen.queryByRole('complementary', { name: '주요 메뉴' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '사이드바 접기' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '메뉴 열기' }))
+    const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
+    expect(within(dialog).getByRole('button', { name: /테마:/ })).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('link', { name: /설정/ }).some((l) => l.getAttribute('href') === '/settings')).toBe(true)
   })
 })

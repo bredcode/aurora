@@ -19,8 +19,11 @@
 | P6 | #7 | 15개 관리자 메뉴·관제 지표·알림·브리핑·목표 | INTEGRATION 21건 · UNIT 19건 · 호스팅 미적용 |
 | P7 | #8 | 자원 단계·보호 모드·암호화 백업·보존 게이트·배포/원복 게이트 | INTEGRATION 18건 · UNIT 7건 · CLI 수동 실행 · 호스팅 미적용 |
 | P8 | #9 | 기존 `event-entries` 이관 원장·읽기 전용 수집·비교 운전·단위 전환/원복·`/migration`·30개 추적표 | INTEGRATION 25건 · UNIT 19건 · CLI 수동 실행(export/compare) · 호스팅 미적용 |
+| UI-Core | #33 | Aurora Mist/Night 테마·크롬 유리 표면·5탭·전체화면 메뉴(포커스 트랩)·접이식 사이드바·SVG 아이콘(D-063) | UNIT 21건(셸 17·레이아웃 4) · CI/호스팅은 PR 실행 기록 |
 
 현재 합계: **INTEGRATION 190건 · UNIT/MOCK 185건 · 합계 375건 · REAL-APP 0건.**
+UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
+여기의 CI·실제 Chromium 스모크·미리보기 결과는 그 PR의 Actions 기록이 원본이며, 이 문서는 실행 ID를 미리 만들지 않습니다.
 CI는 저장소의 `.github/workflows/ci.yml`이 PR과 `main` push에서 lint·typecheck·test·build·비밀
 스캔·스펙 해시를 실행합니다(`main` push 실행 `48747884471` 성공). 각 PR의 실행 기록은 그 PR의
 Actions 탭이 원본이며, 이 문서는 실행 ID를 미리 만들어 적지 않습니다.
