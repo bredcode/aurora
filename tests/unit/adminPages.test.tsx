@@ -773,11 +773,80 @@ describe('P6 /settings', () => {
       expect(client.rpc).toHaveBeenCalledWith('v1_emergency_stop', expect.objectContaining({ p_scope: 'global', p_reason: '점검' })),
     )
   })
+
+  it('shows the server-provided recent access time with its source, or 없음 when there is no record', async () => {
+    setup({
+      v1_list_agents: () =>
+        envelope({
+          agents: [
+            {
+              id: 'agent-1',
+              name: 'Agent One',
+              handle: 'agent1',
+              kind: 'agent',
+              status: 'active',
+              lastSeenAt: '2026-12-13T02:21:00Z',
+              lastSeenSource: 'heartbeat',
+              lastSeenRestricted: false,
+            },
+            {
+              id: 'agent-2',
+              name: 'Agent Two',
+              handle: 'agent2',
+              kind: 'agent',
+              status: 'active',
+              lastSeenAt: null,
+              lastSeenSource: null,
+              lastSeenRestricted: false,
+            },
+          ],
+          count: 2,
+          lastSeenSources: { heartbeat: 'v1_heartbeat로 임대를 연장한 시각 (진행 중인 작업의 증거)' },
+        }),
+      v1_get_agent_detail: () =>
+        envelope({
+          agent: {
+            id: 'agent-1',
+            name: 'Agent One',
+            handle: 'agent1',
+            status: 'active',
+            role: 'agent',
+            meta: {},
+            capabilities: [],
+            primaryTasks: [],
+            secondaryTasks: [],
+            instructions: null,
+            createdAt: '2026-12-11T00:00:00Z',
+            lastSeenAt: '2026-12-13T02:21:00Z',
+            lastSeenSource: 'heartbeat',
+            lastSeenRestricted: false,
+          },
+          bindings: [],
+          recentTasks: [],
+          evaluations: [],
+          memory: { total: 0, active: 0, disputed: 0 },
+          lastSeenSources: { heartbeat: 'v1_heartbeat로 임대를 연장한 시각 (진행 중인 작업의 증거)' },
+          permission: {},
+        }),
+    })
+
+    renderPage(<AgentsPage />)
+
+    // A record is shown with its source, never as a bare "active".
+    expect(await screen.findByText(/^최근 접속 .+ · 하트비트$/)).toBeInTheDocument()
+    // No record is "없음", not an invented time.
+    expect(screen.getByText('최근 접속 없음')).toBeInTheDocument()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: /Agent One/ }))
+    // The detail view explains which record the time came from.
+    expect(
+      await screen.findByText('v1_heartbeat로 임대를 연장한 시각 (진행 중인 작업의 증거)'),
+    ).toBeInTheDocument()
+  })
 })
 
 describe('P6 remaining menus', () => {
-  it('renders workspaces, agents, collaboration and development with real data', async () => {
-    setup({
+  it('renders workspaces, agents, collaboration and development with real data', async () => {    setup({
       v1_list_workspaces_goals: () =>
         envelope({
           workspaces: [{ id: 'ws-1', name: '운영', handle: 'ops', status: 'active', description: null, createdAt: '2026-12-11T00:00:00Z', projectCount: 1, goalCount: 0 }],

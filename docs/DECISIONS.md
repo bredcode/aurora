@@ -525,6 +525,17 @@
 
 ---
 
+## D-067 AI 인력 '최근 접속 시간' — 관측된 기록만, 출처와 함께 표시한다
+
+- **결정**: (1) `/agents` 목록·상세의 최근 접속은 브라우저가 바인딩 표를 조합해 추정하지 않고, **서버가 한 곳에서 계산해 내려 준다**. 새 마이그레이션 `20261213010000_a11_agent_last_seen.sql`이 `app_private.agent_last_seen(uuid)`를 추가하고 `public.v1_list_agents`·`public.v1_get_agent_detail`을 `CREATE OR REPLACE`로 확장한다(기존 마이그레이션 파일은 수정하지 않음). (2) 값의 정의는 다음 세 기록 중 **가장 최근 것 하나**다: ① `heartbeat` — `v1_heartbeat`가 남긴 `tasks.last_heartbeat_at`/`task.heartbeat` 이벤트(진행 중인 작업의 증거) ② `event` — 하트비트 외 실행자 신원의 감사 이벤트(`task.claimed`·`task.submitted` 등, 요청을 보낸 증거) ③ `login` — 연결 바인딩의 `last_contact_at`(운영센터 로그인 세션 시각 자체는 저장하지 않으므로 "그 바인딩으로 마지막으로 닿은 시각"). 같은 시각이면 하트비트를 먼저 표시한다. (3) 응답 필드는 `lastSeenAt`(ISO-8601 문자열, 없으면 `null`)·`lastSeenSource`(`heartbeat|event|login`, 없으면 `null`)·`lastSeenRestricted`(관리자가 아니어서 숨겼는지)이고, 응답 최상위에 `lastSeenSources`로 각 출처의 뜻을 함께 내려 화면과 응답이 같은 정의를 쓴다. **기존 필드는 지우거나 이름을 바꾸지 않았다** — 추가만 했다. (4) 관리자 화면(`/agents`)과 관리자 RPC만 확장했다. `v1_list_agents`는 에이전트 계정에도 원래 열려 있으므로, 관리자가 아니면 시각·출처를 `null`로 두고 `lastSeenRestricted: true`를 준다(기록 없음과 권한 제한을 화면에서 구분). `v1_get_agent_detail`은 원래부터 관리자 전용이라 그대로다. `v1_list_agent_tasks`·`v1_whoami` 등 에이전트 경로는 건드리지 않았다. (5) 화면은 `최근 접속 2026. 12. 13. 오전 2:21 · 하트비트`처럼 시각과 출처를 함께 쓰고, 기록이 없으면 **'최근 접속 없음'**, 권한이 없으면 **'최근 접속 기록 권한 없음'**을 쓴다. 현재 시각으로 채우지 않는다. 상세에는 그 출처의 뜻(서버 정의)을 한 줄로 덧붙인다. 행의 가용성 표시는 기존 바인딩 관측을 그대로 쓰고, 접속 시각은 서버 값만 쓴다.
+- **이유**: 2026-12-13 이명박 님이 등록한 EXECUTE 업무 “관리자 화면에 에이전트 최근 접속 시간 표시 추가해줘”(34f943fc). `MASTER_SPEC.md` §10.3이 관제 화면에 "마지막 실제 접속·마지막 하트비트"를 요구하고 §9.3·§3이 "관측값은 관측 시각과 함께, 지속 가용 보장 아님"을 요구한다. 바인딩 표만으로는 하트비트와 이벤트를 구분할 수 없고, 새 인력은 기록이 없는데도 '마지막 접속 관측 —'처럼 보여 "지금 접속 중"으로 오해될 수 있었다.
+- **영향**: 라우트·권한·승인·비용은 바뀌지 않는다. 새 RPC 필드 3개(목록)·3개(상세 agent)와 응답 최상위 `lastSeenSources`가 추가되고, 내부 함수 2개(`agent_last_seen`, `last_seen_source_definitions`)는 어떤 역할에도 실행 권한을 주지 않는다. 쿼리는 인력 1명당 3개의 인덱스 조회(`tasks_claimant_idx`·`events_actor_idx`·`entities_binding_unique`)이며 인력 목록 상한 100건이다. 마이그레이션을 적용하지 않은 서버에서는 새 필드가 없어 화면이 '최근 접속 없음'으로 표시된다(기존 동작을 깨지 않는 저하).
+- **검증**: `UNIT` — `tests/unit/adminPages.test.tsx` “shows the server-provided recent access time…” 1건(시각·출처 표시, 기록 없음 '최근 접속 없음', 상세의 출처 정의). `INTEGRATION` — `tests/integration/migrations.test.ts` “A11 agent last seen” 4건: 기록 없음 → `null`(현재 시각을 만들지 않음), 실제 `v1_heartbeat_lease` 후 `heartbeat`·저장값과 동일 ISO, 이벤트/바인딩 접촉 중 최신 값과 출처 전환, 에이전트 계정에는 값 대신 `lastSeenRestricted`·상세 `FORBIDDEN`·헬퍼 실행 42501. 실행: `npx vitest run` (아래 PR 본문의 전체 결과).
+- **확인하지 않은 것**: 운영 Supabase 프로젝트에 이 마이그레이션을 적용하지 않았으므로 실제 운영 DB 데이터로 `/agents` 화면을 확인하지 못했다. 외부 앱 내부의 로그인·실행 시각은 이 시스템이 관측할 수 없어, 여전히 '운영센터에 남은 기록'만 보여 준다. REAL-APP 왕복 아님.
+- **상태**: INTEGRATION_PASS·UNIT_PASS (호스팅 DB 미적용, 화면 실데이터 미검증)
+
+---
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |

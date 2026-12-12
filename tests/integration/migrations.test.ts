@@ -6308,3 +6308,150 @@ describe('A02 server-side claim selection', () => {
     expect(next.code).toBe('NO_ELIGIBLE_TASK')
   })
 })
+
+// ---------------------------------------------------------------------------
+// A11 — /agents 최근 접속 시간 (EXECUTE 34f943fc)
+//   정의: 하트비트·실행자 감사 이벤트·바인딩 마지막 접촉 중 가장 최근 기록.
+//   기록이 없으면 null, 에이전트 계정에는 값 대신 제한 표시.
+// ---------------------------------------------------------------------------
+describe('A11 agent last seen', () => {
+  async function agentId(handle: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where kind = 'agent' and handle = '${handle}'`,
+    )
+    return rows[0].id
+  }
+
+  it('reports a worker with no record as null instead of inventing a time', async () => {
+    const listed = await call<{
+      agents: { name: string; lastSeenAt: string | null; lastSeenSource: string | null; lastSeenRestricted: boolean }[]
+      lastSeenSources: Record<string, string>
+    }>('admin', 'public.v1_list_agents')
+
+    expect(listed.ok).toBe(true)
+    const one = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(one).toBeDefined()
+    expect(one?.lastSeenAt).toBeNull()
+    expect(one?.lastSeenSource).toBeNull()
+    expect(one?.lastSeenRestricted).toBe(false)
+    expect(Object.keys(listed.data.lastSeenSources).sort()).toEqual(['event', 'heartbeat', 'login'])
+  })
+
+  it('takes the heartbeat record and names it as the source', async () => {
+    const taskId = await createTask('최근 접속 하트비트')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+
+    const beat = await call('agent', 'public.v1_heartbeat_lease', `'${taskId}', '진행 중'`)
+    expect(beat.ok).toBe(true)
+
+    const stored = await query<{ last_heartbeat_at: string }>(
+      `select last_heartbeat_at from app_private.tasks where id = '${taskId}'`,
+    )
+
+    const listed = await call<{
+      agents: { name: string; lastSeenAt: string | null; lastSeenSource: string | null }[]
+    }>('admin', 'public.v1_list_agents')
+    const one = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(one?.lastSeenSource).toBe('heartbeat')
+    expect(new Date(one?.lastSeenAt ?? '').toISOString()).toBe(
+      new Date(stored[0].last_heartbeat_at).toISOString(),
+    )
+
+    // The detail view uses the same definition.
+    const detail = await call<{ agent: { id: string; lastSeenAt: string | null; lastSeenSource: string | null } }>(
+      'admin',
+      'public.v1_get_agent_detail',
+      `'${await agentId('agent1')}'`,
+    )
+    expect(detail.ok).toBe(true)
+    expect(detail.data.agent.lastSeenSource).toBe('heartbeat')
+    expect(detail.data.agent.lastSeenAt).toBe(one?.lastSeenAt)
+  })
+
+  it('uses the newest of the event and binding-contact records and says which one', async () => {
+    const one = await agentId('agent1')
+
+    await query(
+      `insert into app_private.events (actor_entity_id, event_type, created_at)
+       values ('${one}', 'task.claimed', '2026-12-01T00:00:00Z')`,
+    )
+    await query(
+      `insert into app_private.events (actor_entity_id, event_type, created_at)
+       values ('${one}', 'task.submitted', '2026-12-02T00:00:00Z')`,
+    )
+
+    let listed = await call<{ agents: { name: string; lastSeenAt: string | null; lastSeenSource: string | null }[] }>(
+      'admin',
+      'public.v1_list_agents',
+    )
+    let row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('event')
+    expect(row?.lastSeenAt).toBe('2026-12-02T00:00:00+00:00')
+
+    // A binding contact that is newer than the events becomes the source.
+    const app = await query<{ id: string }>(
+      `insert into app_private.entities (kind, name) values ('app', 'A11 앱') returning id`,
+    )
+    const account = await query<{ id: string }>(
+      `insert into app_private.entities (kind, name, app_id) values ('app_account', 'A11 계정', '${app[0].id}') returning id`,
+    )
+    await query(
+      `insert into app_private.entities
+         (kind, name, lifecycle, availability, agent_id, app_id, app_account_id, last_contact_at, meta)
+       values ('binding', 'A11 바인딩', 'active', 'unknown', '${one}', '${app[0].id}', '${account[0].id}',
+               '2026-12-05T00:00:00Z', '{"mode":"web_pull"}'::jsonb)`,
+    )
+
+    listed = await call('admin', 'public.v1_list_agents')
+    row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('login')
+    expect(row?.lastSeenAt).toBe('2026-12-05T00:00:00+00:00')
+
+    // An even newer executor event wins again: the source always names the record used.
+    await query(
+      `insert into app_private.events (actor_entity_id, event_type, created_at)
+       values ('${one}', 'task.claimed', '2026-12-06T00:00:00Z')`,
+    )
+    listed = await call('admin', 'public.v1_list_agents')
+    row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('event')
+    expect(row?.lastSeenAt).toBe('2026-12-06T00:00:00+00:00')
+  })
+
+  it("does not expose another worker's access record to an agent account", async () => {
+    const one = await agentId('agent1')
+    await query(
+      `insert into app_private.events (actor_entity_id, event_type, created_at)
+       values ('${one}', 'task.claimed', '2026-12-02T00:00:00Z')`,
+    )
+
+    const adminView = await call<{ agents: { name: string; lastSeenAt: string | null }[] }>(
+      'admin',
+      'public.v1_list_agents',
+    )
+    expect(adminView.data.agents.find((agent) => agent.name === 'Agent One')?.lastSeenAt).toBe(
+      '2026-12-02T00:00:00+00:00',
+    )
+
+    const agentView = await call<{
+      agents: { name: string; lastSeenAt: string | null; lastSeenSource: string | null; lastSeenRestricted: boolean }[]
+    }>('agent2', 'public.v1_list_agents')
+    expect(agentView.ok).toBe(true)
+    expect(agentView.data.agents.length).toBeGreaterThan(0)
+    for (const agent of agentView.data.agents) {
+      expect(agent.lastSeenAt).toBeNull()
+      expect(agent.lastSeenSource).toBeNull()
+      expect(agent.lastSeenRestricted).toBe(true)
+    }
+
+    const detail = await call('agent2', 'public.v1_get_agent_detail', `'${one}'`)
+    expect(detail.ok).toBe(false)
+    expect(detail.code).toBe('FORBIDDEN')
+
+    // The reader helper stays private.
+    await expect(
+      asAgent(() => query(`select app_private.agent_last_seen('${one}')`)),
+    ).rejects.toMatchObject({ code: '42501' })
+  })
+})

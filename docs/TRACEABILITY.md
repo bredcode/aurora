@@ -23,14 +23,15 @@
 | UI-Pages | #34 | 홈 행동 순서·숨길 수 없는 긴급 배너·업무 상태 요약·AI 인력 관측, 휴대폰 채팅 단일 페인·고정 작성창·초안 격리, 업무 상태 칩·고급 필터 접이식, 승인 검토표·큰 결정 버튼·충돌 새로고침, /ops 연결 검증 상태, 이름 아바타, eyebrow·개발 용어 정리(D-064) | UNIT 10건 신규(전체 31파일 414건) · 실제 Chromium 가로 넘침 검사 320~1920px는 CI 실행 |
 | UI-Compact | #36 | 모든 관리자 목록을 요약 행(PC 52~60px·휴대폰 64px 이상)으로 바꾸고, 누르면 상세 시트가 열린다 — 휴대폰 전체화면(`100dvh`)·데스크톱 오른쪽 드로어, `Escape`/닫기 동일 동작, 닫으면 누른 행으로 포커스 복귀, 필터·페이지 보존, 상세 안에 기존 문구·버튼 전부 유지(D-066) | UNIT 6건 신규 + /memory 1건(전체 32파일 421건) · 실제 Chromium 밀도 검사(행 52~60/64px·시트 100dvh·오른쪽 도크) 9해상도 · 로그인 후 실DB 화면은 미검증 |
 | UI-Verify | #35 | `scripts/browser-smoke.mjs` 확장: 합의된 9개 해상도(320×568~1920×1080)·공개 4개 라우트(/, /login, /agent, 404) 가로 넘침 0, 라이트/다크 팔레트(시스템 설정·명시 선택 우선), 900/901 셸 전환, 휴대폰 전체화면 메뉴(19화면·검색 포커스·ESC·포커스 복귀), `/agent`·`/login` 비인증 계약, 콘솔/페이지 오류 0 (D-065) | 실제 Chromium 36개 조합(4라우트×9해상도) 브라우저 스모크 · 로컬 `npm run test:e2e` 통과 · 실기기·로그인 후 화면은 미검증 |
+| A11 최근 접속 | 이 PR | `/agents` 최근 접속 시간 — 서버가 하트비트·실행자 이벤트·바인딩 접촉 중 최신 기록을 골라 `lastSeenAt`/`lastSeenSource`로 내려 주고, 화면은 기록이 없으면 '최근 접속 없음', 권한이 없으면 '기록 권한 없음' (D-067) | UNIT 1건·INTEGRATION 4건 · 호스팅 DB 미적용(운영 화면 미검증) |
 
-현재 합계: **INTEGRATION 201건 · UNIT/MOCK 220건 · 합계 421건 · REAL-APP 0건.**
+현재 합계: **INTEGRATION 205건 · UNIT/MOCK 221건 · 합계 426건 · REAL-APP 0건.**
 UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
 UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
 UI-Verify(D-065) 측정: 단위 테스트는 늘지 않았고(414건 그대로), 브라우저 스모크가 실제 Chromium에서 **4개 라우트 × 9개 해상도 + 테마 4가지 경우 × 4개 라우트 + 휴대폰 메뉴**를 확인합니다. 로컬(Node 24.24.0, Chrome for Testing 159 headless shell) 실행 **약 20초**, 통과.
 UI-Compact(D-066) 측정: `npx vitest run` **32파일 421건 통과**(`compactRows.test.tsx` 6건 신규, `/memory` 1건 추가: 행에서 열기·Escape 닫기·포커스 복귀·행 교체·필터 보존·승인 해시는 상세에만 있음·보고서 시트 닫힘·이관 단위 시트 하나). 브라우저 스모크의 `checkCompact` 단계가 9개 해상도에서 PC 행 52~60px·휴대폰 행 64px 이상, 휴대폰 시트 폭 100%·높이 100dvh, PC 드로어 오른쪽 도킹·42vw 이하를 측정합니다. **확인 안 함**: 로그인 세션의 실제 데이터가 있는 관리자 화면, 실제 기기 가상 키보드·safe-area.
 UI-Verify가 확인하는 것과 **확인하지 않는 것**은 나눠 적습니다. **확인함**: ① 9개 해상도에서 `/`·`/login`·`/agent`·404 라우트의 문서·본문 가로 넘침(의도적 가로 스크롤러 내부 제외) ② 900px 이하에서 하단 탭 5개(`홈·대화·업무·승인·메뉴`)가 뷰포트 안에 있고 데스크톱 901px 이상에서는 사이드바가 마운트되고 하단 탭이 숨겨지는 셸 전환 ③ 시스템 라이트/다크와 명시 `data-theme` 선택이 `color-scheme`·`--ink` 토큰·실제 `body` 배경색(휘도)에서 함께 일치하고, 데스크톱 테마 버튼 3회 누름이 `시스템→라이트→다크→시스템`으로 따라감 ④ 휴대폰 전체화면 메뉴가 19개 화면을 모두 담고 검색창 포커스·배경 스크롤 잠금·ESC 닫기·트리거로 포커스 복귀 ⑤ `/agent` 단순 HTML 계약(내 상태·일반 텍스트 입력·label·비인증 3개 버튼 비활성)과 `/login` 비인증 계약(공개 설정 없음 표시·제출 비활성·label) ⑥ 전 과정 콘솔 오류·페이지 예외 0. **확인 안 함**: 실제 iOS/Android 기기의 가상 키보드·safe-area·URL 바 동작, 로그인한 세션의 관리자 화면(실DB 데이터), REAL-APP 왕복. 스모크는 `dist`를 정적 미리보기로 띄워 확인하며 서버·DB에 쓰지 않습니다.
-INTEGRATION은 `tests/integration` 4개 파일(`migrations` 196 · `a05Scheduler` 1 · `a06Reliability` 1 · `backupRestore` 3) 201건, 나머지 27파일이 UNIT/MOCK 213건입니다.
+INTEGRATION은 `tests/integration` 4개 파일(`migrations` 200 · `a05Scheduler` 1 · `a06Reliability` 1 · `backupRestore` 3) 205건, 나머지 27파일이 UNIT/MOCK 221건입니다.
 여기의 CI·실제 Chromium 스모크·미리보기 결과는 그 PR의 Actions 기록이 원본이며, 이 문서는 실행 ID를 미리 만들지 않습니다.
 CI는 저장소의 `.github/workflows/ci.yml`이 PR과 `main` push에서 lint·typecheck·test·build·비밀
 스캔·스펙 해시를 실행합니다(`main` push 실행 `48747884471` 성공). 각 PR의 실행 기록은 그 PR의
@@ -177,6 +178,10 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 - 요구사항 해석이 바뀌면 `docs/DECISIONS.md`에 새 항목을 추가하고 이 표의 “구현 위치”를 고칩니다.
 - 새 단계(PR)를 올릴 때마다 ① 단계 이력 표 ② D 표의 해당 행 ③ T 표의 해당 시나리오 ④ 합계 건수를
   함께 고칩니다. 합계를 코드보다 먼저 적지 않습니다.
+
+### A11 후속 구현
+
+- A11(이 PR): `/agents` 최근 접속 시간. 새 마이그레이션 `20261213010000_a11_agent_last_seen.sql`이 `app_private.agent_last_seen`·`last_seen_source_definitions`와 `v1_list_agents`·`v1_get_agent_detail` 확장을 담고, 화면(`AgentsPage`)·타입(`AgentSummary`·`AgentDetailData`)이 새 필드를 쓴다. `npx vitest run --no-file-parallelism` **32파일 426건 통과**, `npm run lint`(오류 0, 기존 경고 2) · `npm run typecheck` · `npm run build` · `npm run scan:dist` 통과. **호스팅 Supabase 프로젝트에는 이 마이그레이션을 적용하지 않았으므로** 실제 운영 DB의 `/agents` 화면과 REAL-APP 왕복은 미검증(INTEGRATION_PASS · UNIT_PASS). 마이그레이션 적용 전 서버에서는 새 필드가 없어 화면이 '최근 접속 없음'으로 표시된다.
 
 ### A01 후속 구현 (검증 전)
 

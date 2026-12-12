@@ -1,0 +1,326 @@
+-- A11: 관리자 화면(/agents)의 '최근 접속 시간' (§12.1 /agents, §10.3 통합 관제)
+--
+-- 요구사항(EXECUTE 34f943fc):
+--   * 인력 목록(v1_list_agents)과 상세(v1_get_agent_detail)에 최근 접속 시각과
+--     그 출처(하트비트/이벤트/로그인)를 함께 반환한다.
+--   * 기록이 없으면 null을 반환하고 화면에서 '없음'으로 표시한다.
+--     임의의 현재 시각으로 채우지 않는다(AGENTS.md §3).
+--   * 관리자 전용 경로만 확장한다. 에이전트 계정 응답에는 다른 인력의 접속
+--     기록을 싣지 않는다(MASTER_SPEC §11, 화면 숨김은 권한이 아니다).
+--   * 기존 응답 필드는 그대로 두고 필드만 추가한다.
+--
+-- '최근 접속 시간'의 정의 — 이 시스템은 외부 AI 앱의 내부 실행을 관측할 수
+-- 없다(MASTER_SPEC §2.2, §10.3). 그래서 "접속했다"는 증거로 운영센터에 남은
+-- 다음 세 가지 기록만 사용하고, 그중 가장 최근 것을 고른다.
+--
+--   1. heartbeat — 실행자가 v1_heartbeat로 임대를 연장한 시각
+--      (tasks.last_heartbeat_at, events.event_type = 'task.heartbeat').
+--      실제 작업이 진행 중이라는 가장 직접적인 증거다.
+--   2. event     — 하트비트 외에 실행자 신원으로 기록된 감사 이벤트
+--      (task.claimed, task.submitted, binding.availability_observed 등).
+--      운영센터에 요청을 보냈다는 뜻이며, 작업이 진행 중이라는 뜻은 아니다.
+--   3. login     — 연결 바인딩의 마지막 접촉 시각(entities.last_contact_at).
+--      실행자가 그 바인딩으로 운영센터에 닿았다는 기록이다. 운영센터 로그인
+--      (Supabase Auth 세션) 자체의 시각은 저장하지 않으므로, 로그인 시간이
+--      아니라 "바인딩으로 마지막으로 닿은 시간"이다.
+--
+-- 세 기록이 같은 시각이면 하트비트를 먼저 표시한다(가장 구체적인 증거).
+-- 기록이 전혀 없으면 lastSeenAt/lastSeenSource는 null이고, 화면은 '없음'을
+-- 쓴다. 마지막 접속이 오래된 경우도 그대로 그 시각을 보여 준다(추정 금지).
+--
+-- 마이그레이션 규칙: 이 파일은 새 파일이며 기존 마이그레이션은 수정하지 않는다.
+
+-- ---------------------------------------------------------------------------
+-- 1. app_private.agent_last_seen — 에이전트 1명의 최근 접속 기록
+--    반환: {"at": <timestamptz|null>, "source": "heartbeat"|"event"|"login"|null}
+-- ---------------------------------------------------------------------------
+create or replace function app_private.agent_last_seen(p_agent_id uuid)
+returns jsonb
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_heartbeat_task timestamptz;
+  v_heartbeat_event timestamptz;
+  v_heartbeat timestamptz;
+  v_event timestamptz;
+  v_login timestamptz;
+  v_at timestamptz;
+  v_source text;
+begin
+  if p_agent_id is null then
+    return jsonb_build_object('at', null, 'source', null);
+  end if;
+
+  -- heartbeat (1) — 임대를 가진 업무의 마지막 하트비트
+  select max(t.last_heartbeat_at)
+    into v_heartbeat_task
+    from app_private.tasks t
+   where t.last_heartbeat_at is not null
+     and (t.claimed_by = p_agent_id or t.assigned_to = p_agent_id);
+
+  -- heartbeat (2) — 하트비트 감사 이벤트(임대가 이미 회수된 경우에도 남는다)
+  select max(e.created_at)
+    into v_heartbeat_event
+    from app_private.events e
+   where e.actor_entity_id = p_agent_id
+     and e.event_type = 'task.heartbeat';
+
+  -- event — 하트비트 외 실행자 신원의 감사 이벤트
+  select max(e.created_at)
+    into v_event
+    from app_private.events e
+   where e.actor_entity_id = p_agent_id
+     and e.event_type <> 'task.heartbeat';
+
+  -- login — 바인딩이 기록한 마지막 접촉. 가용성 '관측'은 관리자가 기록할 수도
+  -- 있으므로 접촉 시각(last_contact_at)만 로그인 근거로 쓴다.
+  select max(b.last_contact_at)
+    into v_login
+    from app_private.entities b
+   where b.kind = 'binding'
+     and b.agent_id = p_agent_id;
+
+  v_heartbeat := greatest(v_heartbeat_task, v_heartbeat_event);
+
+  if v_heartbeat is not null then
+    v_at := v_heartbeat;
+    v_source := 'heartbeat';
+  end if;
+
+  if v_event is not null and (v_at is null or v_event > v_at) then
+    v_at := v_event;
+    v_source := 'event';
+  end if;
+
+  if v_login is not null and (v_at is null or v_login > v_at) then
+    v_at := v_login;
+    v_source := 'login';
+  end if;
+
+  return jsonb_build_object('at', v_at, 'source', v_source);
+end;
+$$;
+
+comment on function app_private.agent_last_seen(uuid) is
+  '최근 접속 기록 = max(하트비트, 실행자 감사 이벤트, 바인딩 마지막 접촉). 관측된 기록만 반환하며 없으면 null. 앱 내부 실행은 관측할 수 없다.';
+
+-- ---------------------------------------------------------------------------
+-- 2. 출처 정의 — 응답에 함께 실어 화면이 '무엇을 근거로 한 시각인지' 밝힌다
+-- ---------------------------------------------------------------------------
+create or replace function app_private.last_seen_source_definitions()
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'heartbeat', 'v1_heartbeat로 임대를 연장한 시각 (진행 중인 작업의 증거)',
+    'event', '하트비트 외에 실행자 신원으로 기록된 감사 이벤트 시각 (요청을 보낸 증거)',
+    'login', '연결 바인딩이 기록한 마지막 접촉 시각 (운영센터 로그인 시각 자체는 저장하지 않음)'
+  );
+$$;
+
+comment on function app_private.last_seen_source_definitions() is
+  'lastSeenSource 값의 의미. 화면과 응답이 같은 정의를 쓰도록 한 곳에 둔다.';
+
+-- ---------------------------------------------------------------------------
+-- 3. v1_list_agents — 기존 필드 유지 + lastSeenAt/lastSeenSource 추가
+--    관리자가 아니면 시각·출처를 null로 두고 lastSeenRestricted=true를 준다
+--    (기록 없음과 권한 제한을 화면에서 구분하기 위해서다).
+-- ---------------------------------------------------------------------------
+create or replace function public.v1_list_agents(p_limit integer default 50)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_entity app_private.entities;
+  v_limit integer;
+  v_rows jsonb;
+  v_count integer;
+  v_is_admin boolean;
+begin
+  v_entity := app_private.current_entity();
+
+  if v_entity.id is null then
+    return app_private.json_response(false, 'UNAUTHENTICATED', '로그인이 필요합니다.');
+  end if;
+
+  v_is_admin := v_entity.role = 'admin';
+  v_limit := greatest(1, least(100, coalesce(p_limit, 50)));
+
+  select coalesce(jsonb_agg(item order by name), '[]'::jsonb), count(*)::integer
+    into v_rows, v_count
+    from (
+      select jsonb_build_object(
+               'id', e.id,
+               'name', e.name,
+               'handle', e.handle,
+               'kind', e.kind,
+               'status', e.status,
+               'lastSeenAt', case when v_is_admin then seen.value ->> 'at' else null end,
+               'lastSeenSource', case when v_is_admin then seen.value ->> 'source' else null end,
+               'lastSeenRestricted', not v_is_admin
+             ) as item,
+             e.name
+        from app_private.entities e
+        cross join lateral (
+          select app_private.agent_last_seen(e.id) as value
+        ) seen
+       where e.kind = 'agent'
+         and e.status <> 'archived'
+       order by e.name
+       limit v_limit
+    ) agents;
+
+  return app_private.json_response(
+    true,
+    'OK',
+    'OK',
+    jsonb_build_object(
+      'agents', v_rows,
+      'count', v_count,
+      'lastSeenSources', app_private.last_seen_source_definitions()
+    )
+  );
+end;
+$$;
+
+comment on function public.v1_list_agents(integer) is
+  'AI 인력 목록. lastSeenAt(ISO-8601, 없으면 null)/lastSeenSource(heartbeat|event|login)는 관리자에게만 값이 있고, 그 외 역할은 lastSeenRestricted=true.';
+
+-- ---------------------------------------------------------------------------
+-- 4. v1_get_agent_detail — agent 객체에 최근 접속 시각·출처 추가
+-- ---------------------------------------------------------------------------
+create or replace function public.v1_get_agent_detail(p_agent_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_entity app_private.entities;
+  v_agent app_private.entities;
+  v_seen jsonb;
+  v_bindings jsonb;
+  v_tasks jsonb;
+  v_evaluations jsonb;
+  v_memory jsonb;
+begin
+  v_entity := app_private.current_entity();
+
+  if v_entity.id is null then
+    return app_private.json_response(false, 'UNAUTHENTICATED', '로그인이 필요합니다.');
+  end if;
+
+  if v_entity.role <> 'admin' then
+    return app_private.json_response(false, 'FORBIDDEN', 'AI 인력 상세는 관리자만 조회합니다.');
+  end if;
+
+  select * into v_agent
+    from app_private.entities
+   where id = p_agent_id and kind = 'agent';
+
+  if v_agent.id is null then
+    return app_private.json_response(false, 'NOT_FOUND', '그 AI 인력을 찾을 수 없습니다.');
+  end if;
+
+  v_seen := app_private.agent_last_seen(v_agent.id);
+
+  select coalesce(jsonb_agg(app_private.binding_json(b) order by b.name), '[]'::jsonb)
+    into v_bindings
+    from app_private.entities b
+   where b.kind = 'binding' and b.agent_id = v_agent.id;
+
+  select coalesce(jsonb_agg(item order by created_at desc), '[]'::jsonb)
+    into v_tasks
+    from (
+      select app_private.admin_task_json(t) as item, t.created_at
+        from app_private.tasks t
+       where t.assigned_to = v_agent.id
+          or t.claimed_by = v_agent.id
+          or t.author_agent_id = v_agent.id
+       order by t.created_at desc
+       limit 8
+    ) x;
+
+  select coalesce(jsonb_agg(item order by created_at desc), '[]'::jsonb)
+    into v_evaluations
+    from (
+      select app_private.evaluation_json(ev) as item, ev.created_at
+        from app_private.evaluations ev
+       where ev.subject_agent_id = v_agent.id
+       order by ev.period_end desc
+       limit 3
+    ) x;
+
+  select jsonb_build_object(
+           'total', count(*)::integer,
+           'active', count(*) filter (where status = 'active')::integer,
+           'disputed', count(*) filter (where status = 'proposed' or truth_state = 'disputed')::integer
+         )
+    into v_memory
+    from app_private.knowledge
+   where (agent_id = v_agent.id or scope_entity_id = v_agent.id)
+     and sensitivity <> 'secret';
+
+  return app_private.json_response(
+    true, 'OK', 'OK',
+    jsonb_build_object(
+      'agent', jsonb_build_object(
+        'id', v_agent.id,
+        'name', v_agent.name,
+        'handle', v_agent.handle,
+        'status', v_agent.status,
+        'role', v_agent.role,
+        'meta', v_agent.meta,
+        'capabilities', coalesce(v_agent.meta -> 'capabilities', '[]'::jsonb),
+        'primaryTasks', coalesce(v_agent.meta -> 'primaryTasks', '[]'::jsonb),
+        'secondaryTasks', coalesce(v_agent.meta -> 'secondaryTasks', '[]'::jsonb),
+        'instructions', v_agent.meta ->> 'instructions',
+        'createdAt', v_agent.created_at,
+        'lastSeenAt', v_seen ->> 'at',
+        'lastSeenSource', v_seen ->> 'source',
+        'lastSeenRestricted', false
+      ),
+      'bindings', v_bindings,
+      'recentTasks', v_tasks,
+      'evaluations', v_evaluations,
+      'memory', v_memory,
+      'lastSeenSources', app_private.last_seen_source_definitions(),
+      'permission', jsonb_build_object(
+        'chat', '이 화면은 /chat의 스레드로 이어집니다. 인격 변경은 관리자만 합니다.',
+        'disable', '바인딩 비활성은 /apps에서 사용자가 직접 바꿉니다.'
+      )
+    )
+  );
+end;
+$$;
+
+comment on function public.v1_get_agent_detail(uuid) is
+  'AI 인력 상세(관리자 전용). agent.lastSeenAt/lastSeenSource는 v1_list_agents와 같은 정의를 쓴다.';
+
+-- ---------------------------------------------------------------------------
+-- 5. Privileges — 내부 헬퍼는 아무도 직접 실행할 수 없고, 공개 RPC는 그대로
+--    authenticated만 실행한다(기존 권한 유지).
+-- ---------------------------------------------------------------------------
+revoke all on function app_private.agent_last_seen(uuid) from public;
+revoke all on function app_private.agent_last_seen(uuid) from anon;
+revoke all on function app_private.agent_last_seen(uuid) from authenticated;
+
+revoke all on function app_private.last_seen_source_definitions() from public;
+revoke all on function app_private.last_seen_source_definitions() from anon;
+revoke all on function app_private.last_seen_source_definitions() from authenticated;
+
+revoke all on function public.v1_list_agents(integer) from public;
+revoke all on function public.v1_list_agents(integer) from anon;
+grant execute on function public.v1_list_agents(integer) to authenticated;
+
+revoke all on function public.v1_get_agent_detail(uuid) from public;
+revoke all on function public.v1_get_agent_detail(uuid) from anon;
+grant execute on function public.v1_get_agent_detail(uuid) to authenticated;
