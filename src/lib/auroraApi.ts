@@ -745,11 +745,22 @@ export interface AgentSummary {
   handle: string | null
   kind: string
   status: string
+  /**
+   * 마지막으로 관측된 접속 시각(ISO-8601, 없으면 null). 서버 정의:
+   * max(하트비트, 실행자 감사 이벤트, 바인딩 마지막 접촉) — 실제 외부 앱 내부
+   * 실행은 관측할 수 없으므로 '지금 접속 중'이라는 뜻이 아니다.
+   * 관리자가 아닌 역할에는 값이 없고 lastSeenRestricted=true가 온다.
+   */
+  lastSeenAt?: string | null
+  lastSeenSource?: 'heartbeat' | 'event' | 'login' | (string & {}) | null
+  lastSeenRestricted?: boolean
 }
 
 export interface AgentListData {
   agents: AgentSummary[]
   count: number
+  /** lastSeenSource 값의 의미(서버가 내려 주는 정의). */
+  lastSeenSources?: Record<string, string>
 }
 
 export interface AppRegistrationInput {
@@ -2025,11 +2036,16 @@ export interface AgentDetailData {
     secondaryTasks: string[]
     instructions: string | null
     createdAt: string
+    /** v1_list_agents와 같은 정의의 최근 접속 시각·출처(관리자 전용). */
+    lastSeenAt?: string | null
+    lastSeenSource?: 'heartbeat' | 'event' | 'login' | (string & {}) | null
+    lastSeenRestricted?: boolean
   }
   bindings: BindingSummary[]
   recentTasks: AdminTaskItem[]
   evaluations: EvaluationSummary[]
   memory: { total: number; active: number; disputed: number }
+  lastSeenSources?: Record<string, string>
   permission: Record<string, string>
 }
 

@@ -1,4 +1,4 @@
--- A12: 웹 자유 입력(PLAN) 업무를 총괄 이명박(lmb)에게 고정 배정 (§7.1, D-068)
+-- A12: 웹 자유 입력(PLAN) 업무를 총괄 이명박(lmb)에게 고정 배정 (§7.1, D-069)
 --
 -- 요구사항(EXECUTE 2ae4ea71):
 --   * v1_submit_user_input 이 만드는 PLAN 업무는 항상 lmb(kind='agent',
