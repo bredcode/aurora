@@ -70,8 +70,10 @@ export function DevelopmentPage() {
               <Badge tone="badge--ok">연결됨</Badge>
             </div>
             <p className="card-text">
-              <span className="code-inline">bredcode/aurora</span> (Private). 브랜치 <code>feat/p6-admin-ui</code>에서
-              PR #7을 올립니다. PR 본문에는 단계·테스트·미구현 항목을 채웁니다.
+              <span className="code-inline">bredcode/aurora</span> (Private). 모든 변경은 <code>feat/</code>·{' '}
+              <code>fix/</code> 브랜치와 PR로 들어가고, PR마다 CI가 lint · typecheck · test · build · 실제 Chromium
+              스모크를 실행합니다. 검증 상태(PR·CI·배포·원복 기록)는 아래 게이트 표에 남으며 GitHub Actions가
+              원본입니다.
             </p>
             <p className="card-meta">머지·배포·운영 DB 적용은 사용자 판단입니다. 이 화면은 그 결정을 대신하지 않습니다.</p>
           </article>

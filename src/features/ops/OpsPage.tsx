@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
-import { auroraApi } from '../../lib/auroraApi'
+import { auroraApi, type BindingSummary } from '../../lib/auroraApi'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
-import { formatTime } from '../agent/agentLabels'
+import { availabilityLabel, formatTime, lifecycleLabel } from '../agent/agentLabels'
 import {
   bandBadge,
   bandLabel,
@@ -38,6 +38,13 @@ export function OpsPage() {
   const summary = useEnvelope(operator.client, 'ops', () => auroraApi.getOpsSummary(operator.client!), {
     enabled: operator.isAdmin,
   })
+
+  const bindings = useEnvelope(
+    operator.client,
+    'ops-bindings',
+    () => auroraApi.listBindings(operator.client!, { limit: 100 }),
+    { enabled: operator.isAdmin },
+  )
 
   const data = summary.data
 
@@ -95,6 +102,67 @@ export function OpsPage() {
                 hint="최근 7일 가용 관측"
               />
             </div>
+
+            <section className="card" aria-labelledby="ops-verification-title">
+              <div className="card-head">
+                <h2 id="ops-verification-title" className="card-title">
+                  연결 검증 상태
+                </h2>
+                <Badge tone="badge--muted">{bindings.data?.count ?? 0}개 바인딩</Badge>
+              </div>
+              <p className="card-text">
+                단계는 서버가 저장한 값만으로 계산합니다. 외부 앱 안에서의 로그인과 업무 수행은 서버가 볼 수
+                없으므로, 확인되지 않은 단계를 “로그인 확인”·“수행 확인”으로 올리지 않습니다.
+              </p>
+              {bindings.error ? (
+                <p className="notice notice--warn" role="alert">
+                  <strong>{bindings.error.code}</strong> · {bindings.error.message}
+                </p>
+              ) : null}
+              {bindings.data && bindings.data.bindings.length === 0 ? (
+                <Empty>등록된 실행 바인딩이 없습니다. /apps에서 앱·계정·바인딩을 등록한 뒤 이 표가 채워집니다.</Empty>
+              ) : null}
+              {bindings.data && bindings.data.bindings.length > 0 ? (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th scope="col">인력 · 앱</th>
+                        <th scope="col">생애주기</th>
+                        <th scope="col">검증 단계</th>
+                        <th scope="col">마지막 관측</th>
+                        <th scope="col">근거</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bindings.data.bindings.map((binding) => {
+                        const stage = verificationStage(binding)
+                        return (
+                          <tr key={binding.id}>
+                            <td>
+                              {binding.agentName ?? '인력 미지정'}
+                              <span className="muted"> · {binding.appName ?? '앱 미등록'}{binding.accountLabel ? ` (${binding.accountLabel})` : ''}</span>
+                            </td>
+                            <td>{lifecycleLabel(binding.lifecycle)}</td>
+                            <td>
+                              <Badge tone={stage.tone}>{stage.label}</Badge>
+                            </td>
+                            <td>{formatTime(binding.lastContactAt ?? binding.availabilityObservedAt)}</td>
+                            <td className="muted">{stage.note}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+              <PermissionNote>
+                “로그인 확인”과 “업무 수행 확인”은 이 표에서 만들지 않습니다. 관리자가 부른 가용성 관측도 접속
+                시각을 갱신하므로 실행자 로그인 증거가 아니고, 실제 수행 여부는 업무 상태·제출된 보고서·감사
+                이벤트에만 남습니다. 그 단계는 /tasks·/reports와 이 화면의 이벤트 지표로 확인합니다. 레거시 이관
+                단계는 /migration에 있습니다.
+              </PermissionNote>
+            </section>
 
             <div className="grid grid-2">
               <article className="card">
@@ -233,4 +301,68 @@ export function OpsPage() {
       </AdminGate>
     </>
   )
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The verification stage of one binding, from stored values only.
+ *
+ * “로그인 확인” and “업무 수행 확인” are deliberately absent: an administrator
+ * calling `v1_observe_binding_availability` also stamps `last_contact_at`, so the
+ * timestamp is not executor-authenticated evidence. Showing a green login for it
+ * would claim a connection nobody checked (AGENTS.md §3, Codex review on PR #34).
+ * The row says what was observed instead, and the note under the table says which
+ * stages this screen cannot produce.
+ */
+function verificationStage(binding: BindingSummary): { label: string; tone: string; note: string } {
+  if (binding.userDisabled) {
+    return { label: '사용자 중지', tone: 'badge--muted', note: '관리자가 중지한 바인딩입니다. 자동으로 다시 켜지 않습니다.' }
+  }
+  if (binding.lifecycle === 'eos' || binding.lifecycle === 'disabled') {
+    return { label: '종료·비활성', tone: 'badge--muted', note: '종료된 연결입니다. 신규 선점 대상이 아닙니다.' }
+  }
+  if (!binding.appName && !binding.accountLabel) {
+    return { label: '초기 설정 필요', tone: 'badge--muted', note: '앱·계정 label이 등록되지 않았습니다.' }
+  }
+  if (binding.lifecycle === 'candidate' || binding.lifecycle === 'probation') {
+    return {
+      label: '설정 완료 · 검증 대기',
+      tone: 'badge--wait',
+      note: `${lifecycleLabel(binding.lifecycle)} 단계입니다. 실제 실행 증거는 아직 없습니다.`,
+    }
+  }
+  if (binding.availability === 'connection_error_confirmed') {
+    return {
+      label: '확인 필요',
+      tone: 'badge--warn',
+      note: '연결 오류가 보고되었습니다. 관측 주체가 실행자인지 관리자인지는 이 표에 없습니다.',
+    }
+  }
+  if (binding.availability === 'quota_exhausted_confirmed') {
+    return { label: '확인 필요', tone: 'badge--warn', note: '확인된 한도 소진 기록이 있어 신규 배정이 막힐 수 있습니다.' }
+  }
+  if (binding.lastContactAt) {
+    const age = Date.now() - new Date(binding.lastContactAt).getTime()
+    if (Number.isFinite(age) && age <= DAY_MS) {
+      return {
+        label: '가용 관측 · 접속 시각 기록',
+        tone: 'badge--wait',
+        note: '마지막 접속 시각이 24시간 안에 갱신되었습니다. 관리자 관측 호출도 이 값을 갱신하므로 로그인 확인은 아닙니다.',
+      }
+    }
+    return {
+      label: '확인 필요',
+      tone: 'badge--warn',
+      note: '마지막 접속 시각이 24시간을 넘었습니다. 지금 가용한지는 미확인입니다.',
+    }
+  }
+  if (binding.availabilityObservedAt) {
+    return {
+      label: '가용 관측',
+      tone: 'badge--wait',
+      note: `가용성 ${availabilityLabel(binding.availability)} 관측만 있고 접속 시각 기록은 없습니다.`,
+    }
+  }
+  return { label: '상태 미확인', tone: 'badge--muted', note: '접속·가용 관측 기록이 없습니다. 0으로 채우지 않습니다.' }
 }

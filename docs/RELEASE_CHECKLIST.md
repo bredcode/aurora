@@ -93,6 +93,9 @@
 
 - [x] §12.1 15개 라우트(`/home`·`/chat`·`/workspaces`·`/agents`·`/apps`·`/tasks`·`/goals`·`/collaboration`·`/reports`·`/memory`·`/approvals`·`/notifications`·`/ops`·`/development`·`/settings`)와 `/agent`·`/planning`·`/learning` 유지
 - [x] PC 사이드바·모바일 드로어/하단 내비, 라이트/다크/시스템 테마, 메뉴 즐겨찾기, 메뉴 검색, 페이지네이션, 빈/오류/로딩 상태
+- [x] 홈 행동 우선 순서와 숨길 수 없는 긴급 배너·업무 상태 요약, 휴대폰 채팅 단일 페인·고정 작성창·스레드별 초안 격리, 업무 상태 칩·접이식 고급 필터, 승인 검토표·큰 결정 버튼·충돌 새로고침, /ops 연결 검증 상태 — UNIT `uiPages.test.tsx` 10건(D-064)
+- [ ] 실제 Chromium 가로 넘침 320~1920px — `npm run test:e2e`가 CI에서 검사(로컬 러너 NSS 미설치로 미실행)
+- [ ] 실제 기기(Android/iOS) 화면·키보드 확인 — 운영 DB·세션 필요
 - [x] 모든 버튼 onClick/submit 소스 검사(미동작 버튼 0) — `tests/unit/preferences.test.ts`
 - [x] 알림 fingerprint 중복 억제·쿨다운·확인/닫기/미루기·감사 이벤트, 방해 금지 22–07, 채널 미연결 표시 (T27)
 - [x] §10.3 관제 지표·장애·DB 밴드·관측 한계, 분모 없는 비율 null
@@ -171,7 +174,7 @@
 - [x] T20 암호화 backup→격리 복원 — INTEGRATION + 로컬 CLI. 실데이터 복원은 미실시
 - [ ] T21 실제 앱 예약→로그인→claim→submit
 - [ ] T22 저성능 앱 텍스트 폼·연속 처리
-- [ ] T23 UI 전체 메뉴·모바일·빈/오류
+- [ ] T23 UI 전체 메뉴·모바일·빈/오류 — UNIT(MOCK) `uiPages`·`adminPages`·`adminShell` 통과, 실제 기기·가로 넘침은 CI/기기 확인 전
 - [ ] T24 긴급 정지·권한 회수
 - [x] T25 코드 변경·PR·CI·원복 — PR·CI·게이트 기록 INTEGRATION·UNIT. 실제 배포·원복 실행은 미실시
 - [x] T26 기존 업무 전환 — P8 INTEGRATION 25건·UNIT 16건·CLI. 실제 event-entries 전환은 미실시

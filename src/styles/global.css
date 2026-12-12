@@ -1366,6 +1366,370 @@ a {
   gap: var(--space-2);
 }
 
+/* ---------- Page blocks (UI-Pages, D-064) ----------
+   Shared shapes for the four daily screens and the remaining menus: a priority
+   banner, a status summary, filter chips that scroll sideways, a person row with
+   an initials avatar, review details and a composer that stays above the phone
+   keyboard. Colours come from the Aurora Mist/Night tokens only. */
+
+/* A grid child that cannot shrink is what pushed a 320px screen sideways:
+   a long title, payload hash or URL took the column minimum with it. */
+.grid > *,
+.split > *,
+.stat-row > *,
+.task-cards > *,
+.chip-scroller > *,
+.list-row > *,
+.person-row > * {
+  min-width: 0;
+}
+
+.card,
+.page-title,
+.card-title,
+.thread-title,
+.timeline-text {
+  overflow-wrap: anywhere;
+}
+
+.alert-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--line));
+  border-left: 4px solid var(--danger);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--danger-bg) 70%, var(--bg-elevated));
+}
+
+.alert-banner--clear {
+  border-color: color-mix(in srgb, var(--ok) 30%, var(--line));
+  border-left-color: var(--ok);
+  background: color-mix(in srgb, var(--ok-bg) 70%, var(--bg-elevated));
+}
+
+.alert-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.alert-banner-title {
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.alert-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.alert-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  padding: 6px 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--danger) 18%, var(--line));
+  font-size: 0.92rem;
+}
+
+.alert-item:last-child {
+  border-bottom: none;
+}
+
+.alert-item strong {
+  font-weight: 650;
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.section-title {
+  font-size: 1.14rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.chip-scroller {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding: 2px 2px var(--space-2);
+  margin: 0 -2px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.filter-chip {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-elevated);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.filter-chip:hover {
+  background: var(--bg-subtle);
+  color: var(--ink);
+}
+
+.filter-chip--on {
+  background: color-mix(in srgb, var(--aurora-violet) 14%, transparent);
+  border-color: color-mix(in srgb, var(--aurora-violet) 45%, transparent);
+  color: var(--violet-ink);
+}
+
+.filter-chip-count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: inherit;
+  background: color-mix(in srgb, var(--bg-elevated) 70%, transparent);
+  border-radius: var(--radius-pill);
+  padding: 0 6px;
+}
+
+.filter-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-3);
+}
+
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.person-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.person-name {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.person-meta {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  background-image: linear-gradient(
+    140deg,
+    hsl(var(--avatar-hue, 250) 68% 62%),
+    hsl(calc(var(--avatar-hue, 250) + 42) 74% 50%)
+  );
+  border: 1px solid color-mix(in srgb, #000000 10%, transparent);
+}
+
+.avatar--md {
+  width: 38px;
+  height: 38px;
+  font-size: 0.82rem;
+}
+
+.avatar--sm {
+  width: 30px;
+  height: 30px;
+  font-size: 0.72rem;
+}
+
+.detail-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  gap: 2px;
+}
+
+.detail-row {
+  display: grid;
+  grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 0.88rem;
+}
+
+.detail-row:last-child {
+  border-bottom: none;
+}
+
+.detail-row dt {
+  color: var(--ink-muted);
+}
+
+.detail-row dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.detail-row dd.is-missing {
+  color: var(--ink-muted);
+}
+
+.chat-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.chat-back {
+  display: none;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.composer-mode {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  align-self: flex-start;
+}
+
+.composer-mode button {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.composer-mode button[aria-pressed='true'] {
+  background: var(--bg-elevated);
+  border-color: var(--line-strong);
+  color: var(--violet-ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.composer-hint {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.approval-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: var(--space-2);
+}
+
+.btn--action {
+  min-height: 48px;
+  font-size: 1rem;
+  padding: 12px 18px;
+}
+
+.btn--danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
+  background: var(--bg-elevated);
+}
+
+.stat--accent {
+  background: color-mix(in srgb, var(--nebula-blue) 10%, var(--bg-subtle));
+  border-color: color-mix(in srgb, var(--nebula-blue) 30%, var(--line));
+}
+
+/* A task card carries its server status on the edge, so a column of cards can be
+   scanned by colour and not only by reading each badge. */
+.task-card {
+  border-left-width: 3px;
+  border-left-color: var(--line-strong);
+}
+
+.task-card--done {
+  border-left-color: var(--ok);
+}
+
+.task-card--failed,
+.task-card--blocked {
+  border-left-color: var(--danger);
+}
+
+.task-card--claimed,
+.task-card--submitted {
+  border-left-color: var(--nebula-blue);
+}
+
+.task-card--waiting_approval {
+  border-left-color: var(--aurora-violet);
+}
+
+.task-card--cancelled {
+  border-left-color: var(--line);
+}
+
+.approval-card {
+  border-left: 3px solid var(--aurora-violet);
+}
+
+.approval-card--expired {
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-bg) 40%, var(--bg-elevated));
+}
+
+.subtle-note {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
 /* ---------- The one phone breakpoint ---------- */
 @media (max-width: 900px) {
   .app-shell,
@@ -1509,11 +1873,63 @@ a {
     min-height: var(--tap);
   }
 
-  .split {
+  .split,
+  .chat-layout {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .thread-list {
     max-height: 320px;
+  }
+
+  /* Filter chips are thumb targets before they are decoration. */
+  .filter-chip {
+    min-height: var(--tap);
+    padding-inline: 16px;
+  }
+
+  .composer-mode button {
+    min-height: 38px;
+    padding-inline: 14px;
+  }
+
+  /* A phone shows one conversation pane at a time: the list, or the thread. */
+  .chat-layout[data-mobile-view='list'] .chat-pane--detail,
+  .chat-layout[data-mobile-view='detail'] .chat-pane--list {
+    display: none;
+  }
+
+  .chat-back {
+    display: inline-flex;
+  }
+
+  /* The composer follows the thread and sits above the bottom tabs and the
+     home indicator, so a keyboard that opens over the page cannot hide it. */
+  .composer-bar {
+    position: sticky;
+    bottom: calc(var(--bottom-nav-height) + var(--safe-bottom) + var(--space-2));
+    z-index: 6;
+    background: var(--glass-bg-strong);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-md);
+    padding: var(--space-3);
+    margin-top: auto;
+  }
+
+  .btn--action {
+    min-height: 56px;
+    font-size: 1.02rem;
+  }
+
+  .alert-banner {
+    padding: var(--space-4);
+  }
+
+  .detail-row {
+    grid-template-columns: minmax(76px, 32%) minmax(0, 1fr);
+    gap: var(--space-2);
   }
 }

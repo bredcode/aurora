@@ -396,7 +396,7 @@ export function LearningPage() {
   return (
     <>
       <section className="page-head" aria-labelledby="learning-title">
-        <p className="page-eyebrow">조직 학습 · 성과 평가 · /learning</p>
+        <p className="page-eyebrow">도구 · 학습·평가</p>
         <h1 id="learning-title" className="page-title">
           바꿔도 되는가, 되돌릴 수 있는가
         </h1>

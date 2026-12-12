@@ -9,6 +9,7 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  DetailList,
   Empty,
   Loading,
   PageHeader,
@@ -28,6 +29,7 @@ export function ApprovalsPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [errorCode, setErrorCode] = useState<string | null>(null)
   const [notes, setNotes] = useState<Record<string, string>>({})
 
   const approvals = useEnvelope(
@@ -45,9 +47,13 @@ export function ApprovalsPage() {
   )
 
   const decide = async (approval: ApprovalSummary, decision: 'approve' | 'reject') => {
+    // One decision at a time: a second tap while the first request is in flight
+    // would send two decisions for one payload hash.
+    if (busy) return
     setBusy(approval.id)
     setNotice(null)
     setError(null)
+    setErrorCode(null)
     try {
       const answer = await auroraApi.decideApproval(operator.client!, {
         taskId: approval.id,
@@ -57,12 +63,17 @@ export function ApprovalsPage() {
         requestId: newRequestId(),
       })
       if (answer.ok) {
+        // Success is shown only after the server answered (§12.1, T06).
         setNotice(answer.message || '결정을 반영했습니다.')
         approvals.reload()
         audit.reload()
       } else {
         setError(answer.message)
+        setErrorCode(answer.code)
       }
+    } catch {
+      setError('결정을 보내지 못했습니다. 연결을 확인하고 최신 상태를 새로고침하세요.')
+      setErrorCode('NETWORK_ERROR')
     } finally {
       setBusy(null)
     }
@@ -98,7 +109,16 @@ export function ApprovalsPage() {
         ) : null}
         {error ? (
           <div className="notice notice--warn" role="alert">
-            {error}
+            {errorCode ? <strong>{errorCode}</strong> : null} {error}
+            <div className="btn-row" style={{ marginTop: 'var(--space-2)' }}>
+              <button type="button" className="btn" onClick={() => approvals.reload()} disabled={approvals.loading}>
+                {approvals.loading ? '새로고침 중…' : '최신 상태 새로고침'}
+              </button>
+            </div>
+            <p className="subtle-note">
+              만료·버전 충돌이면 이 화면의 내용이 이미 낡았습니다. 새로고침하면 서버의 현재 상태와 해시를 다시
+              읽습니다. 그래도 결정이 거절되면 서버 정책이 거절한 것이므로 여기서 반복하지 마세요.
+            </p>
           </div>
         ) : null}
         {approvals.loading && !approvals.data ? <Loading /> : null}
@@ -118,8 +138,11 @@ export function ApprovalsPage() {
             const expired = approval.approvalExpiresAt
               ? new Date(approval.approvalExpiresAt).getTime() < Date.now()
               : false
+            const target = payloadText(approval.payload, ['target', 'target_url', 'url', 'recipient', 'account', 'accountLabel'])
+            const cost = payloadText(approval.payload, ['cost', 'costKrw', 'amount', 'price', 'fee'])
+            const privacy = payloadText(approval.payload, ['pii', 'personalData', 'personal_data', 'sensitivity'])
             return (
-              <article className="card" key={approval.id}>
+              <article className={`card approval-card${expired ? ' approval-card--expired' : ''}`} key={approval.id}>
                 <div className="card-head">
                   <div>
                     <h2 className="card-title">{approval.title}</h2>
@@ -132,16 +155,63 @@ export function ApprovalsPage() {
                     {expired ? '만료됨' : '대기'}
                   </Badge>
                 </div>
-                {approval.objective ? <p className="card-text">{approval.objective}</p> : null}
-                <p className="card-text">
-                  최근 요약: {approval.latestSummary ?? '제출된 요약이 없습니다.'}
-                </p>
+                <p className="card-text">최근 요약: {approval.latestSummary ?? '제출된 요약이 없습니다.'}</p>
+
+                <h3 className="card-title">무엇을 승인하는지</h3>
+                <DetailList
+                  items={[
+                    {
+                      label: '목적',
+                      value: approval.objective ?? approval.latestSummary ?? '목적 문구가 서버 응답에 없습니다',
+                    },
+                    {
+                      label: '대상',
+                      value: target ?? 'payload에 대상 필드 없음 — 원본 payload 확인',
+                      tone: target ? undefined : 'is-missing',
+                    },
+                    {
+                      label: '실행 내용',
+                      value: approval.approvalPayloadHash ?? 'payload 해시 없음 — 서버가 해시를 주지 않았습니다',
+                      tone: approval.approvalPayloadHash ? undefined : 'is-missing',
+                    },
+                    {
+                      label: '비용',
+                      value: cost ?? '비용 정보 없음 — 0원 확인 아님',
+                      tone: cost ? undefined : 'is-missing',
+                    },
+                    {
+                      label: '개인정보',
+                      value: privacy ?? 'payload에 개인정보 범위가 적혀 있지 않음 — 원본 확인',
+                      tone: privacy ? undefined : 'is-missing',
+                    },
+                    {
+                      label: '위험·검증',
+                      value: `${approval.risk ?? '위험도 미지정'} · ${verificationLevelLabel(approval.verificationLevel)}`,
+                    },
+                    {
+                      label: '유효기간',
+                      value: `요청 ${formatTime(approval.approvalRequestedAt)} · 만료 ${formatTime(approval.approvalExpiresAt)}`,
+                    },
+                    {
+                      label: '효과 키',
+                      value: approval.effectKey ?? '없음 — 외부 효과 키가 기록되지 않았습니다',
+                      tone: approval.effectKey ? undefined : 'is-missing',
+                    },
+                    {
+                      label: '원복',
+                      value: '이미 외부에서 실행된 행동은 승인 취소로 자동 원복되지 않습니다',
+                      tone: 'is-missing',
+                    },
+                  ]}
+                />
+
                 <div className="chips">
-                  <span className="chip">요청 {formatTime(approval.approvalRequestedAt)}</span>
-                  <span className="chip">만료 {formatTime(approval.approvalExpiresAt)}</span>
-                  <span className="chip">payload {approval.approvalPayloadHash ?? '해시 없음'}</span>
                   <span className="chip">버전 {approval.version}</span>
+                  <span className={`chip ${expired ? 'chip--warn' : ''}`}>
+                    {expired ? '만료 시각이 지났습니다' : '유효한 승인 요청'}
+                  </span>
                 </div>
+
                 <details className="details">
                   <summary>원본 payload (앞부분)</summary>
                   <pre className="pre-block">{JSON.stringify(approval.payload, null, 2).slice(0, 1500)}</pre>
@@ -157,10 +227,10 @@ export function ApprovalsPage() {
                     onChange={(event) => setNotes({ ...notes, [approval.id]: event.target.value })}
                   />
                 </div>
-                <div className="btn-row">
+                <div className="approval-actions">
                   <button
                     type="button"
-                    className="btn btn--primary"
+                    className="btn btn--primary btn--action"
                     onClick={() => void decide(approval, 'approve')}
                     disabled={busy !== null || expired}
                   >
@@ -168,16 +238,23 @@ export function ApprovalsPage() {
                   </button>
                   <button
                     type="button"
-                    className="btn"
+                    className="btn btn--danger btn--action"
                     onClick={() => void decide(approval, 'reject')}
                     disabled={busy !== null || expired}
                   >
                     반려
                   </button>
-                  {expired ? (
-                    <span className="muted">만료된 승인은 서버가 거절합니다. 업무를 다시 열어 승인을 요청하세요.</span>
-                  ) : null}
                 </div>
+                {expired ? (
+                  <p className="subtle-note">
+                    만료된 승인은 서버가 거절합니다. 업무를 다시 열어 승인을 요청한 뒤 새 해시로 결정하세요.
+                  </p>
+                ) : (
+                  <p className="subtle-note">
+                    결정은 위 해시에 묶입니다. payload·대상·권한이 바뀌면 서버가 거절하므로 이 화면을 믿지 말고
+                    새로고침해 확인하세요.
+                  </p>
+                )}
                 <div className="btn-row">
                   <Badge tone={taskStatusBadge(approval.status)}>{approval.status}</Badge>
                   <Link className="link-button" to={`/tasks?query=${encodeURIComponent(approval.title)}`}>
@@ -230,4 +307,19 @@ export function ApprovalsPage() {
       </AdminGate>
     </>
   )
+}
+
+/**
+ * Reads a scalar out of the approval payload by trying a few documented key
+ * names. Anything missing returns null so the screen can say the field is not
+ * there instead of filling it with a comforting default.
+ */
+function payloadText(payload: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = payload[key]
+    if (typeof value === 'string' && value.trim()) return value
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+    if (typeof value === 'boolean') return value ? '예' : '아니오'
+  }
+  return null
 }

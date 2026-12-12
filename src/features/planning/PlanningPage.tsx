@@ -305,7 +305,7 @@ export function PlanningPage() {
   return (
     <>
       <section className="page-head" aria-labelledby="planning-title">
-        <p className="page-eyebrow">AURORA · P4 기획·협업·검증</p>
+        <p className="page-eyebrow">도구 · 기획·검증</p>
         <h1 id="planning-title" className="page-title">
           자유 텍스트 하나로
           <br />

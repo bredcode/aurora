@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { auroraApi } from '../../lib/auroraApi'
 import { useOperator, useEnvelope } from '../../lib/useOperator'
@@ -9,7 +9,7 @@ import {
   formatPercent,
   taskStatusLabel,
 } from '../admin/labels'
-import { ApiFailure, Badge, Empty, Loading, Stat } from '../admin/ui'
+import { ApiFailure, Avatar, Badge, Empty, Loading, Stat } from '../admin/ui'
 import {
   loadPreferences,
   moveWidget,
@@ -29,12 +29,21 @@ const WIDGET_TITLES: Record<string, string> = {
 }
 
 /**
- * `/home` — the default screen (§12.1): briefing, important changes, failures and
- * approvals.
+ * `/home` — the default screen (§12.1).
  *
- * The briefing is the server's SQL aggregate. It is labelled as such: this
- * deployment has no summarising AI, so the screen never presents these numbers
- * as an AI-written summary (§12.3, T27).
+ * The order is the order in which a person actually has to act: what is broken
+ * or waiting for a decision, then today's numbers, then the shortcut to ask for
+ * something, then who is on the team and what was last observed, then the free
+ * plan and the system's own state.
+ *
+ * Two things sit outside the widget settings on purpose. The urgent banner
+ * (failures, approvals, critical alerts) cannot be hidden — a dashboard where the
+ * broken parts can be switched off is a dashboard that lies. The honesty section
+ * ("아직 안 되는 것") stays visible for the same reason.
+ *
+ * The briefing is the server's SQL aggregate and is labelled as such: this
+ * deployment has no summarising AI, so the screen never presents these numbers as
+ * an AI-written summary (§12.3, T27).
  */
 export function HomePage() {
   const env = resolvePublicEnv()
@@ -54,6 +63,18 @@ export function HomePage() {
     () => auroraApi.getOpsSummary(operator.client!),
     { enabled: operator.isAdmin },
   )
+  const agents = useEnvelope(
+    operator.client,
+    'home-agents',
+    () => auroraApi.listAgents(operator.client!, 12),
+    { enabled: operator.isAdmin },
+  )
+  const bindings = useEnvelope(
+    operator.client,
+    'home-bindings',
+    () => auroraApi.listBindings(operator.client!, { limit: 50 }),
+    { enabled: operator.isAdmin },
+  )
 
   const update = (next: typeof prefs) => {
     setPrefs(next)
@@ -63,30 +84,186 @@ export function HomePage() {
   const visible = useMemo(() => orderedVisibleWidgets(prefs), [prefs])
   const facts = briefing.data?.facts
   const observation = briefing.data?.observation
+  const queue = ops.data?.tasks.queue ?? null
+
+  // The urgent banner never depends on a widget being shown. It counts the SQL
+  // totals, not the preview rows: `facts.failures` is capped by the server, so
+  // using its length would report twenty failures as eight (Codex review on
+  // PR #34). A screen that failed to load says so instead of 0.
+  const failures = facts?.failures ?? []
+  const failureCount = facts?.counts.failures ?? 0
+  const approvalsWaiting = facts?.counts.approvalsWaiting ?? 0
+  const unreadCritical = facts?.counts.unreadCritical ?? 0
+  const urgentCount = failureCount + approvalsWaiting + unreadCritical
+  const urgentKnown = Boolean(facts)
+
+  const lastContactFor = (agentId: string) => {
+    const rows = (bindings.data?.bindings ?? []).filter((binding) => binding.agentId === agentId)
+    const times = rows
+      .map((binding) => binding.lastContactAt)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+    return times.length > 0 ? times[times.length - 1] : null
+  }
+
+  const cards: Record<string, ReactNode> = {
+    briefing: facts ? (
+      <article className="card" key="briefing">
+        <div className="card-head">
+          <h2 className="card-title">브리핑 · {briefing.data?.forDate}</h2>
+          <Badge tone="badge--wait">SQL 집계 · AI 요약 아님</Badge>
+        </div>
+        <p className="card-text">{observation?.note}</p>
+        <div className="stat-row">
+          <Stat label="완료" value={facts.counts.completed} hint="전일 00:00–24:00 KST" />
+          <Stat label="실패·차단" value={facts.counts.failures} />
+          <Stat label="새 보고서" value={facts.counts.newReports} />
+          <Stat label="기억 활성화" value={facts.counts.knowledgeActivated} />
+        </div>
+        <p className="card-meta">
+          마지막 이벤트: {formatTime(observation?.lastEventAt ?? null)} · 지연{' '}
+          {observation?.observationDelaySeconds === null || observation?.observationDelaySeconds === undefined
+            ? '알 수 없음'
+            : `${observation.observationDelaySeconds}초`}
+        </p>
+      </article>
+    ) : null,
+
+    approvals: facts ? (
+      <article className="card" key="approvals">
+        <div className="card-head">
+          <h2 className="card-title">승인 대기</h2>
+          <Badge tone={facts.counts.approvalsWaiting > 0 ? 'badge--warn' : 'badge--ok'}>
+            {facts.counts.approvalsWaiting}건
+          </Badge>
+        </div>
+        <p className="card-text">
+          긴급 알림 {facts.counts.unreadCritical}건 · 중요 알림 {facts.counts.unreadImportant}건이 미확인입니다.
+        </p>
+        <div className="btn-row">
+          <Link className="btn" to="/approvals">
+            승인 화면
+          </Link>
+          <Link className="btn btn--ghost" to="/notifications">
+            알림 확인
+          </Link>
+        </div>
+      </article>
+    ) : null,
+
+    changes: facts ? (
+      <article className="card" key="changes">
+        <div className="card-head">
+          <h2 className="card-title">중요한 변화</h2>
+          <Badge tone="badge--muted">전일</Badge>
+        </div>
+        <p className="card-text">
+          검증된 보고서 {facts.counts.verifiedReports}건 · 새 보고서 {facts.counts.newReports}건 · 기억 활성화{' '}
+          {facts.counts.knowledgeActivated}건.
+        </p>
+        <p className="card-meta">검증 수준과 출처는 보고서 화면에서 원문으로 확인합니다.</p>
+        <Link className="btn btn--ghost" to="/reports">
+          보고서 열기
+        </Link>
+      </article>
+    ) : null,
+
+    free: ops.data ? (
+      <article className="card" key="free">
+        <div className="card-head">
+          <h2 className="card-title">무료 자원</h2>
+          <Badge tone={bandBadge(ops.data.freeResources.db.band)}>{bandLabel(ops.data.freeResources.db.band)}</Badge>
+        </div>
+        <p className="card-text">
+          DB {formatPercent(ops.data.freeResources.db.percent)} · 한도{' '}
+          {ops.data.freeResources.db.limitBytes.toLocaleString('ko-KR')} bytes
+        </p>
+        <p className="card-meta">
+          {ops.data.freeResources.db.observed ? '서버가 측정한 크기입니다.' : '서버가 크기를 노출하지 않아 미관측입니다.'}{' '}
+          공급자 청구·egress는 {ops.data.freeResources.providerQuota.state === 'unconfirmed' ? '미확인' : '확인됨'}입니다.
+        </p>
+        <Link className="btn btn--ghost" to="/ops">
+          관제 열기
+        </Link>
+      </article>
+    ) : null,
+
+    failures: facts ? (
+      <article className="card" key="failures">
+        <div className="card-head">
+          <h2 className="card-title">실패·차단</h2>
+          <Badge tone={facts.counts.failures > 0 ? 'badge--warn' : 'badge--ok'}>
+            전일 {facts.counts.failures}건
+          </Badge>
+        </div>
+        {facts.counts.failures === 0 ? (
+          <Empty>전일 실패·차단으로 기록된 업무가 없습니다.</Empty>
+        ) : (
+          <ul className="list">
+            {facts.failures.map((task) => (
+              <li key={task.id} className="list-row">
+                <Link to={`/tasks?status=${task.status}`}>{task.title}</Link>
+                <span className="muted">
+                  {taskStatusLabel(task.status)} · {task.failureCode ?? '코드 없음'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {facts.failures.length < facts.counts.failures ? (
+          <p className="card-meta">
+            앞부분 {facts.failures.length}건만 표시합니다. 전체 {facts.counts.failures}건은 업무 화면에서 확인하세요.
+          </p>
+        ) : null}
+      </article>
+    ) : null,
+
+    today: facts ? (
+      <article className="card" key="today">
+        <div className="card-head">
+          <h2 className="card-title">오늘 계획</h2>
+          <Badge tone="badge--muted">{facts.todayPlan.length}건</Badge>
+        </div>
+        {facts.todayPlan.length === 0 ? (
+          <Empty>오늘 마감으로 잡힌 업무가 없습니다.</Empty>
+        ) : (
+          <ul className="list">
+            {facts.todayPlan.map((task) => (
+              <li key={task.id} className="list-row">
+                <span>{task.title}</span>
+                <span className="muted">
+                  {taskStatusLabel(task.status)} · {formatTime(task.dueAt ?? null)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    ) : null,
+  }
 
   return (
     <>
       <section className="page-head" aria-labelledby="home-title">
-        <p className="page-eyebrow">AURORA · P8 관리자 운영센터</p>
         <h1 id="home-title" className="page-title">
           오늘의 운영 상태
         </h1>
         <p className="page-lead">
-          브리핑은 서버가 실제 행으로 계산한 집계입니다. 요약 AI가 없으므로 AI가 쓴 요약으로 표시하지 않습니다.
-          승인·실패·무료 자원은 관측 시각과 함께 보여 주고, 확인하지 못한 값은 비워 둡니다.
+          지금 처리할 일, 오늘의 숫자, 인력과 마지막 관측, 무료 한도를 순서대로 봅니다. 숫자는 서버가 실제 행으로
+          계산한 집계이며, 요약 AI가 없으므로 AI가 쓴 요약으로 표시하지 않습니다.
         </p>
         <div className="btn-row">
-          <Link className="btn btn--primary" to="/tasks">
+          <Link className="btn btn--primary" to="/chat">
+            새 업무 요청
+          </Link>
+          <Link className="btn" to="/tasks">
             업무 대기열 열기
           </Link>
-          <Link className="btn" to="/notifications">
+          <Link className="btn btn--ghost" to="/notifications">
             알림 센터
           </Link>
-          <Link className="btn" to="/agent">
+          <Link className="btn btn--ghost" to="/agent">
             AI 워커 화면 열기
-          </Link>
-          <Link className="btn" to="/settings">
-            설정
           </Link>
         </div>
       </section>
@@ -113,139 +290,171 @@ export function HomePage() {
           <ApiFailure error={briefing.error ?? ops.error} />
           {briefing.loading && !facts ? <Loading label="브리핑 집계를 불러오는 중…" /> : null}
 
+          <section
+            className={`alert-banner${urgentCount === 0 && urgentKnown ? ' alert-banner--clear' : ''}`}
+            aria-labelledby="home-urgent-title"
+          >
+            <div className="alert-banner-head">
+              <div>
+                <p className="page-eyebrow">지금 확인할 것</p>
+                <h2 id="home-urgent-title" className="alert-banner-title">
+                  {!urgentKnown
+                    ? '브리핑을 불러오지 못해 긴급 항목을 셀 수 없습니다'
+                    : urgentCount === 0
+                      ? '지금 처리할 실패·승인이 없습니다'
+                      : `지금 처리할 ${urgentCount}건`}
+                </h2>
+              </div>
+              <div className="btn-row">
+                <Link className="btn" to="/approvals">
+                  승인 {approvalsKnownText(facts)}
+                </Link>
+                <Link className="btn btn--ghost" to="/tasks?status=failed">
+                  실패 업무
+                </Link>
+                <Link className="btn btn--ghost" to="/notifications">
+                  긴급 알림
+                </Link>
+              </div>
+            </div>
+            {urgentKnown ? (
+              urgentCount === 0 ? (
+                <p className="card-text">
+                  전일 실패·차단 0건 · 승인 대기 0건 · 미확인 긴급 알림 0건입니다. 이 배너는 위젯 설정으로 숨길 수
+                  없습니다.
+                </p>
+              ) : (
+                <ul className="alert-list">
+                  {failureCount > 0 ? (
+                    <li className="alert-item">
+                      <strong>전일 실패·차단 {failureCount}건</strong>
+                      <span>
+                        {failureCodeSummary(failures)}
+                        {failures.length < failureCount ? ` · 표본 ${failures.length}건` : ''}
+                      </span>
+                    </li>
+                  ) : null}
+                  {approvalsWaiting > 0 ? (
+                    <li className="alert-item">
+                      <strong>승인 대기 {approvalsWaiting}건</strong>
+                      <span>payload 해시·만료·대상을 확인한 뒤 승인하거나 반려합니다.</span>
+                    </li>
+                  ) : null}
+                  {unreadCritical > 0 ? (
+                    <li className="alert-item">
+                      <strong>미확인 긴급 알림 {unreadCritical}건</strong>
+                      <span>방해 금지 시간에도 긴급 알림은 숨기지 않습니다.</span>
+                    </li>
+                  ) : null}
+                </ul>
+              )
+            ) : (
+              <p className="card-text">브리핑 RPC가 답하지 않아 0건이라고 말하지 않습니다. 위 오류 코드를 확인하세요.</p>
+            )}
+            <p className="subtle-note">
+              실패·승인·긴급 알림은 위젯 숨김과 무관하게 항상 표시됩니다. 숨길 수 있는 것은 아래 숫자 카드뿐입니다.
+            </p>
+          </section>
+
+          <section className="card" aria-labelledby="home-status-title">
+            <div className="card-head">
+              <h2 id="home-status-title" className="card-title">
+                업무 상태 요약
+              </h2>
+              <Badge tone="badge--muted">관제 집계 {ops.data ? formatTime(ops.data.observedAt) : '미관측'}</Badge>
+            </div>
+            <div className="stat-row">
+              <Stat
+                label="진행 중"
+                value={queue ? queue.claimed + queue.submitted : '—'}
+                hint={queue ? `실행 중 ${queue.claimed} · 제출됨 ${queue.submitted}` : '관제 집계를 불러오지 못했습니다'}
+                tone="stat--accent"
+              />
+              <Stat
+                label="대기"
+                value={queue ? queue.open + queue.waitingDependency + queue.waitingApproval : '—'}
+                hint={
+                  queue
+                    ? `준비 ${queue.open} · 선행 ${queue.waitingDependency} · 승인 ${queue.waitingApproval}`
+                    : '관제 집계를 불러오지 못했습니다'
+                }
+              />
+              <Stat
+                label="완료 (7일)"
+                value={ops.data ? ops.data.completion.done7d : '—'}
+                hint={ops.data ? ops.data.completion.note : '관제 집계를 불러오지 못했습니다'}
+              />
+              <Stat
+                label="실패 (7일)"
+                value={ops.data ? ops.data.completion.failed7d : '—'}
+                hint={ops.data ? `재시도 ${ops.data.retries.retryCount7d}회` : '관제 집계를 불러오지 못했습니다'}
+              />
+            </div>
+            <div className="btn-row">
+              <Link className="btn" to="/tasks?status=claimed">
+                진행 중 업무
+              </Link>
+              <Link className="btn btn--ghost" to="/tasks?ready=1">
+                지금 가져갈 수 있는 업무
+              </Link>
+              <Link className="btn btn--ghost" to="/ops">
+                관제 지표
+              </Link>
+            </div>
+          </section>
+
           <div className="grid">
-            {visible.includes('briefing') && facts ? (
-              <article className="card">
-                <div className="card-head">
-                  <h2 className="card-title">브리핑 · {briefing.data?.forDate}</h2>
-                  <Badge tone="badge--wait">SQL 집계 · AI 요약 아님</Badge>
-                </div>
-                <p className="card-text">{observation?.note}</p>
-                <div className="stat-row">
-                  <Stat label="완료" value={facts.counts.completed} hint="전일 00:00–24:00 KST" />
-                  <Stat label="실패·차단" value={facts.counts.failures} />
-                  <Stat label="새 보고서" value={facts.counts.newReports} />
-                  <Stat label="기억 활성화" value={facts.counts.knowledgeActivated} />
-                </div>
-                <p className="card-meta">
-                  마지막 이벤트: {formatTime(observation?.lastEventAt ?? null)} · 지연{' '}
-                  {observation?.observationDelaySeconds === null || observation?.observationDelaySeconds === undefined
-                    ? '알 수 없음'
-                    : `${observation.observationDelaySeconds}초`}
-                </p>
-              </article>
-            ) : null}
-
-            {visible.includes('approvals') && facts ? (
-              <article className="card">
-                <div className="card-head">
-                  <h2 className="card-title">승인 대기</h2>
-                  <Badge tone={facts.counts.approvalsWaiting > 0 ? 'badge--warn' : 'badge--ok'}>
-                    {facts.counts.approvalsWaiting}건
-                  </Badge>
-                </div>
-                <p className="card-text">
-                  긴급 알림 {facts.counts.unreadCritical}건 · 중요 알림 {facts.counts.unreadImportant}건이 미확인입니다.
-                </p>
-                <div className="btn-row">
-                  <Link className="btn" to="/approvals">
-                    승인 화면
-                  </Link>
-                  <Link className="btn btn--ghost" to="/notifications">
-                    알림 확인
-                  </Link>
-                </div>
-              </article>
-            ) : null}
-
-            {visible.includes('changes') && facts ? (
-              <article className="card">
-                <div className="card-head">
-                  <h2 className="card-title">중요한 변화</h2>
-                  <Badge tone="badge--muted">전일</Badge>
-                </div>
-                <p className="card-text">
-                  검증된 보고서 {facts.counts.verifiedReports}건 · 새 보고서 {facts.counts.newReports}건 · 기억 활성화{' '}
-                  {facts.counts.knowledgeActivated}건.
-                </p>
-                <p className="card-meta">검증 수준과 출처는 보고서 화면에서 원문으로 확인합니다.</p>
-                <Link className="btn btn--ghost" to="/reports">
-                  보고서 열기
-                </Link>
-              </article>
-            ) : null}
-
-            {visible.includes('free') && ops.data ? (
-              <article className="card">
-                <div className="card-head">
-                  <h2 className="card-title">무료 자원</h2>
-                  <Badge tone={bandBadge(ops.data.freeResources.db.band)}>
-                    {bandLabel(ops.data.freeResources.db.band)}
-                  </Badge>
-                </div>
-                <p className="card-text">
-                  DB {formatPercent(ops.data.freeResources.db.percent)} · 한도{' '}
-                  {ops.data.freeResources.db.limitBytes.toLocaleString('ko-KR')} bytes
-                </p>
-                <p className="card-meta">
-                  {ops.data.freeResources.db.observed ? '서버가 측정한 크기입니다.' : '서버가 크기를 노출하지 않아 미관측입니다.'}{' '}
-                  공급자 청구·egress는 {ops.data.freeResources.providerQuota.state === 'unconfirmed' ? '미확인' : '확인됨'}
-                  입니다.
-                </p>
-                <Link className="btn btn--ghost" to="/ops">
-                  관제 열기
-                </Link>
-              </article>
-            ) : null}
+            {visible.map((id) => cards[id] ?? null)}
           </div>
 
-          <div className="grid grid-2">
-            {visible.includes('failures') && facts ? (
-              <article className="card">
-                <div className="card-head">
-                  <h2 className="card-title">실패·차단</h2>
-                  <Badge tone={facts.failures.length > 0 ? 'badge--warn' : 'badge--ok'}>전일 {facts.failures.length}건</Badge>
-                </div>
-                {facts.failures.length === 0 ? (
-                  <Empty>전일 실패·차단으로 기록된 업무가 없습니다.</Empty>
-                ) : (
-                  <ul className="list">
-                    {facts.failures.map((task) => (
-                      <li key={task.id} className="list-row">
-                        <Link to={`/tasks?status=${task.status}`}>{task.title}</Link>
-                        <span className="muted">
-                          {taskStatusLabel(task.status)} · {task.failureCode ?? '코드 없음'}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </article>
+          <article className="card" aria-labelledby="home-agents-title">
+            <div className="card-head">
+              <h2 id="home-agents-title" className="card-title">
+                AI 인력 · 최근 관측 활동
+              </h2>
+              <Badge tone="badge--muted">{agents.data?.count ?? 0}명</Badge>
+            </div>
+            {agents.error ? (
+              <p className="card-meta">
+                AI 인력 목록을 불러오지 못했습니다({agents.error.code}). 이름을 지어내지 않고 비워 둡니다.
+              </p>
             ) : null}
-
-            {visible.includes('today') && facts ? (
-              <article className="card">
-                <div className="card-head">
-                  <h2 className="card-title">오늘 계획</h2>
-                  <Badge tone="badge--muted">{facts.todayPlan.length}건</Badge>
-                </div>
-                {facts.todayPlan.length === 0 ? (
-                  <Empty>오늘 마감으로 잡힌 업무가 없습니다.</Empty>
-                ) : (
-                  <ul className="list">
-                    {facts.todayPlan.map((task) => (
-                      <li key={task.id} className="list-row">
-                        <span>{task.title}</span>
-                        <span className="muted">
-                          {taskStatusLabel(task.status)} · {formatTime(task.dueAt ?? null)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </article>
+            {agents.data && agents.data.agents.length === 0 ? (
+              <Empty>등록된 AI 인력이 없습니다. /apps에서 앱·바인딩을 등록할 때 에이전트를 지정합니다.</Empty>
             ) : null}
-          </div>
+            <ul className="list">
+              {(agents.data?.agents ?? []).map((agent) => {
+                const lastContact = lastContactFor(agent.id)
+                return (
+                  <li key={agent.id} className="list-row">
+                    <span className="person-row">
+                      <Avatar name={agent.name} size="sm" />
+                      <span className="person-main">
+                        <span className="person-name">{agent.name}</span>
+                        <span className="person-meta">
+                          {agent.handle ? `@${agent.handle}` : '핸들 없음'} · {agent.status}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="muted">
+                      {bindings.error
+                        ? '관측 기록 확인 불가'
+                        : lastContact
+                          ? `마지막 접속 관측 ${formatTime(lastContact)}`
+                          : '관측 기록 없음'}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="card-meta">
+              마지막 접속은 서버가 기록한 실행 바인딩의 접촉 시각입니다. 외부 앱 안에서의 로그인·업무 수행은 서버가
+              볼 수 없으므로 “수행 확인”으로 표시하지 않습니다.
+            </p>
+            <Link className="btn btn--ghost" to="/agents">
+              AI 인력 자세히
+            </Link>
+          </article>
 
           <article className="card">
             <div className="card-head">
@@ -255,7 +464,8 @@ export function HomePage() {
               </button>
             </div>
             <p className="card-text">
-              이 브라우저에만 저장되는 화면 설정입니다. 권한·정책은 바뀌지 않습니다.
+              이 브라우저에만 저장되는 화면 설정입니다. 권한·정책은 바뀌지 않습니다. 긴급 배너와 정직 표시는 숨길
+              수 없습니다.
             </p>
             {settingsOpen ? (
               <ul className="list">
@@ -301,103 +511,110 @@ export function HomePage() {
       )}
 
       <section aria-labelledby="infra-title" className="page-head">
-        <h2 id="infra-title" className="card-title">
-          기반 상태
-        </h2>
-        <div className="grid">
-          <article className="card">
-            <div className="card-head">
-              <h3 className="card-title">저장소</h3>
-              <Badge tone="badge--ok">준비됨</Badge>
-            </div>
-            <p className="card-text">
-              <span className="code-inline">bredcode/aurora</span> (Private). PR #1~#8(P0~P7)이{' '}
-              <code>main</code>에 머지되어 있고, 이번 PR(#9)은 P8 이관·비교 운전·단위 전환/원복과 D01~D30
-              30개 추적표를 올립니다.
-            </p>
-            <p className="card-meta">MASTER_SPEC.md 원문 그대로 포함 · CI 해시 검사 통과</p>
-          </article>
-
-          <article className="card">
-            <div className="card-head">
-              <h3 className="card-title">중앙 DB (Supabase)</h3>
-              <Badge tone={env.configured ? 'badge--ok' : 'badge--wait'}>
-                {env.configured ? '공개 설정 있음' : '설정 미입력'}
-              </Badge>
-            </div>
-            <p className="card-text">
-              무료 프로젝트 1개(서울, ref <span className="code-inline">qhfkxytjtckkhchelwjl</span>). P1·P2
-              마이그레이션이 적용되어 있습니다(사용자 확인). P3~P8 파일은 검토·승인 후 사용자가 순서대로
-              적용합니다. 이관 수집·전환은 해당 마이그레이션이 적용된 뒤에만 동작합니다.
-            </p>
-            <p className="card-meta">
-              {env.configured
-                ? '이 브라우저에서 공개 키를 읽었습니다. 실제 로그인·RPC 결과는 각 화면에 그대로 표시됩니다.'
-                : '.env에 VITE_SUPABASE_URL · VITE_SUPABASE_PUBLISHABLE_KEY를 넣으면 로그인이 열립니다.'}
-            </p>
-          </article>
-
-          <article className="card">
-            <div className="card-head">
-              <h3 className="card-title">호스팅</h3>
-              <Badge tone="badge--muted">정적 SPA</Badge>
-            </div>
-            <p className="card-text">
-              Vite 빌드 결과 <span className="code-inline">dist/</span>를 Cloudflare Pages 무료 정적 호스팅에
-              올리는 구성입니다. GitHub Pages는 상업 이용 정책을 먼저 확인합니다.
-            </p>
-            <p className="card-meta">딥링크 새로고침은 public/_redirects로 처리 · 아직 배포 전</p>
-          </article>
-
-          <article className="card">
-            <div className="card-head">
-              <h3 className="card-title">CI</h3>
-              <Badge tone="badge--ok">구성됨</Badge>
-            </div>
-            <p className="card-text">
-              <span className="code-inline">.github/workflows/ci.yml</span>이 <code>main</code>에 포함되어 PR과{' '}
-              <code>main</code> push에서 lint · typecheck · test · build · 비밀 스캔 · 스펙 해시 검사를
-              실행합니다.
-            </p>
-            <p className="card-meta">
-              증거: <code>main</code> push 실행 48747884471 성공(2026-12-11 08:46Z). 이 PR의 실행 결과는 PR
-              화면의 Actions에서 확인합니다.
-            </p>
-          </article>
+        <div className="section-head">
+          <h2 id="infra-title" className="section-title">
+            시스템 상태
+          </h2>
+          <Badge tone={env.configured ? 'badge--ok' : 'badge--wait'}>
+            {env.configured ? '공개 설정 있음' : '설정 미입력'}
+          </Badge>
         </div>
+        <details className="details">
+          <summary>저장소·중앙 DB·호스팅·CI의 확인된 상태</summary>
+          <div className="grid">
+            <article className="card card--flush">
+              <div className="card-head">
+                <h3 className="card-title">저장소</h3>
+                <Badge tone="badge--ok">준비됨</Badge>
+              </div>
+              <p className="card-text">
+                <span className="code-inline">bredcode/aurora</span> (Private). 관리자 UI와 서버 RPC가 같은 저장소에
+                있고, 모든 변경은 브랜치와 PR로만 들어갑니다.
+              </p>
+              <p className="card-meta">MASTER_SPEC.md 원문 그대로 포함 · CI 해시 검사 통과</p>
+            </article>
+
+            <article className="card card--flush">
+              <div className="card-head">
+                <h3 className="card-title">중앙 DB (Supabase)</h3>
+                <Badge tone={env.configured ? 'badge--ok' : 'badge--wait'}>
+                  {env.configured ? '공개 설정 있음' : '설정 미입력'}
+                </Badge>
+              </div>
+              <p className="card-text">
+                무료 프로젝트 1개(서울, ref <span className="code-inline">qhfkxytjtckkhchelwjl</span>). 적용되지 않은
+                마이그레이션이 있으면 해당 화면은 빈 목록 대신 SCHEMA_NOT_DEPLOYED를 표시합니다.
+              </p>
+              <p className="card-meta">
+                {env.configured
+                  ? '이 브라우저에서 공개 키를 읽었습니다. 실제 로그인·RPC 결과는 각 화면에 그대로 표시됩니다.'
+                  : '.env에 VITE_SUPABASE_URL · VITE_SUPABASE_PUBLISHABLE_KEY를 넣으면 로그인이 열립니다.'}
+              </p>
+            </article>
+
+            <article className="card card--flush">
+              <div className="card-head">
+                <h3 className="card-title">호스팅</h3>
+                <Badge tone="badge--muted">정적 SPA</Badge>
+              </div>
+              <p className="card-text">
+                Vite 빌드 결과 <span className="code-inline">dist/</span>를 Cloudflare Pages 무료 정적 호스팅에
+                올리는 구성입니다. 딥링크 새로고침은 public/_redirects로 처리합니다.
+              </p>
+              <p className="card-meta">GitHub Pages는 상업 이용 정책을 먼저 확인합니다.</p>
+            </article>
+
+            <article className="card card--flush">
+              <div className="card-head">
+                <h3 className="card-title">CI</h3>
+                <Badge tone="badge--ok">구성됨</Badge>
+              </div>
+              <p className="card-text">
+                <span className="code-inline">.github/workflows/ci.yml</span>이 PR과 <code>main</code> push에서 lint ·
+                typecheck · test · build · 실제 Chromium 스모크 · 비밀 스캔 · 스펙 해시 검사를 실행합니다.
+              </p>
+              <p className="card-meta">
+                증거: <code>main</code> push 실행 48747884471 성공(2026-12-11 08:46Z). 각 PR의 실행 결과는 PR 화면의
+                Actions에서 확인합니다.
+              </p>
+            </article>
+          </div>
+        </details>
       </section>
 
-      <section className="grid grid-2" aria-label="되는 것과 안 되는 것">
-        <article className="card">
-          <div className="card-head">
-            <h2 className="card-title">되는 것</h2>
-            <Badge tone="badge--ok">구현됨</Badge>
-          </div>
-          <ul className="list">
-            <li>15개 관리자 메뉴의 화면과 v1 RPC 연결, 빈/오류/로딩 상태</li>
-            <li>알림 중복 억제(fingerprint·쿨다운)와 확인·닫기·미루기, 방해 금지 시간</li>
-            <li>§10.3 관제 지표(대기열·임대·완료율·승인·효과 미확인·연결·DB 크기/한도 밴드)</li>
-            <li>SQL 사실 기반 브리핑과 보고서 원본 내보내기, 목표 KPI 측정·진행률</li>
-            <li>라이트/다크/시스템 테마, 모바일 드로어·하단 내비, 메뉴 즐겨찾기</li>
-            <li>기존 event-entries 업무의 읽기 전용 수집·필드별 비교 운전·단위 전환/원복(레거시 중지 확인 필수)</li>
-          </ul>
-        </article>
-        <article className="card">
-          <div className="card-head">
-            <h2 className="card-title">아직 안 되는 것</h2>
-            <Badge tone="badge--warn">정직하게 표시</Badge>
-          </div>
-          <ul className="list">
-            <li>실제 외부 AI 앱 왕복(REAL-APP) 검증 — 아직 0건</li>
-            <li>P3~P8 마이그레이션의 운영 DB 적용 — 승인 후 사용자가 수행</li>
-            <li>레거시 예약 중지와 외부 실행 — 이관 화면은 대신 멈추거나 실행하지 않습니다</li>
-            <li>event-entries 실제 전환 — 비교·승인 절차만 있고 실운영 전환은 아직 0건</li>
-            <li>이메일·웹푸시 실제 발송 — 연결·수신 테스트 전에는 켜지 않음</li>
-            <li>GitHub PR·CI 실시간 조회 — 정적 앱은 토큰을 갖지 않으며 Actions가 원본</li>
-            <li>AI 작성 요약 — 요약 AI가 없어 SQL 집계만 표시</li>
-          </ul>
-        </article>
+      <section className="card" aria-labelledby="home-honesty-title">
+        <div className="card-head">
+          <h2 id="home-honesty-title" className="card-title">
+            아직 안 되는 것
+          </h2>
+          <Badge tone="badge--warn">정직하게 표시</Badge>
+        </div>
+        <ul className="list">
+          <li>실제 외부 AI 앱 왕복(REAL-APP) 검증 — 아직 0건</li>
+          <li>적용되지 않은 마이그레이션의 운영 DB 반영 — 승인 후 사용자가 수행</li>
+          <li>레거시 예약 중지와 외부 실행 — 이관 화면은 대신 멈추거나 실행하지 않습니다</li>
+          <li>event-entries 실제 전환 — 비교·승인 절차만 있고 실운영 전환은 아직 0건</li>
+          <li>이메일·웹푸시 실제 발송 — 연결·수신 테스트 전에는 켜지 않음</li>
+          <li>GitHub PR·CI 실시간 조회 — 정적 앱은 토큰을 갖지 않으며 Actions가 원본</li>
+          <li>AI 작성 요약 — 요약 AI가 없어 SQL 집계만 표시</li>
+        </ul>
       </section>
     </>
   )
+}
+
+function approvalsKnownText(facts: { counts: { approvalsWaiting: number } } | undefined): string {
+  if (!facts) return '확인'
+  return facts.counts.approvalsWaiting > 0 ? `${facts.counts.approvalsWaiting}건` : '확인'
+}
+
+function failureCodeSummary(failures: { failureCode?: string | null }[]): string {
+  const counts = new Map<string, number>()
+  for (const task of failures) {
+    const code = task.failureCode ?? '코드 없음'
+    counts.set(code, (counts.get(code) ?? 0) + 1)
+  }
+  return Array.from(counts.entries())
+    .map(([code, count]) => `${code} ${count}건`)
+    .join(' · ')
 }

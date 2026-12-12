@@ -20,9 +20,12 @@
 | P7 | #8 | 자원 단계·보호 모드·암호화 백업·보존 게이트·배포/원복 게이트 | INTEGRATION 18건 · UNIT 7건 · CLI 수동 실행 · 호스팅 미적용 |
 | P8 | #9 | 기존 `event-entries` 이관 원장·읽기 전용 수집·비교 운전·단위 전환/원복·`/migration`·30개 추적표 | INTEGRATION 25건 · UNIT 19건 · CLI 수동 실행(export/compare) · 호스팅 미적용 |
 | UI-Core | #33 | Aurora Mist/Night 테마·크롬 유리 표면·5탭·전체화면 메뉴(포커스 트랩)·접이식 사이드바·SVG 아이콘(D-063) | UNIT 21건(셸 17·레이아웃 4) · CI/호스팅은 PR 실행 기록 |
+| UI-Pages | #34 | 홈 행동 순서·숨길 수 없는 긴급 배너·업무 상태 요약·AI 인력 관측, 휴대폰 채팅 단일 페인·고정 작성창·초안 격리, 업무 상태 칩·고급 필터 접이식, 승인 검토표·큰 결정 버튼·충돌 새로고침, /ops 연결 검증 상태, 이름 아바타, eyebrow·개발 용어 정리(D-064) | UNIT 10건 신규(전체 31파일 414건) · 실제 Chromium 가로 넘침 검사 320~1920px는 CI 실행 |
 
-현재 합계: **INTEGRATION 190건 · UNIT/MOCK 185건 · 합계 375건 · REAL-APP 0건.**
+현재 합계: **INTEGRATION 201건 · UNIT/MOCK 213건 · 합계 414건 · REAL-APP 0건.**
 UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
+UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
+INTEGRATION은 `tests/integration` 4개 파일(`migrations` 196 · `a05Scheduler` 1 · `a06Reliability` 1 · `backupRestore` 3) 201건, 나머지 27파일이 UNIT/MOCK 213건입니다.
 여기의 CI·실제 Chromium 스모크·미리보기 결과는 그 PR의 Actions 기록이 원본이며, 이 문서는 실행 ID를 미리 만들지 않습니다.
 CI는 저장소의 `.github/workflows/ci.yml`이 PR과 `main` push에서 lint·typecheck·test·build·비밀
 스캔·스펙 해시를 실행합니다(`main` push 실행 `48747884471` 성공). 각 PR의 실행 기록은 그 PR의
@@ -97,8 +100,8 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | D26 | 적응형 통합 관제 | `/ops` `v1_get_ops_summary`, `/notifications`, `/apps` 바인딩 | T27 | PARTIAL — provider 쿼터·AI 앱 내부 행동 미관측 표시 |
 | D27 | 다차원 성과 최적화 | `evaluations`·`v1_record_evaluation`·`v1_list_evaluations`, `/learning` | T28 | PARTIAL — 점수 자동 재배정 없음 |
 | D28 | 자율 개발 + 검증 + 안전 배포 | 브랜치·PR·CI, `release_gates`·`v1_record_release_gate` | T25 | PARTIAL — 실제 배포·원복 실행 없음 |
-| D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정 | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음 |
-| D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 185 · INTEGRATION 190 · 합계 375 · **REAL-APP 0** |
+| D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정, `/home` 행동 순서·`/chat` 휴대폰 단일 페인·`/tasks` 상태 칩·`/approvals` 검토표(D-064) | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음 |
+| D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 213 · INTEGRATION 201 · 합계 414 · **REAL-APP 0** |
 
 ## A02 후속 구현 (검증 전)
 
@@ -130,7 +133,7 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | T20 | 암호화 backup→격리 복원 | `backupRestore.test.ts`(UNIT/INTEGRATION)·`v1_apply_retention_policy` 게이트 | INTEGRATION_PASS · CLI_PASS (실데이터 아님) |
 | T21 | 실제 앱 예약→로그인→claim→submit | — | **BLOCKED(미실측)** |
 | T22 | 저성능 앱 텍스트 폼·연속 처리 | `/agent` 폼·MOCK | UNIT_PASS(MOCK) · 실제 앱 없음 |
-| T23 | UI 전체 메뉴·모바일·빈/오류 | `adminPages.test.tsx`·`adminShell.test.tsx`·`migrationPage.test.tsx` | UNIT_PASS(MOCK) — 실제 기기 없음 |
+| T23 | UI 전체 메뉴·모바일·빈/오류 | `adminPages.test.tsx`·`adminShell.test.tsx`·`migrationPage.test.tsx`·`uiPages.test.tsx` | UNIT_PASS(MOCK) — 실제 기기 없음. 실제 Chromium 가로 넘침(320~1920px)은 CI 스모크 |
 | T24 | 긴급 정지·권한 회수 | `migrations.test.ts` 정지 중 claim·효과 준비 차단 | INTEGRATION_PASS |
 | T25 | 코드 변경/PR/CI/원복 | 브랜치·PR·CI, `release_gates` | PARTIAL — 실제 배포·원복 실행 없음 |
 | T26 | 기존 업무 전환 | `migrations.test.ts` P8 25건(읽기 전용 수집·멱등 재수집·비교 기록·미확인 시 차단·중복 승인 0·원복·권한), `legacyMapper.test.ts` 16건, CLI 수동 실행 | INTEGRATION_PASS · UNIT_PASS · CLI_PASS — **SNS·응모 실제 전환 0건** |
