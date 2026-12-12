@@ -1,3 +1,4 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { auroraApi } from '../../lib/auroraApi'
@@ -8,6 +9,9 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -100,6 +104,8 @@ export function GoalsPage() {
   }
 
   const goals = data.data?.goals ?? []
+  const detail = useDetailSelection()
+  const selected = goals.find((goal) => goal.id === detail.selectedId) ?? null
 
   return (
     <>
@@ -129,63 +135,114 @@ export function GoalsPage() {
 
         {data.data ? (
           <>
-            <div className="grid">
+            <section className="card" aria-labelledby="goal-list-title">
+              <div className="card-head">
+                <h2 id="goal-list-title" className="card-title">
+                  목표 {goals.length}건
+                </h2>
+                <Badge tone="badge--muted">누르면 기준선·측정 기록이 열립니다</Badge>
+              </div>
               {goals.length === 0 ? (
-                <article className="card">
-                  <Empty>아직 목표가 없습니다. 아래에서 기준선과 목표값을 정해 만드세요.</Empty>
-                </article>
+                <Empty>아직 목표가 없습니다. 아래에서 기준선과 목표값을 정해 만드세요.</Empty>
               ) : (
-                goals.map((goal) => (
-                  <article className="card" key={goal.id}>
-                    <div className="card-head">
-                      <h2 className="card-title">{goal.name}</h2>
-                      <Badge tone={goal.progress.measured ? 'badge--wait' : 'badge--muted'}>
-                        {goalStatusLabel(goal.progress.status)}
-                      </Badge>
-                    </div>
-                    <p className="card-text">
-                      {goal.description || '설명 없음'}
-                      <br />
-                      KPI: {goal.kpi || '미정'} · {goal.workspaceName ?? '워크스페이스 없음'}
-                    </p>
-                    <div className="progress" role="img" aria-label={goal.progress.measured ? `진행률 ${goal.progress.percent}%` : '진행률 미측정'}>
-                      <span
-                        className="progress-bar"
-                        style={{ width: `${goal.progress.measured ? Math.min(100, Math.max(0, goal.progress.percent ?? 0)) : 0}%` }}
-                      />
-                    </div>
-                    <p className="card-meta">
-                      {goal.progress.measured
-                        ? `${formatPercent(goal.progress.percent)} · ${goal.progress.note}`
-                        : '측정값이 없어 진행률을 표시하지 않습니다.'}
-                    </p>
-                    <p className="card-meta">
-                      기준선 {goal.baseline ?? '—'}
-                      {goal.unit ?? ''} → 목표 {goal.target ?? '—'}
-                      {goal.unit ?? ''} ({goal.direction === 'decrease' ? '낮을수록 좋음' : '높을수록 좋음'}) · 측정{' '}
-                      {goal.measurementCount}회
-                    </p>
-                    {goal.latestMeasurement ? (
-                      <p className="card-meta">
-                        최근 측정 {goal.latestMeasurement.value}
-                        {goal.unit ?? ''} · {formatTime(goal.latestMeasurement.measuredAt)}
-                        {goal.latestMeasurement.note ? ` · ${goal.latestMeasurement.note}` : ''}
-                      </p>
-                    ) : (
-                      <p className="card-meta">최근 측정 없음</p>
-                    )}
-                    {goal.periodStart && goal.periodEnd ? (
-                      <p className="card-meta">
-                        기간 {goal.periodStart} ~ {goal.periodEnd}
-                      </p>
-                    ) : null}
-                    <p className="card-meta">
-                      근거 {Array.isArray(goal.evidence) ? goal.evidence.length : 0}건 · 담당 {goal.ownerName ?? '미지정'}
-                    </p>
-                  </article>
-                ))
+                <CompactList label="목표 목록">
+                  {goals.map((goal) => (
+                    <CompactRow
+                      key={goal.id}
+                      title={goal.name}
+                      status={{
+                        label: goalStatusLabel(goal.progress.status),
+                        tone: goal.progress.measured ? 'badge--wait' : 'badge--muted',
+                      }}
+                      meta={[
+                        goal.workspaceName ?? '워크스페이스 없음',
+                        goal.progress.measured ? formatPercent(goal.progress.percent) : '진행률 미측정',
+                        `측정 ${goal.measurementCount}회`,
+                      ]}
+                      open={detail.selectedId === goal.id}
+                      onOpen={detail.openFrom(goal.id)}
+                    />
+                  ))}
+                </CompactList>
               )}
-            </div>
+            </section>
+
+            {selected ? (
+              <DetailSheet
+                eyebrow="목표 · KPI"
+                title={selected.name}
+                meta={`${selected.workspaceName ?? '워크스페이스 없음'} · KPI ${selected.kpi || '미정'} · 담당 ${selected.ownerName ?? '미지정'}`}
+                badge={
+                  <Badge tone={selected.progress.measured ? 'badge--wait' : 'badge--muted'}>
+                    {goalStatusLabel(selected.progress.status)}
+                  </Badge>
+                }
+                onClose={detail.close}
+                returnFocusRef={detail.triggerRef}
+                footer={
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn btn--primary"
+                      onClick={() => {
+                        setMeasure({ goalId: selected.id, value: '', note: '' })
+                        detail.close()
+                      }}
+                    >
+                      이 목표 측정 기록하기
+                    </button>
+                    <Link className="btn btn--ghost" to="/reports">
+                      근거 보고서
+                    </Link>
+                  </div>
+                }
+              >
+                <p className="card-text">{selected.description || '설명 없음'}</p>
+                <div
+                  className="progress"
+                  role="img"
+                  aria-label={
+                    selected.progress.measured ? `진행률 ${selected.progress.percent}%` : '진행률 미측정'
+                  }
+                >
+                  <span
+                    className="progress-bar"
+                    style={{
+                      width: `${selected.progress.measured ? Math.min(100, Math.max(0, selected.progress.percent ?? 0)) : 0}%`,
+                    }}
+                  />
+                </div>
+                <p className="card-meta">
+                  {selected.progress.measured
+                    ? `${formatPercent(selected.progress.percent)} · ${selected.progress.note}`
+                    : '측정값이 없어 진행률을 표시하지 않습니다.'}
+                </p>
+                <p className="card-meta">
+                  기준선 {selected.baseline ?? '—'}
+                  {selected.unit ?? ''} → 목표 {selected.target ?? '—'}
+                  {selected.unit ?? ''} ({selected.direction === 'decrease' ? '낮을수록 좋음' : '높을수록 좋음'}) · 측정{' '}
+                  {selected.measurementCount}회
+                </p>
+                {selected.latestMeasurement ? (
+                  <p className="card-meta">
+                    최근 측정 {selected.latestMeasurement.value}
+                    {selected.unit ?? ''} · {formatTime(selected.latestMeasurement.measuredAt)}
+                    {selected.latestMeasurement.note ? ` · ${selected.latestMeasurement.note}` : ''}
+                  </p>
+                ) : (
+                  <p className="card-meta">최근 측정 없음</p>
+                )}
+                {selected.periodStart && selected.periodEnd ? (
+                  <p className="card-meta">
+                    기간 {selected.periodStart} ~ {selected.periodEnd}
+                  </p>
+                ) : null}
+                <p className="card-meta">
+                  근거 {Array.isArray(selected.evidence) ? selected.evidence.length : 0}건 · 담당{' '}
+                  {selected.ownerName ?? '미지정'}
+                </p>
+              </DetailSheet>
+            ) : null}
 
             <div className="grid">
               <article className="card">

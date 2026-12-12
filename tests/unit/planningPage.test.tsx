@@ -322,9 +322,9 @@ describe('/planning', () => {
     const { client, state } = setupClient()
     renderPage()
 
+    await user.click(await screen.findByRole('button', { name: /고위험 실행/ }))
     const approve = await screen.findByRole('button', { name: '승인' })
     await user.click(approve)
-
     await waitFor(() => expect(state.approvalDecision).toBe('approve'))
     expect(client.rpc).toHaveBeenCalledWith(
       'v1_decide_approval',
@@ -338,6 +338,7 @@ describe('/planning', () => {
     setupClient({ approveFails: true })
     renderPage()
 
+    await user.click(await screen.findByRole('button', { name: /고위험 실행/ }))
     await user.click(await screen.findByRole('button', { name: '승인' }))
 
     expect(await screen.findByText(/payload·결과가 바뀌어 승인할 수 없습니다/)).toBeInTheDocument()

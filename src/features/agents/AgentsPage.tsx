@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { Link } from 'react-router-dom'
 import { auroraApi } from '../../lib/auroraApi'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
@@ -8,6 +8,9 @@ import {
   ApiFailure,
   Avatar,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -24,7 +27,7 @@ import { formatPercent, taskStatusLabel, taskStatusBadge } from '../admin/labels
  */
 export function AgentsPage() {
   const operator = useOperator()
-  const [selected, setSelected] = useState<string | null>(null)
+  const detailSelection = useDetailSelection()
 
   const agents = useEnvelope(
     operator.client,
@@ -33,10 +36,7 @@ export function AgentsPage() {
     { enabled: operator.isAdmin },
   )
 
-  const activeId = useMemo(() => {
-    const list = agents.data?.agents ?? []
-    return list.find((agent) => agent.id === selected)?.id ?? list[0]?.id ?? null
-  }, [agents.data, selected])
+  const activeId = detailSelection.selectedId
 
   const detail = useEnvelope(
     operator.client,
@@ -82,70 +82,78 @@ export function AgentsPage() {
         <ApiFailure error={agents.error ?? detail.error} />
         {agents.loading && !agents.data ? <Loading /> : null}
 
-        <div className="split">
-          <section className="card" aria-labelledby="agent-list-title">
-            <div className="card-head">
-              <h2 id="agent-list-title" className="card-title">
-                인력 목록
-              </h2>
-              <Badge tone="badge--muted">{agents.data?.count ?? 0}명</Badge>
-            </div>
-            {agents.data && agents.data.agents.length === 0 ? (
-              <Empty>등록된 AI 인력이 없습니다. /apps에서 앱·바인딩을 등록할 때 에이전트를 지정합니다.</Empty>
-            ) : null}
-            <ul className="list">
+        <section className="card" aria-labelledby="agent-list-title">
+          <div className="card-head">
+            <h2 id="agent-list-title" className="card-title">
+              인력 목록
+            </h2>
+            <Badge tone="badge--muted">{agents.data?.count ?? 0}명</Badge>
+          </div>
+          {agents.data && agents.data.agents.length === 0 ? (
+            <Empty>등록된 AI 인력이 없습니다. /apps에서 앱·바인딩을 등록할 때 에이전트를 지정합니다.</Empty>
+          ) : null}
+          {agents.data && agents.data.agents.length > 0 ? (
+            <CompactList label="AI 인력 목록">
               {(agents.data?.agents ?? []).map((agent) => {
                 const last = observed(agent.id)
                 return (
-                  <li key={agent.id}>
-                    <button
-                      type="button"
-                      className={`thread-button ${activeId === agent.id ? 'thread-button--active' : ''}`}
-                      onClick={() => setSelected(agent.id)}
-                      aria-pressed={activeId === agent.id}
-                    >
-                      <span className="person-row">
-                        <Avatar name={agent.name} />
-                        <span className="person-main">
-                          <span className="person-name">{agent.name}</span>
-                          <span className="person-meta">
-                            {agent.handle ? `@${agent.handle}` : '핸들 없음'} · {agent.kind} · {agent.status}
-                          </span>
-                        </span>
-                      </span>
-                      <span className="thread-meta">
-                        {bindings.error
-                          ? '마지막 관측 확인 불가'
-                          : last.lastContactAt
-                            ? `마지막 접속 관측 ${formatTime(last.lastContactAt)}`
-                            : '관측 기록 없음'}
-                      </span>
-                    </button>
-                  </li>
+                  <CompactRow
+                    key={agent.id}
+                    title={agent.name}
+                    status={{
+                      label: agent.status,
+                      tone: agent.status === 'active' ? 'badge--ok' : 'badge--muted',
+                    }}
+                    meta={[
+                      agent.handle ? `@${agent.handle}` : '핸들 없음',
+                      agent.kind,
+                      bindings.error
+                        ? '마지막 관측 확인 불가'
+                        : last.lastContactAt
+                          ? `마지막 접속 관측 ${formatTime(last.lastContactAt)}`
+                          : '관측 기록 없음',
+                    ]}
+                    open={activeId === agent.id}
+                    onOpen={detailSelection.openFrom(agent.id)}
+                  />
                 )
               })}
-            </ul>
-          </section>
+            </CompactList>
+          ) : null}
+        </section>
 
-          <section className="card" aria-labelledby="agent-detail-title">
-            {!activeId ? (
-              <Empty>왼쪽에서 AI 인력을 고르세요.</Empty>
-            ) : detail.loading && !detail.data ? (
+        {activeId ? (
+          <DetailSheet
+            eyebrow="AI 인력"
+            title={detail.data?.agent.name ?? (agents.data?.agents.find((agent) => agent.id === activeId)?.name ?? '인력 상세')}
+            meta={
+              detail.data
+                ? `역할 ${detail.data.agent.role} · 마지막 접속 관측 ${formatTime(observed(detail.data.agent.id).lastContactAt)}`
+                : '상세를 불러오는 중…'
+            }
+            badge={
+              detail.data ? (
+                <Badge tone={detail.data.agent.status === 'active' ? 'badge--ok' : 'badge--muted'}>
+                  {detail.data.agent.status}
+                </Badge>
+              ) : undefined
+            }
+            onClose={detailSelection.close}
+            returnFocusRef={detailSelection.triggerRef}
+          >
+            {detail.loading && !detail.data ? (
               <Loading label="상세를 불러오는 중…" />
             ) : detail.data ? (
               <>
-                <div className="card-head">
-                  <span className="person-row">
-                    <Avatar name={detail.data.agent.name} />
-                    <h2 id="agent-detail-title" className="card-title">
-                      {detail.data.agent.name}
-                    </h2>
+                <div className="person-row">
+                  <Avatar name={detail.data.agent.name} />
+                  <span className="person-main">
+                    <span className="person-name">{detail.data.agent.name}</span>
+                    <span className="person-meta">
+                      {detail.data.agent.handle ? `@${detail.data.agent.handle}` : '핸들 없음'} · {detail.data.agent.role}
+                    </span>
                   </span>
-                  <Badge tone={detail.data.agent.status === 'active' ? 'badge--ok' : 'badge--muted'}>
-                    {detail.data.agent.status}
-                  </Badge>
                 </div>
-                <p className="card-meta">역할 {detail.data.agent.role} · 마지막 접속 관측 {formatTime(observed(detail.data.agent.id).lastContactAt)}</p>
                 <p className="card-text">
                   {detail.data.agent.instructions ?? '등록된 인격 지침이 없습니다. 지침은 기억·학습 화면에서 버전으로 관리합니다.'}
                 </p>
@@ -175,12 +183,10 @@ export function AgentsPage() {
                   </div>
                 </div>
 
-                <div className="stat-row">
-                  <span>
-                    기억 {detail.data.memory.total}건 · 활성 {detail.data.memory.active}건 · 분쟁{' '}
-                    {detail.data.memory.disputed}건
-                  </span>
-                </div>
+                <p className="card-meta">
+                  기억 {detail.data.memory.total}건 · 활성 {detail.data.memory.active}건 · 분쟁{' '}
+                  {detail.data.memory.disputed}건
+                </p>
 
                 <h3 className="card-title">연결 바인딩</h3>
                 {detail.data.bindings.length === 0 ? (
@@ -265,8 +271,8 @@ export function AgentsPage() {
                 </div>
               </>
             ) : null}
-          </section>
-        </div>
+          </DetailSheet>
+        ) : null}
       </AdminGate>
     </>
   )

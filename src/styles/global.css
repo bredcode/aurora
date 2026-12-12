@@ -1012,27 +1012,28 @@ a {
   background: var(--bg-subtle);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .stat-label {
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   color: var(--ink-muted);
   letter-spacing: 0.04em;
 }
 
 .stat-value {
-  font-size: 1.45rem;
+  font-size: 1.3rem;
   font-weight: 650;
-  line-height: 1.15;
+  line-height: 1.2;
 }
 
 .stat-hint {
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   color: var(--ink-muted);
+  line-height: 1.35;
 }
 
 .badge--danger {
@@ -1730,6 +1731,227 @@ a {
   color: var(--ink-muted);
 }
 
+/* ---------- Compact rows + detail sheet (UI-Renewal, D-066) ----------
+   The density contract in one place: a summary row is one line of title plus at
+   most two facts (52~60px on a PC, 64~72px on a phone), and everything else
+   lives in the detail that opens on tap. Both targets share the tokens above, so
+   Aurora Mist and Aurora Night stay identical in structure. */
+
+.card--list {
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+
+.compact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.compact-item {
+  min-width: 0;
+}
+
+.compact-list > .compact-item + .compact-item {
+  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.compact-row {
+  appearance: none;
+  width: 100%;
+  min-height: 56px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.compact-row:hover {
+  background: var(--bg-subtle);
+}
+
+.compact-row:focus-visible {
+  background: var(--bg-subtle);
+}
+
+.compact-row--open {
+  background: color-mix(in srgb, var(--aurora-violet) 12%, transparent);
+}
+
+.compact-status {
+  flex: none;
+  font-size: 0.72rem;
+  padding: 1px 8px;
+}
+
+.compact-status--empty {
+  width: 8px;
+}
+
+.compact-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.compact-title {
+  font-size: 0.94rem;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  min-width: 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
+.compact-meta-item {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-open {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.detail-sheet {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  min-width: 0;
+}
+
+.detail-sheet-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-elevated);
+}
+
+.detail-sheet-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.detail-sheet-eyebrow {
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.detail-sheet-title {
+  font-size: 1.02rem;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.detail-sheet-meta {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.detail-sheet-badge {
+  flex: none;
+  padding-top: 2px;
+}
+
+.detail-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.detail-sheet-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--bg-elevated);
+}
+
+@keyframes aurora-drawer-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A desktop drawer sits on the right without a backdrop: the compact list must
+   stay readable and clickable beside it, so another row can be opened in place. */
+@media (min-width: 901px) {
+  .detail-sheet--drawer {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(560px, 46vw);
+    padding-top: var(--safe-top);
+    padding-right: var(--safe-right);
+    border-left: 1px solid var(--line-strong);
+    animation: aurora-drawer-in var(--dur-base) var(--ease);
+  }
+}
+
+/* Wide enough to give the drawer its own column: shift the list left instead of
+   covering it. Below 1400px the screen is too narrow for both, so the drawer
+   floats over the right edge and the list keeps its left part. */
+@media (min-width: 1400px) {
+  html[data-detail-open='1'] .content {
+    padding-right: calc(min(560px, 46vw) + var(--space-5));
+  }
+}
+
 /* ---------- The one phone breakpoint ---------- */
 @media (max-width: 900px) {
   .app-shell,
@@ -1931,5 +2153,58 @@ a {
   .detail-row {
     grid-template-columns: minmax(76px, 32%) minmax(0, 1fr);
     gap: var(--space-2);
+  }
+
+  /* A phone taps a row with a thumb: 64px tall, two lines of title allowed and
+     metadata that wraps instead of being cut off. */
+  .compact-row {
+    min-height: 64px;
+    padding: 8px 10px;
+  }
+
+  .compact-title {
+    font-size: 0.98rem;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .compact-meta {
+    font-size: 0.8rem;
+  }
+
+  .compact-meta-item {
+    white-space: normal;
+    overflow: visible;
+  }
+
+  /* The detail is the whole screen on a phone: sticky header, its own scroll,
+     and a sticky action bar above the home indicator. */
+  .detail-sheet--phone {
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    padding-top: var(--safe-top);
+    animation: aurora-fade-in var(--dur-base) var(--ease);
+  }
+
+  .detail-sheet-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .detail-sheet-body {
+    padding: var(--space-4);
+    padding-bottom: calc(var(--space-5) + var(--safe-bottom));
+  }
+
+  .detail-sheet-foot {
+    padding-bottom: calc(var(--space-3) + var(--safe-bottom));
   }
 }

@@ -1,12 +1,17 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { Link } from 'react-router-dom'
 import { auroraApi } from '../../lib/auroraApi'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
-import { reportKindLabel, taskStatusBadge, taskStatusLabel } from '../admin/labels'
+import { reportKindLabel, reportStatusLabel, taskStatusBadge, taskStatusLabel } from '../admin/labels'
 import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailList,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -28,6 +33,8 @@ const ACTIONS_URL = `${REPO_URL}/actions`
  */
 export function DevelopmentPage() {
   const operator = useOperator()
+  const detail = useDetailSelection()
+  const [detailKind, detailId] = (detail.selectedId ?? '').split(':')
 
   const proposals = useEnvelope(
     operator.client,
@@ -42,6 +49,11 @@ export function DevelopmentPage() {
     () => auroraApi.listAdminTasks(operator.client!, { kind: 'MAINTENANCE', limit: 20 }),
     { enabled: operator.isAdmin },
   )
+
+  const selectedProposal =
+    detailKind === 'report' ? proposals.data?.reports.find((report) => report.id === detailId) ?? null : null
+  const selectedMaintenance =
+    detailKind === 'task' ? maintenance.data?.tasks.find((task) => task.id === detailId) ?? null : null
 
   return (
     <>
@@ -106,21 +118,18 @@ export function DevelopmentPage() {
           {proposals.data && proposals.data.reports.length === 0 ? (
             <Empty>기록된 개선 제안이 없습니다. 학습 제안은 /learning에서 관리합니다.</Empty>
           ) : (
-            <ul className="list">
+            <CompactList label="개선 제안 목록">
               {(proposals.data?.reports ?? []).map((report) => (
-                <li key={report.id} className="list-row">
-                  <div>
-                    <strong>{report.summary}</strong>
-                    <p className="card-meta">
-                      {reportKindLabel(report.kind)} · {report.authorName ?? '알 수 없음'} · {formatTime(report.createdAt)}
-                    </p>
-                  </div>
-                  <Link className="btn btn--ghost" to="/reports">
-                    원본
-                  </Link>
-                </li>
+                <CompactRow
+                  key={report.id}
+                  title={report.summary}
+                  status={{ label: reportStatusLabel(report.status), tone: 'badge--muted' }}
+                  meta={[report.authorName ?? '알 수 없음', formatTime(report.createdAt)]}
+                  open={detail.selectedId === `report:${report.id}`}
+                  onOpen={detail.openFrom(`report:${report.id}`)}
+                />
               ))}
-            </ul>
+            </CompactList>
           )}
           <Link className="btn btn--ghost" to="/learning">
             학습 제안·원복
@@ -138,14 +147,18 @@ export function DevelopmentPage() {
           {maintenance.data && maintenance.data.tasks.length === 0 ? (
             <Empty>정비 업무가 없습니다.</Empty>
           ) : (
-            <ul className="list">
+            <CompactList label="정비 업무 목록">
               {(maintenance.data?.tasks ?? []).map((task) => (
-                <li key={task.id} className="list-row">
-                  <span>{task.title}</span>
-                  <Badge tone={taskStatusBadge(task.status)}>{taskStatusLabel(task.status)}</Badge>
-                </li>
+                <CompactRow
+                  key={task.id}
+                  title={task.title}
+                  status={{ label: taskStatusLabel(task.status), tone: taskStatusBadge(task.status) }}
+                  meta={[task.kind, formatTime(task.createdAt)]}
+                  open={detail.selectedId === `task:${task.id}`}
+                  onOpen={detail.openFrom(`task:${task.id}`)}
+                />
               ))}
-            </ul>
+            </CompactList>
           )}
           <Link className="btn btn--ghost" to="/tasks?kind=MAINTENANCE">
             업무 화면에서 보기
@@ -186,6 +199,62 @@ export function DevelopmentPage() {
             </a>
           </div>
         </section>
+
+        {detailKind === 'report' && selectedProposal ? (
+          <DetailSheet
+            eyebrow={`개선 제안 · ${reportKindLabel(selectedProposal.kind)}`}
+            title={selectedProposal.summary}
+            meta={`${selectedProposal.authorName ?? '알 수 없음'} · ${formatTime(selectedProposal.createdAt)}`}
+            badge={<Badge tone="badge--muted">{reportStatusLabel(selectedProposal.status)}</Badge>}
+            onClose={detail.close}
+            returnFocusRef={detail.triggerRef}
+          >
+            <DetailList
+              items={[
+                { label: '종류', value: reportKindLabel(selectedProposal.kind) },
+                { label: '상태', value: reportStatusLabel(selectedProposal.status) },
+                { label: '작성', value: selectedProposal.authorName ?? '알 수 없음' },
+                { label: '시각', value: formatTime(selectedProposal.createdAt) },
+                { label: '출처', value: `${selectedProposal.sources.length}건` },
+              ]}
+            />
+            <div className="btn-row">
+              <Link className="btn" to="/reports">
+                보고서 원문
+              </Link>
+            </div>
+          </DetailSheet>
+        ) : null}
+
+        {detailKind === 'task' && selectedMaintenance ? (
+          <DetailSheet
+            eyebrow="정비 업무"
+            title={selectedMaintenance.title}
+            meta={`${selectedMaintenance.kind} · 생성 ${formatTime(selectedMaintenance.createdAt)}`}
+            badge={
+              <Badge tone={taskStatusBadge(selectedMaintenance.status)}>
+                {taskStatusLabel(selectedMaintenance.status)}
+              </Badge>
+            }
+            onClose={detail.close}
+            returnFocusRef={detail.triggerRef}
+          >
+            <DetailList
+              items={[
+                { label: '상태', value: taskStatusLabel(selectedMaintenance.status) },
+                { label: '종류', value: selectedMaintenance.kind },
+                { label: '우선순위', value: String(selectedMaintenance.priority) },
+                { label: '담당', value: selectedMaintenance.assignedAgentName ?? '미지정' },
+                { label: '생성', value: formatTime(selectedMaintenance.createdAt) },
+              ]}
+            />
+            <div className="btn-row">
+              <Link className="btn" to="/tasks?kind=MAINTENANCE">
+                업무 화면에서 보기
+              </Link>
+            </div>
+          </DetailSheet>
+        ) : null}
       </AdminGate>
     </>
   )

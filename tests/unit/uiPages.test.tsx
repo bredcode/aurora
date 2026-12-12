@@ -425,6 +425,10 @@ describe('UI-Pages /approvals', () => {
     renderPage(<ApprovalsPage />)
 
     expect(await screen.findByText('결제 없는 게시')).toBeInTheDocument()
+    // The approval is a summary row until pressed: the review table, the hash and
+    // the decision buttons are one tap in.
+    await user.click(screen.getByRole('button', { name: /결제 없는 게시/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByText('대상')).toBeInTheDocument()
     expect(screen.getByText('https://example.org')).toBeInTheDocument()
     expect(screen.getByText('비용 정보 없음 — 0원 확인 아님')).toBeInTheDocument()
@@ -453,6 +457,9 @@ describe('UI-Pages /approvals', () => {
     renderPage(<ApprovalsPage />)
 
     expect(await screen.findByText('만료됨')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /결제 없는 게시/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '승인' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '반려' })).toBeDisabled()
   })

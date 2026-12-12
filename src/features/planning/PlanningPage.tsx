@@ -1,3 +1,4 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { FormEvent } from 'react'
@@ -19,6 +20,11 @@ import {
   isOperationalStatus,
 } from '../../domain/taskStatus'
 import { formatTime } from '../agent/agentLabels'
+import {
+  CompactList,
+  CompactRow,
+  DetailSheet,
+} from '../admin/ui'
 
 type Busy = null | 'load' | 'input' | 'graph' | 'approve' | 'message'
 
@@ -27,18 +33,23 @@ function statusLabel(status: string): string {
 }
 
 function statusBadge(status: string): string {
+  return `badge ${statusTone(status)}`
+}
+
+/** The badge class without the base `badge` word, for the compact row chip. */
+function statusTone(status: string): string {
   switch (status) {
     case 'open':
-      return 'badge badge--ok'
+      return 'badge--ok'
     case 'waiting_dependency':
     case 'waiting_approval':
     case 'submitted':
-      return 'badge badge--wait'
+      return 'badge--wait'
     case 'blocked':
     case 'failed':
-      return 'badge badge--warn'
+      return 'badge--warn'
     default:
-      return 'badge badge--muted'
+      return 'badge--muted'
   }
 }
 
@@ -86,6 +97,8 @@ export function PlanningPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [approvalNote, setApprovalNote] = useState('')
+  const approvalDetail = useDetailSelection()
+  const selectedApproval = approvals.find((approval) => approval.id === approvalDetail.selectedId) ?? null
 
   useEffect(() => {
     if (!client) return
@@ -401,27 +414,22 @@ export function PlanningPage() {
           {plans.length === 0 ? (
             <p className="card-text">아직 접수된 요청이 없습니다.</p>
           ) : (
-            <ul className="task-list">
+            <CompactList label="기획 업무 목록">
               {plans.map((plan) => (
-                <li key={plan.id} className="task-row">
-                  <label className="task-label">
-                    <input
-                      type="radio"
-                      name="plan"
-                      checked={selectedPlanId === plan.id}
-                      onChange={() => void loadGraph(plan.id)}
-                    />
-                    <span className="task-title">{plan.title}</span>
-                    <span className={statusBadge(plan.status)}>{statusLabel(plan.status)}</span>
-                  </label>
-                  <p className="task-meta">
-                    <span className="code-inline">{shortId(plan.id)}</span> · 하위 {plan.childCount}건 ·
-                    진행 {plan.openChildCount}건 · 승인 대기 {plan.waitingApprovalCount}건 ·{' '}
-                    {formatTime(plan.createdAt)}
-                  </p>
-                </li>
+                <CompactRow
+                  key={plan.id}
+                  title={plan.title}
+                  status={{ label: statusLabel(plan.status), tone: statusTone(plan.status) }}
+                  meta={[
+                    shortId(plan.id),
+                    `하위 ${plan.childCount}건 · 진행 ${plan.openChildCount}건 · 승인 대기 ${plan.waitingApprovalCount}건`,
+                    formatTime(plan.createdAt),
+                  ]}
+                  open={selectedPlanId === plan.id}
+                  onOpen={() => void loadGraph(plan.id)}
+                />
               ))}
-            </ul>
+            </CompactList>
           )}
         </section>
 
@@ -440,7 +448,54 @@ export function PlanningPage() {
           {approvals.length === 0 ? (
             <p className="card-text">승인 대기 중인 업무가 없습니다.</p>
           ) : (
-            <>
+            <CompactList label="승인 대기 업무 목록">
+              {approvals.map((approval) => (
+                <CompactRow
+                  key={approval.id}
+                  title={approval.title}
+                  status={{ label: statusLabel(approval.status), tone: statusTone(approval.status) }}
+                  meta={[
+                    `검증 레벨 ${approval.verificationLevel ?? 0} · 위험 ${approval.risk ?? 'LOW'}`,
+                    `만료 ${approval.approvalExpiresAt ? formatTime(approval.approvalExpiresAt) : '미정'}`,
+                  ]}
+                  open={approvalDetail.selectedId === approval.id}
+                  onOpen={approvalDetail.openFrom(approval.id)}
+                />
+              ))}
+            </CompactList>
+          )}
+          {selectedApproval ? (
+            <DetailSheet
+              eyebrow="기획 승인 검토"
+              title={selectedApproval.title}
+              meta={`검증 레벨 ${selectedApproval.verificationLevel ?? 0} · 위험 ${selectedApproval.risk ?? 'LOW'} · 만료 ${
+                selectedApproval.approvalExpiresAt ? formatTime(selectedApproval.approvalExpiresAt) : '미정'
+              }`}
+              badge={<span className={statusBadge(selectedApproval.status)}>{statusLabel(selectedApproval.status)}</span>}
+              onClose={approvalDetail.close}
+              returnFocusRef={approvalDetail.triggerRef}
+              footer={
+                <div className="approval-actions">
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--action"
+                    disabled={busy !== null}
+                    onClick={() => void handleDecision(selectedApproval.id, 'approve')}
+                  >
+                    {busy === 'approve' ? '처리 중…' : '승인'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--action"
+                    disabled={busy !== null}
+                    onClick={() => void handleDecision(selectedApproval.id, 'reject')}
+                  >
+                    반려
+                  </button>
+                </div>
+              }
+            >
+              {selectedApproval.latestSummary ? <p className="card-text">{selectedApproval.latestSummary}</p> : null}
               <div className="field">
                 <label className="label" htmlFor="approval-note">
                   승인·반려 메모
@@ -455,51 +510,21 @@ export function PlanningPage() {
                   onChange={(event) => setApprovalNote(event.target.value)}
                 />
               </div>
-              <ul className="task-list">
-                {approvals.map((approval) => (
-                  <li key={approval.id} className="task-row">
-                    <p className="task-label">
-                      <span className="task-title">{approval.title}</span>
-                      <span className={statusBadge(approval.status)}>
-                        {statusLabel(approval.status)}
-                      </span>
-                    </p>
-                    <p className="task-meta">
-                      검증 레벨 {approval.verificationLevel ?? 0} · 위험 {approval.risk ?? 'LOW'} ·
-                      만료 {approval.approvalExpiresAt ? formatTime(approval.approvalExpiresAt) : '미정'}
-                      {approval.latestSummary ? ` · ${approval.latestSummary}` : ''}
-                    </p>
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn btn--primary"
-                        disabled={busy !== null}
-                        onClick={() => void handleDecision(approval.id, 'approve')}
-                      >
-                        {busy === 'approve' ? '처리 중…' : '승인'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy !== null}
-                        onClick={() => void handleDecision(approval.id, 'reject')}
-                      >
-                        반려
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy !== null || !selectedPlanId}
-                        onClick={() => void loadGraph(approval.rootTaskId ?? approval.id)}
-                      >
-                        그래프 보기
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={busy !== null}
+                  onClick={() => void loadGraph(selectedApproval.rootTaskId ?? selectedApproval.id)}
+                >
+                  그래프 보기
+                </button>
+              </div>
+              <p className="subtle-note">
+                승인은 요청 당시의 payload·결과 해시에 묶입니다. 그 뒤 내용이 바뀌면 서버가 거절합니다.
+              </p>
+            </DetailSheet>
+          ) : null}
         </section>
       </div>
 

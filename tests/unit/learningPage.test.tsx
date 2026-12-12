@@ -318,7 +318,8 @@ describe('/learning', () => {
     renderPage()
 
     await screen.findByRole('heading', { name: '학습 제안' })
-    const rollbackInput = screen.getByLabelText('공고 확인 순서 개선 원복 사유')
+    await user.click(screen.getByRole('button', { name: /공고 확인 순서 개선/ }))
+    const rollbackInput = await screen.findByLabelText('공고 확인 순서 개선 원복 사유')
     const rollbackButton = screen.getByRole('button', { name: '원복' })
     expect(rollbackButton).toBeDisabled()
 

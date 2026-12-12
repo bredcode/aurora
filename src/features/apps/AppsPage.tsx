@@ -20,6 +20,8 @@ import {
   lifecycleLabel,
 } from '../agent/agentLabels'
 import { CAPABILITY_CHECKS, BINDING_REGISTRATION_NOTE } from './capabilityMatrix'
+import { CompactList, CompactRow, DetailList, DetailSheet } from '../admin/ui'
+import { useDetailSelection } from '../admin/useDetailSelection'
 
 const FALLBACK_VOCABULARY: BindingVocabulary = {
   lifecycle: ['candidate', 'probation', 'active', 'reserve', 'disabled', 'eos'],
@@ -363,6 +365,8 @@ export function AppsPage() {
   }
 
   const envNote = env.issue ? ENV_ISSUE_MESSAGE[env.issue] : ENV_ISSUE_MESSAGE.missing
+  const detail = useDetailSelection()
+  const selectedAllBinding = allBindings.find((binding) => binding.id === detail.selectedId) ?? null
   const selectedBinding = allBindings.find((binding) => binding.id === form.bindingId) ?? null
   const needsConfirm = selectedBinding?.userDisabled === true && selectedBinding.lifecycle === 'disabled'
 
@@ -437,25 +441,65 @@ export function AppsPage() {
             ) : null}
 
             {allBindings.length > 0 ? (
-              <ul className="list">
+              <CompactList label="전체 바인딩 목록">
                 {allBindings.map((binding) => (
-                  <li key={binding.id}>
-                    <strong>{binding.name}</strong> · {binding.agentName ?? '에이전트 미지정'} →{' '}
-                    {binding.appName ?? '앱 미지정'} / {binding.accountLabel ?? '계정 미지정'}{' '}
-                    <span className={`badge ${lifecycleBadge(binding.lifecycle)}`}>
-                      {lifecycleLabel(binding.lifecycle)}
-                    </span>{' '}
-                    <span className={`badge ${availabilityBadge(binding.availability)}`}>
-                      {availabilityLabel(binding.availability)}
-                    </span>
-                    <div className="task-meta">
-                      <span className="code-inline">{binding.id}</span> · version {binding.version} · 관측{' '}
-                      {formatTime(binding.availabilityObservedAt)} · 접속 {formatTime(binding.lastContactAt)}
-                      {binding.scheduleEvidence ? ` · 예약 증거 ${binding.scheduleEvidence}` : ''}
-                    </div>
-                  </li>
+                  <CompactRow
+                    key={binding.id}
+                    title={binding.name}
+                    status={{ label: lifecycleLabel(binding.lifecycle), tone: lifecycleBadge(binding.lifecycle) }}
+                    meta={[
+                      `${binding.agentName ?? '에이전트 미지정'} → ${binding.appName ?? '앱 미지정'} / ${binding.accountLabel ?? '계정 미지정'}`,
+                      `가용성 ${availabilityLabel(binding.availability)} · 접속 ${formatTime(binding.lastContactAt)}`,
+                    ]}
+                    open={detail.selectedId === binding.id}
+                    onOpen={detail.openFrom(binding.id)}
+                  />
                 ))}
-              </ul>
+              </CompactList>
+            ) : null}
+
+            {selectedAllBinding ? (
+              <DetailSheet
+                eyebrow="앱 바인딩"
+                title={selectedAllBinding.name}
+                meta={`${selectedAllBinding.agentName ?? '에이전트 미지정'} → ${selectedAllBinding.appName ?? '앱 미지정'} / ${selectedAllBinding.accountLabel ?? '계정 미지정'}`}
+                badge={
+                  <span className={`badge ${availabilityBadge(selectedAllBinding.availability)}`}>
+                    {availabilityLabel(selectedAllBinding.availability)}
+                  </span>
+                }
+                onClose={detail.close}
+                returnFocusRef={detail.triggerRef}
+              >
+                <DetailList
+                  items={[
+                    { label: '생애주기', value: lifecycleLabel(selectedAllBinding.lifecycle) },
+                    { label: '가용성', value: availabilityLabel(selectedAllBinding.availability) },
+                    { label: '실행 방식', value: selectedAllBinding.mode ?? '미확인' },
+                    { label: '바인딩 ID', value: <span className="code-inline">{selectedAllBinding.id}</span> },
+                    { label: '버전', value: `v${selectedAllBinding.version}` },
+                    { label: '마지막 관측', value: formatTime(selectedAllBinding.availabilityObservedAt) },
+                    { label: '마지막 접속', value: formatTime(selectedAllBinding.lastContactAt) },
+                    {
+                      label: '예약 증거',
+                      value: selectedAllBinding.scheduleEvidence ?? '기록 없음 — 앱 자체 예약은 이 화면이 알 수 없습니다',
+                    },
+                    { label: '사용자 상태', value: selectedAllBinding.userDisabled ? '사용자가 끈 상태' : '사용자가 끄지 않음' },
+                  ]}
+                />
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      setForm((prev) => ({ ...prev, bindingId: selectedAllBinding.id }))
+                      detail.close()
+                    }}
+                  >
+                    상태 변경에 선택
+                  </button>
+                </div>
+              </DetailSheet>
             ) : null}
           </section>
 

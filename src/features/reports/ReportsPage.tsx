@@ -1,3 +1,4 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { auroraApi, type ReportSummary } from '../../lib/auroraApi'
@@ -12,6 +13,9 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -46,7 +50,9 @@ export function ReportsPage() {
   const operator = useOperator()
   const [filter, setFilter] = useState({ kind: '', status: '', query: '', from: '', to: '' })
   const [page, setPage] = useState(0)
-  const [selected, setSelected] = useState<string | null>(null)
+  const detailSelection = useDetailSelection()
+  const selected = detailSelection.selectedId
+  const setSelected = detailSelection.select
   const limit = 20
 
   const key = useMemo(
@@ -224,58 +230,58 @@ export function ReportsPage() {
 
         {list.loading && !list.data ? <Loading /> : null}
 
-        <div className="split">
-          <section className="card" aria-labelledby="report-list-title">
-            <div className="card-head">
-              <h2 id="report-list-title" className="card-title">
-                목록 {list.data?.total ?? 0}건
-              </h2>
-            </div>
-            {list.data && list.data.reports.length === 0 ? <Empty>조건에 맞는 보고서가 없습니다.</Empty> : null}
-            <ul className="list">
-              {(list.data?.reports ?? []).map((report) => (
-                <li key={report.id}>
-                  <button
-                    type="button"
-                    className={`thread-button ${selected === report.id ? 'thread-button--active' : ''}`}
-                    onClick={() => setSelected(report.id)}
-                    aria-pressed={selected === report.id}
-                  >
-                    <span className="thread-title">
-                      {reportKindLabel(report.kind)} · {report.summary}
-                    </span>
-                    <span className="thread-meta">
-                      {reportStatusLabel(report.status)} · {report.authorName ?? '알 수 없음'} ·{' '}
-                      {formatTime(report.createdAt)} · 출처 {report.sources.length}건
-                    </span>
-                  </button>
-                </li>
+        <section className="card" aria-labelledby="report-list-title">
+          <div className="card-head">
+            <h2 id="report-list-title" className="card-title">
+              목록 {list.data?.total ?? 0}건
+            </h2>
+            <Badge tone="badge--muted">누르면 원문이 열립니다</Badge>
+          </div>
+          {list.data && list.data.reports.length === 0 ? <Empty>조건에 맞는 보고서가 없습니다.</Empty> : null}
+          {list.data && list.data.reports.length > 0 ? (
+            <CompactList label="보고서 목록">
+              {list.data.reports.map((report) => (
+                <CompactRow
+                  key={report.id}
+                  title={`${reportKindLabel(report.kind)} · ${report.summary}`}
+                  status={{
+                    label: reportStatusLabel(report.status),
+                    tone: report.status === 'verified' ? 'badge--ok' : 'badge--muted',
+                  }}
+                  meta={[
+                    report.authorName ?? '작성자 알 수 없음',
+                    formatTime(report.createdAt),
+                    `출처 ${report.sources.length}건`,
+                  ]}
+                  open={selected === report.id}
+                  onOpen={detailSelection.openFrom(report.id)}
+                />
               ))}
-            </ul>
-            <Pager
-              total={list.data?.total ?? 0}
-              offset={page * limit}
-              limit={limit}
-              nextOffset={list.data?.nextOffset ?? null}
-              onOffset={(next) => setPage(Math.floor(next / limit))}
-            />
-          </section>
+            </CompactList>
+          ) : null}
+          <Pager
+            total={list.data?.total ?? 0}
+            offset={page * limit}
+            limit={limit}
+            nextOffset={list.data?.nextOffset ?? null}
+            onOffset={(next) => setPage(Math.floor(next / limit))}
+          />
+        </section>
 
-          <section className="card" aria-labelledby="report-detail-title">
-            <div className="card-head">
-              <h2 id="report-detail-title" className="card-title">
-                {active ? active.summary : '보고서를 선택하세요'}
-              </h2>
-              {active ? (
-                <Badge tone={active.status === 'verified' ? 'badge--ok' : 'badge--muted'}>
-                  {reportStatusLabel(active.status)}
-                </Badge>
-              ) : null}
-            </div>
-
-            {!active ? (
-              <Empty>왼쪽 목록에서 보고서를 고르면 원본과 출처가 표시됩니다.</Empty>
-            ) : detail.loading && !detail.data ? (
+        {active ? (
+          <DetailSheet
+            eyebrow={`보고서 · ${reportKindLabel(active.kind)}`}
+            title={active.summary}
+            meta={`작성 ${active.authorName ?? '알 수 없음'} · ${formatTime(active.createdAt)}`}
+            badge={
+              <Badge tone={active.status === 'verified' ? 'badge--ok' : 'badge--muted'}>
+                {reportStatusLabel(active.status)}
+              </Badge>
+            }
+            onClose={detailSelection.close}
+            returnFocusRef={detailSelection.triggerRef}
+          >
+            {detail.loading && !detail.data ? (
               <Loading label="원본을 불러오는 중…" />
             ) : (
               <>
@@ -342,8 +348,8 @@ export function ReportsPage() {
                 ) : null}
               </>
             )}
-          </section>
-        </div>
+          </DetailSheet>
+        ) : null}
       </AdminGate>
     </>
   )

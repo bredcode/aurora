@@ -1,3 +1,4 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { auroraApi, type NotificationItem } from '../../lib/auroraApi'
@@ -12,6 +13,9 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -41,6 +45,7 @@ export function NotificationsPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const detail = useDetailSelection()
   const limit = 25
 
   const list = useEnvelope(
@@ -78,6 +83,8 @@ export function NotificationsPage() {
   }
 
   const settings = list.data?.settings
+  const selectedNotification =
+    (list.data?.notifications ?? []).find((item) => item.id === detail.selectedId) ?? null
 
   return (
     <>
@@ -233,66 +240,22 @@ export function NotificationsPage() {
               {list.data.notifications.length === 0 ? (
                 <Empty>조건에 맞는 알림이 없습니다. 조건이 생기면 이 화면을 열 때 관측되어 추가됩니다.</Empty>
               ) : (
-                <ul className="list notification-list">
+                <CompactList label="알림 목록">
                   {list.data.notifications.map((item) => (
-                    <li key={item.id} className="notification-item">
-                      <div className="card-head">
-                        <div>
-                          <h3 className="card-title">{item.title}</h3>
-                          <p className="card-meta">
-                            {categoryLabel(item.category)} · {formatTime(item.lastSeenAt)} · 관측 {item.occurrenceCount}회
-                          </p>
-                        </div>
-                        <div className="chips">
-                          <Badge tone={severityBadge(item.severity)}>{severityLabel(item.severity)}</Badge>
-                          <Badge tone={item.state === 'unread' ? 'badge--wait' : 'badge--muted'}>
-                            {item.state === 'unread' ? '미확인' : item.state === 'acknowledged' ? '확인' : '닫힘'}
-                          </Badge>
-                          {item.stillActive ? <Badge tone="badge--warn">진행 중</Badge> : <Badge tone="badge--ok">해소됨</Badge>}
-                        </div>
-                      </div>
-                      <p className="card-text">{item.summary}</p>
-                      {item.reopened ? <p className="card-meta">확인 뒤 새 관측이 있어 다시 열렸습니다.</p> : null}
-                      {item.snoozed ? <p className="card-meta">다시 알림: {formatTime(item.snoozedUntil)}</p> : null}
-                      <div className="btn-row">
-                        {item.state !== 'acknowledged' ? (
-                          <button
-                            type="button"
-                            className="btn"
-                            onClick={() => void act(item, 'ack')}
-                            disabled={busy !== null}
-                          >
-                            확인
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn"
-                            onClick={() => void act(item, 'unack')}
-                            disabled={busy !== null}
-                          >
-                            미확인으로
-                          </button>
-                        )}
-                        <button type="button" className="btn btn--ghost" onClick={() => void act(item, 'snooze')} disabled={busy !== null}>
-                          1시간 미루기
-                        </button>
-                        <button type="button" className="btn btn--ghost" onClick={() => void act(item, 'dismiss')} disabled={busy !== null}>
-                          닫기
-                        </button>
-                        {item.taskId ? (
-                          <Link className="link-button" to={`/tasks?query=${encodeURIComponent(item.taskTitle ?? '')}`}>
-                            업무 보기
-                          </Link>
-                        ) : null}
-                      </div>
-                      <details className="details">
-                        <summary>fingerprint·메타</summary>
-                        <pre className="pre-block">{JSON.stringify({ fingerprint: item.fingerprint, meta: item.meta }, null, 2)}</pre>
-                      </details>
-                    </li>
+                    <CompactRow
+                      key={item.id}
+                      title={item.title}
+                      status={{ label: severityLabel(item.severity), tone: severityBadge(item.severity) }}
+                      meta={[
+                        item.state === 'unread' ? '미확인' : item.state === 'acknowledged' ? '확인' : '닫힘',
+                        item.stillActive ? '진행 중' : '해소됨',
+                        `${categoryLabel(item.category)} · ${formatTime(item.lastSeenAt)}`,
+                      ]}
+                      open={detail.selectedId === item.id}
+                      onOpen={detail.openFrom(item.id)}
+                    />
                   ))}
-                </ul>
+                </CompactList>
               )}
               <Pager
                 total={list.data.total}
@@ -306,6 +269,89 @@ export function NotificationsPage() {
                 알림으로 나타납니다.
               </PermissionNote>
             </section>
+
+            {selectedNotification ? (
+              <DetailSheet
+                eyebrow={`알림 · ${categoryLabel(selectedNotification.category)}`}
+                title={selectedNotification.title}
+                meta={`${formatTime(selectedNotification.lastSeenAt)} · 관측 ${selectedNotification.occurrenceCount}회`}
+                badge={<Badge tone={severityBadge(selectedNotification.severity)}>{severityLabel(selectedNotification.severity)}</Badge>}
+                onClose={detail.close}
+                returnFocusRef={detail.triggerRef}
+                footer={
+                  <div className="approval-actions">
+                    {selectedNotification.state !== 'acknowledged' ? (
+                      <button
+                        type="button"
+                        className="btn btn--primary btn--action"
+                        onClick={() => void act(selectedNotification, 'ack')}
+                        disabled={busy !== null}
+                      >
+                        확인
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn--action"
+                        onClick={() => void act(selectedNotification, 'unack')}
+                        disabled={busy !== null}
+                      >
+                        미확인으로
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--action"
+                      onClick={() => void act(selectedNotification, 'snooze')}
+                      disabled={busy !== null}
+                    >
+                      1시간 미루기
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--danger btn--action"
+                      onClick={() => void act(selectedNotification, 'dismiss')}
+                      disabled={busy !== null}
+                    >
+                      닫기
+                    </button>
+                  </div>
+                }
+              >
+                <div className="chips">
+                  <Badge tone={selectedNotification.state === 'unread' ? 'badge--wait' : 'badge--muted'}>
+                    {selectedNotification.state === 'unread'
+                      ? '미확인'
+                      : selectedNotification.state === 'acknowledged'
+                        ? '확인'
+                        : '닫힘'}
+                  </Badge>
+                  {selectedNotification.stillActive ? (
+                    <Badge tone="badge--warn">진행 중</Badge>
+                  ) : (
+                    <Badge tone="badge--ok">해소됨</Badge>
+                  )}
+                </div>
+                <p className="card-text">{selectedNotification.summary}</p>
+                {selectedNotification.reopened ? (
+                  <p className="card-meta">확인 뒤 새 관측이 있어 다시 열렸습니다.</p>
+                ) : null}
+                {selectedNotification.snoozed ? (
+                  <p className="card-meta">다시 알림: {formatTime(selectedNotification.snoozedUntil)}</p>
+                ) : null}
+                {selectedNotification.taskId ? (
+                  <Link className="link-button" to={`/tasks?query=${encodeURIComponent(selectedNotification.taskTitle ?? '')}`}>
+                    업무 보기
+                  </Link>
+                ) : null}
+                <details className="details">
+                  <summary>fingerprint·메타</summary>
+                  <pre className="pre-block">
+                    {JSON.stringify({ fingerprint: selectedNotification.fingerprint, meta: selectedNotification.meta }, null, 2)}
+                  </pre>
+                </details>
+              </DetailSheet>
+            ) : null}
           </>
         ) : null}
       </AdminGate>

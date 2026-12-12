@@ -7,7 +7,7 @@
  * screen renders a heading with a real identity gate. They are UNIT (MOCK), not
  * INTEGRATION and not REAL-APP (AGENTS.md §3).
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -443,6 +443,10 @@ describe('P6 /tasks', () => {
 
     expect(await screen.findByText('의존 업무')).toBeInTheDocument()
     expect(screen.getByText('선행 1건 대기')).toBeInTheDocument()
+    // The list is a summary row; the whole task, including review, is one tap in.
+    await user.click(screen.getByRole('button', { name: /의존 업무/ }))
+    const sheet = await screen.findByRole('dialog')
+    expect(within(sheet).getByText('선행 작업')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '검수 적용' }))
 
     await waitFor(() =>
@@ -499,7 +503,11 @@ describe('P6 /goals', () => {
 
     expect((await screen.findAllByText('주간 보고 자동화')).length).toBeGreaterThan(0)
     expect(screen.getAllByText('미측정').length).toBeGreaterThan(0)
-    expect(screen.getByText(/측정값이 없어 진행률을 표시하지 않습니다/)).toBeInTheDocument()
+    // The unmeasured state is stated inside the goal's detail, not faked as 0%.
+    await user.click(screen.getByRole('button', { name: /주간 보고 자동화/ }))
+    expect(await screen.findByText(/측정값이 없어 진행률을 표시하지 않습니다/)).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '진행률 미측정' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '상세 닫기' }))
 
     await user.selectOptions(screen.getByLabelText(/목표 \*/), 'goal-1')
     await user.type(screen.getByLabelText(/측정값/), '5')
@@ -588,6 +596,8 @@ describe('P6 /notifications', () => {
     expect(screen.getAllByText('not_connected').length).toBeGreaterThan(0)
     expect(screen.getByText(/외부 전송은 연결되어 있지 않습니다/)).toBeInTheDocument()
 
+    await user.click(screen.getByRole('button', { name: /승인 대기 · 업무/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '확인' }))
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith('v1_ack_notification', expect.objectContaining({ p_notification_id: 'n-1', p_action: 'ack' })),
@@ -661,7 +671,8 @@ describe('P6 /approvals', () => {
     renderPage(<ApprovalsPage />)
 
     expect(await screen.findByText('결제 없는 게시')).toBeInTheDocument()
-    expect(screen.getByText(/abcdef0123456789/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /결제 없는 게시/ }))
+    expect(await screen.findByText(/abcdef0123456789/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '승인' }))
 
     await waitFor(() =>
@@ -816,11 +827,13 @@ describe('P6 remaining menus', () => {
 
     const agents = renderPage(<AgentsPage />)
     expect(await screen.findByText('Agent One')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: /Agent One/ }))
     expect(await screen.findByText('read_public')).toBeInTheDocument()
     agents.unmount()
 
     const collaboration = renderPage(<CollaborationPage />)
     expect((await screen.findAllByText('협업 스레드')).length).toBeGreaterThan(0)
+    await userEvent.setup().click(screen.getByRole('button', { name: /협업 스레드/ }))
     expect(await screen.findByText('숫자를 정정합니다.')).toBeInTheDocument()
     collaboration.unmount()
 

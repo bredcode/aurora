@@ -218,7 +218,10 @@ describe('/memory', () => {
     expect(screen.getAllByText(/전역 정책|워크스페이스/).length).toBeGreaterThan(0)
     expect(screen.getByText('만료')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '기억 충돌 검토' })).toBeInTheDocument()
-    expect(screen.getByText(/토요일도 13시까지/)).toBeInTheDocument()
+    // The disputed body is one tap in, inside its own detail sheet.
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /창고 수령.*v1/ }))
+    expect(await screen.findByText(/토요일도 공식 공지로 확인되지 않았다|토요일 수령은 공식 공지로 확인되지 않았다/)).toBeInTheDocument()
   })
 
   it('never offers a secret sensitivity in the proposal form', async () => {
@@ -265,7 +268,8 @@ describe('/memory', () => {
     renderPage()
 
     await screen.findByRole('heading', { name: '기억 충돌 검토' })
-    await user.click(screen.getByRole('button', { name: '검증된 사실로 승인' }))
+    await user.click(screen.getByRole('button', { name: /창고 수령.*제안자/ }))
+    await user.click(await screen.findByRole('button', { name: '검증된 사실로 승인' }))
 
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith(
