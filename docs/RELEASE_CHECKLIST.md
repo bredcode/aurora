@@ -93,7 +93,7 @@
 
 - [x] §12.1 15개 라우트(`/home`·`/chat`·`/workspaces`·`/agents`·`/apps`·`/tasks`·`/goals`·`/collaboration`·`/reports`·`/memory`·`/approvals`·`/notifications`·`/ops`·`/development`·`/settings`)와 `/agent`·`/planning`·`/learning` 유지
 - [x] PC 사이드바·모바일 드로어/하단 내비, 라이트/다크/시스템 테마, 메뉴 즐겨찾기, 메뉴 검색, 페이지네이션, 빈/오류/로딩 상태
-- [x] 홈 행동 우선 순서와 숨길 수 없는 긴급 배너·업무 상태 요약, 휴대폰 채팅 단일 페인·고정 작성창·스레드별 초안 격리, 업무 상태 칩·접이식 고급 필터, 승인 검토표·큰 결정 버튼·충돌 새로고침, /ops 연결 검증 상태 — UNIT `uiPages.test.tsx` 9건(D-064)
+- [x] 홈 행동 우선 순서와 숨길 수 없는 긴급 배너·업무 상태 요약, 휴대폰 채팅 단일 페인·고정 작성창·스레드별 초안 격리, 업무 상태 칩·접이식 고급 필터, 승인 검토표·큰 결정 버튼·충돌 새로고침, /ops 연결 검증 상태 — UNIT `uiPages.test.tsx` 10건(D-064)
 - [ ] 실제 Chromium 가로 넘침 320~1920px — `npm run test:e2e`가 CI에서 검사(로컬 러너 NSS 미설치로 미실행)
 - [ ] 실제 기기(Android/iOS) 화면·키보드 확인 — 운영 DB·세션 필요
 - [x] 모든 버튼 onClick/submit 소스 검사(미동작 버튼 0) — `tests/unit/preferences.test.ts`

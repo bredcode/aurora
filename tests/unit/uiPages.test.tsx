@@ -35,6 +35,7 @@ import { HomePage } from '../../src/features/home/HomePage'
 import { ChatPage } from '../../src/features/chat/ChatPage'
 import { TasksPage } from '../../src/features/tasks/TasksPage'
 import { ApprovalsPage } from '../../src/features/approvals/ApprovalsPage'
+import { OpsPage } from '../../src/features/ops/OpsPage'
 
 function makeSession(): Session {
   return {
@@ -408,7 +409,9 @@ describe('UI-Pages /approvals', () => {
     approvalReportId: null,
     latestSummary: '게시 준비 완료',
     approvalRequestedAt: '2026-12-11T08:00:00Z',
-    approvalExpiresAt: '2026-12-12T08:00:00Z',
+    // Far future on purpose: this fixture must stay unexpired whatever the clock
+    // says when the suite runs (Codex review on PR #34).
+    approvalExpiresAt: '2099-12-31T00:00:00Z',
   }
 
   it('states that the cost is unknown and asks for a refresh after a conflict', async () => {
@@ -452,5 +455,61 @@ describe('UI-Pages /approvals', () => {
     expect(await screen.findByText('만료됨')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '승인' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '반려' })).toBeDisabled()
+  })
+})
+
+describe('UI-Pages /ops verification board', () => {
+  const binding = (overrides: Record<string, unknown>) => ({
+    id: 'b-1',
+    name: '앱 A',
+    lifecycle: 'active',
+    availability: 'unknown',
+    availabilityObservedAt: null,
+    lastContactAt: null,
+    agentId: 'agent-1',
+    agentName: 'Agent One',
+    appId: 'app-1',
+    appName: '앱 A',
+    appAccountId: null,
+    accountLabel: 'main',
+    mode: 'web_pull',
+    priority: 1,
+    scheduleEvidence: 'unknown',
+    capabilities: [],
+    quotaGroup: null,
+    userDisabled: false,
+    entityStatus: 'active',
+    version: 1,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-11T00:00:00Z',
+    ...overrides,
+  })
+
+  it('describes what was observed and refuses to claim a login without executor evidence', async () => {
+    const fresh = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+    const stale = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+    setup({
+      v1_get_ops_summary: () => envelope(OPS),
+      v1_list_bindings: () =>
+        envelope({
+          bindings: [
+            binding({ id: 'b-fresh', lastContactAt: fresh }),
+            binding({ id: 'b-stale', lastContactAt: stale }),
+            binding({ id: 'b-setup', appName: null, accountLabel: null }),
+            binding({ id: 'b-probation', lifecycle: 'probation' }),
+          ],
+          count: 4,
+        }),
+    })
+    renderPage(<OpsPage />)
+
+    expect(await screen.findByText('연결 검증 상태')).toBeInTheDocument()
+    expect(screen.getByText('가용 관측 · 접속 시각 기록')).toBeInTheDocument()
+    expect(screen.getAllByText('확인 필요').length).toBeGreaterThan(0)
+    expect(screen.getByText('초기 설정 필요')).toBeInTheDocument()
+    expect(screen.getByText('설정 완료 · 검증 대기')).toBeInTheDocument()
+    // The timestamp is not login evidence: an admin availability call stamps it too.
+    expect(screen.queryByText('로그인 확인')).not.toBeInTheDocument()
+    expect(screen.getByText(/“로그인 확인”과 “업무 수행 확인”은 이 표에서 만들지 않습니다/)).toBeInTheDocument()
   })
 })

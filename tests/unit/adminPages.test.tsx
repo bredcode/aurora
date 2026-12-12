@@ -629,7 +629,9 @@ describe('P6 /approvals', () => {
       approvalReportId: null,
       latestSummary: '게시 준비 완료',
       approvalRequestedAt: '2026-12-11T08:00:00Z',
-      approvalExpiresAt: '2026-12-12T08:00:00Z',
+      // Far future: an expired fixture would disable the button and this test
+      // would fail after that date, whatever the code does.
+      approvalExpiresAt: '2099-12-31T00:00:00Z',
     }
     const client = setup({
       v1_list_approvals: () => envelope({ approvals: [approval], count: 1 }),

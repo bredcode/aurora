@@ -86,12 +86,15 @@ export function HomePage() {
   const observation = briefing.data?.observation
   const queue = ops.data?.tasks.queue ?? null
 
-  // The urgent banner never depends on a widget being shown. It only counts what
-  // the server returned; a screen that failed to load says so instead of 0.
+  // The urgent banner never depends on a widget being shown. It counts the SQL
+  // totals, not the preview rows: `facts.failures` is capped by the server, so
+  // using its length would report twenty failures as eight (Codex review on
+  // PR #34). A screen that failed to load says so instead of 0.
   const failures = facts?.failures ?? []
+  const failureCount = facts?.counts.failures ?? 0
   const approvalsWaiting = facts?.counts.approvalsWaiting ?? 0
   const unreadCritical = facts?.counts.unreadCritical ?? 0
-  const urgentCount = failures.length + approvalsWaiting + unreadCritical
+  const urgentCount = failureCount + approvalsWaiting + unreadCritical
   const urgentKnown = Boolean(facts)
 
   const lastContactFor = (agentId: string) => {
@@ -189,9 +192,11 @@ export function HomePage() {
       <article className="card" key="failures">
         <div className="card-head">
           <h2 className="card-title">실패·차단</h2>
-          <Badge tone={facts.failures.length > 0 ? 'badge--warn' : 'badge--ok'}>전일 {facts.failures.length}건</Badge>
+          <Badge tone={facts.counts.failures > 0 ? 'badge--warn' : 'badge--ok'}>
+            전일 {facts.counts.failures}건
+          </Badge>
         </div>
-        {facts.failures.length === 0 ? (
+        {facts.counts.failures === 0 ? (
           <Empty>전일 실패·차단으로 기록된 업무가 없습니다.</Empty>
         ) : (
           <ul className="list">
@@ -205,6 +210,11 @@ export function HomePage() {
             ))}
           </ul>
         )}
+        {facts.failures.length < facts.counts.failures ? (
+          <p className="card-meta">
+            앞부분 {facts.failures.length}건만 표시합니다. 전체 {facts.counts.failures}건은 업무 화면에서 확인하세요.
+          </p>
+        ) : null}
       </article>
     ) : null,
 
@@ -315,10 +325,13 @@ export function HomePage() {
                 </p>
               ) : (
                 <ul className="alert-list">
-                  {failures.length > 0 ? (
+                  {failureCount > 0 ? (
                     <li className="alert-item">
-                      <strong>전일 실패·차단 {failures.length}건</strong>
-                      <span>{failureCodeSummary(failures)}</span>
+                      <strong>전일 실패·차단 {failureCount}건</strong>
+                      <span>
+                        {failureCodeSummary(failures)}
+                        {failures.length < failureCount ? ` · 표본 ${failures.length}건` : ''}
+                      </span>
                     </li>
                   ) : null}
                   {approvalsWaiting > 0 ? (
