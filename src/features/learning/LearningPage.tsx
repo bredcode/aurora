@@ -21,6 +21,8 @@ import {
   proposalStateLabel,
   riskLabel,
 } from '../memory/memoryLabels'
+import { CompactList, CompactRow, DetailSheet } from '../admin/ui'
+import { useDetailSelection } from '../admin/useDetailSelection'
 
 const RISK_CLASSES: LearningRiskClass[] = [
   'low',
@@ -123,6 +125,8 @@ export function LearningPage() {
     frozen: false,
   })
   const [evaluations, setEvaluations] = useState<EvaluationSummary[]>([])
+  // One selection for both lists, so two detail sheets can never stack.
+  const detail = useDetailSelection()
   const [agents, setAgents] = useState<AgentSummary[]>([])
 
   const [busy, setBusy] = useState<string | null>(null)
@@ -393,6 +397,11 @@ export function LearningPage() {
   const envNote = env.issue ? ENV_ISSUE_MESSAGE[env.issue] : ENV_ISSUE_MESSAGE.missing
   const isAdmin = entity?.role === 'admin'
 
+  const [detailKind, detailId] = (detail.selectedId ?? '').split(':')
+  const selectedProposal = detailKind === 'proposal' ? proposals.find((proposal) => proposal.id === detailId) ?? null : null
+  const selectedEvaluation =
+    detailKind === 'evaluation' ? evaluations.find((evaluation) => evaluation.id === detailId) ?? null : null
+
   return (
     <>
       <section className="page-head" aria-labelledby="learning-title">
@@ -452,47 +461,74 @@ export function LearningPage() {
         {proposals.length === 0 ? (
           <p className="card-text">등록된 학습 제안이 없습니다.</p>
         ) : (
-          <ul className="list">
+          <>
+          <CompactList label="학습 제안 목록">
             {proposals.map((proposal) => (
-              <li key={proposal.id}>
-                <strong>{proposal.title}</strong>{' '}
-                <span className={`badge ${proposalStateBadge(proposal.state)}`}>
-                  {proposalStateLabel(proposal.state)}
-                </span>{' '}
-                <span className="badge badge--muted">위험 {riskLabel(proposal.riskClass)}</span>{' '}
-                {proposal.autoPromotable ? null : <span className="badge badge--wait">자동 승격 불가</span>}
-                <div className="task-meta">
-                  {proposal.kind} · 표본 {proposal.sampleSize ?? 0}/
-                  {String(proposal.sample.minSampleSize ?? '—')} · 원복{' '}
-                  <span className="code-inline">{proposal.rollbackVersion}</span> ·{' '}
-                  {formatTime(proposal.createdAt)} · 제안 {proposal.proposedByName ?? proposal.proposedBy}
-                </div>
-                <p className="card-text">{proposal.rationale}</p>
-                {proposal.failureReason ? (
-                  <p className="help">실패·원복 사유: {proposal.failureReason}</p>
-                ) : null}
-                {isAdmin && proposal.state === 'promoted' ? (
-                  <div className="btn-row">
-                    <input
-                      className="input"
-                      aria-label={`${proposal.title} 원복 사유`}
-                      placeholder="원복 사유"
-                      value={rollbackReason}
-                      onChange={(event) => setRollbackReason(event.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void handleRollback(proposal)}
-                      disabled={busy !== null || !rollbackReason.trim()}
-                    >
-                      {busy === `rollback:${proposal.id}` ? '원복 중…' : '원복'}
-                    </button>
-                  </div>
-                ) : null}
-              </li>
+              <CompactRow
+                key={proposal.id}
+                title={proposal.title}
+                status={{ label: proposalStateLabel(proposal.state), tone: proposalStateBadge(proposal.state) }}
+                meta={[
+                  `${proposal.kind} · 위험 ${riskLabel(proposal.riskClass)}`,
+                  proposal.autoPromotable ? '자동 승격 가능' : '자동 승격 불가',
+                  `원복 ${proposal.rollbackVersion}`,
+                ]}
+                open={detail.selectedId === `proposal:${proposal.id}`}
+                onOpen={detail.openFrom(`proposal:${proposal.id}`)}
+              />
             ))}
-          </ul>
+          </CompactList>
+          {selectedProposal ? (
+            <DetailSheet
+              eyebrow={`학습 제안 · ${selectedProposal.kind}`}
+              title={selectedProposal.title}
+              meta={`위험 ${riskLabel(selectedProposal.riskClass)} · 표본 ${selectedProposal.sampleSize ?? 0}/${String(
+                selectedProposal.sample.minSampleSize ?? '—',
+              )} · 제안 ${selectedProposal.proposedByName ?? selectedProposal.proposedBy}`}
+              badge={
+                <span className={`badge ${proposalStateBadge(selectedProposal.state)}`}>
+                  {proposalStateLabel(selectedProposal.state)}
+                </span>
+              }
+              onClose={detail.close}
+              returnFocusRef={detail.triggerRef}
+            >
+              {error ? (
+                <div className="notice notice--warn" role="alert">
+                  {error}
+                </div>
+              ) : null}
+              <p className="card-text">{selectedProposal.rationale}</p>
+              <div className="chips">
+                <span className="chip">원복 {selectedProposal.rollbackVersion}</span>
+                <span className="chip">{formatTime(selectedProposal.createdAt)}</span>
+                {selectedProposal.autoPromotable ? null : <span className="chip chip--warn">자동 승격 불가</span>}
+              </div>
+              {selectedProposal.failureReason ? (
+                <p className="help">실패·원복 사유: {selectedProposal.failureReason}</p>
+              ) : null}
+              {isAdmin && selectedProposal.state === 'promoted' ? (
+                <div className="btn-row">
+                  <input
+                    className="input"
+                    aria-label={`${selectedProposal.title} 원복 사유`}
+                    placeholder="원복 사유"
+                    value={rollbackReason}
+                    onChange={(event) => setRollbackReason(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void handleRollback(selectedProposal)}
+                    disabled={busy !== null || !rollbackReason.trim()}
+                  >
+                    {busy === `rollback:${selectedProposal.id}` ? '원복 중…' : '원복'}
+                  </button>
+                </div>
+              ) : null}
+            </DetailSheet>
+          ) : null}
+          </>
         )}
       </section>
 
@@ -833,27 +869,52 @@ export function LearningPage() {
         {evaluations.length === 0 ? (
           <p className="card-text">기록된 평가가 없습니다.</p>
         ) : (
-          <ul className="list">
+          <>
+          <CompactList label="성과 평가 목록">
             {evaluations.map((evaluation) => (
-              <li key={evaluation.id}>
-                <strong>{evaluation.subjectName ?? evaluation.subjectAgentId}</strong>{' '}
-                <span className="badge badge--ok">{evaluation.totalScore ?? '미측정'} / 100</span>{' '}
-                <span className="badge badge--muted">측정 비중 {Math.round(evaluation.coverage * 100)}%</span>
-                <div className="task-meta">
-                  {formatTime(evaluation.periodStart)} → {formatTime(evaluation.periodEnd)} · 표본{' '}
-                  {evaluation.sampleSize ?? '—'} · 평가자 {evaluation.evaluatorName ?? '—'}
-                </div>
-                <div className="grid grid-2">
-                  {evaluation.items.map((item: EvaluationItem) => (
-                    <p className="help" key={item.key}>
-                      {item.label}: {item.score ?? '미측정'} / {item.weight} ·{' '}
-                      {measurementLabel(item.measurement)}
-                    </p>
-                  ))}
-                </div>
-              </li>
+              <CompactRow
+                key={evaluation.id}
+                title={evaluation.subjectName ?? evaluation.subjectAgentId}
+                status={{
+                  label: `${evaluation.totalScore ?? '미측정'} / 100`,
+                  tone: evaluation.totalScore === null ? 'badge--muted' : 'badge--ok',
+                }}
+                meta={[
+                  `측정 비중 ${Math.round(evaluation.coverage * 100)}%`,
+                  `${formatTime(evaluation.periodStart)} → ${formatTime(evaluation.periodEnd)}`,
+                  `평가자 ${evaluation.evaluatorName ?? '—'}`,
+                ]}
+                open={detail.selectedId === `evaluation:${evaluation.id}`}
+                onOpen={detail.openFrom(`evaluation:${evaluation.id}`)}
+              />
             ))}
-          </ul>
+          </CompactList>
+          {selectedEvaluation ? (
+            <DetailSheet
+              eyebrow="성과 평가"
+              title={selectedEvaluation.subjectName ?? selectedEvaluation.subjectAgentId}
+              meta={`${formatTime(selectedEvaluation.periodStart)} → ${formatTime(
+                selectedEvaluation.periodEnd,
+              )} · 표본 ${selectedEvaluation.sampleSize ?? '—'} · 평가자 ${selectedEvaluation.evaluatorName ?? '—'}`}
+              badge={
+                <span className={`badge ${selectedEvaluation.totalScore === null ? 'badge--muted' : 'badge--ok'}`}>
+                  {selectedEvaluation.totalScore ?? '미측정'} / 100
+                </span>
+              }
+              onClose={detail.close}
+              returnFocusRef={detail.triggerRef}
+            >
+              <p className="card-meta">측정 비중 {Math.round(selectedEvaluation.coverage * 100)}%</p>
+              <div className="grid grid-2">
+                {selectedEvaluation.items.map((item: EvaluationItem) => (
+                  <p className="help" key={item.key}>
+                    {item.label}: {item.score ?? '미측정'} / {item.weight} · {measurementLabel(item.measurement)}
+                  </p>
+                ))}
+              </div>
+            </DetailSheet>
+          ) : null}
+          </>
         )}
       </section>
 

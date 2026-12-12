@@ -425,6 +425,10 @@ describe('UI-Pages /approvals', () => {
     renderPage(<ApprovalsPage />)
 
     expect(await screen.findByText('결제 없는 게시')).toBeInTheDocument()
+    // The approval is a summary row until pressed: the review table, the hash and
+    // the decision buttons are one tap in.
+    await user.click(screen.getByRole('button', { name: /결제 없는 게시/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByText('대상')).toBeInTheDocument()
     expect(screen.getByText('https://example.org')).toBeInTheDocument()
     expect(screen.getByText('비용 정보 없음 — 0원 확인 아님')).toBeInTheDocument()
@@ -434,12 +438,15 @@ describe('UI-Pages /approvals', () => {
     expect(approve.className).toContain('btn--action')
     await user.click(approve)
 
-    expect(await screen.findByText('CONFLICT')).toBeInTheDocument()
+    // The refusal is readable inside the open review as well as on the page behind it.
+    const sheet = screen.getByRole('dialog')
+    expect(await within(sheet).findByText('CONFLICT')).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: '최신 상태 새로고침' })).toBeInTheDocument()
     const calls = () =>
       client.rpc.mock.calls.filter((call: unknown[]) => call[0] === 'v1_decide_approval').length
     expect(calls()).toBe(1)
 
-    await user.click(screen.getByRole('button', { name: '최신 상태 새로고침' }))
+    await user.click(within(sheet).getByRole('button', { name: '최신 상태 새로고침' }))
     await waitFor(() => expect(calls()).toBe(1))
     expect(client.rpc).toHaveBeenCalledWith('v1_list_approvals', expect.anything())
   })
@@ -453,6 +460,9 @@ describe('UI-Pages /approvals', () => {
     renderPage(<ApprovalsPage />)
 
     expect(await screen.findByText('만료됨')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /결제 없는 게시/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '승인' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '반려' })).toBeDisabled()
   })

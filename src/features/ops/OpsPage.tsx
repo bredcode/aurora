@@ -1,3 +1,4 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { Link } from 'react-router-dom'
 import { auroraApi, type BindingSummary } from '../../lib/auroraApi'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
@@ -15,6 +16,10 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailList,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -47,6 +52,11 @@ export function OpsPage() {
   )
 
   const data = summary.data
+  const detail = useDetailSelection()
+  const selectedIncident =
+    (data?.incidents ?? []).find(
+      (incident, index) => `${incident.type}-${incident.taskId ?? incident.bindingId ?? index}` === detail.selectedId,
+    ) ?? null
 
   return (
     <>
@@ -251,30 +261,29 @@ export function OpsPage() {
               {data.incidents.length === 0 ? (
                 <Empty>현재 실패·차단·임대 만료·한도 소진으로 기록된 항목이 없습니다.</Empty>
               ) : (
-                <div className="table-wrap">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th scope="col">종류</th>
-                        <th scope="col">심각도</th>
-                        <th scope="col">대상</th>
-                        <th scope="col">내용</th>
-                        <th scope="col">시각</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.incidents.map((incident, index) => (
-                        <tr key={`${incident.type}-${incident.taskId ?? incident.bindingId ?? index}`}>
-                          <td>{incident.type}</td>
-                          <td>{incident.severity}</td>
-                          <td>{incident.title}</td>
-                          <td>{incident.detail}</td>
-                          <td>{formatTime(incident.at)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <CompactList label="장애·지연 목록">
+                  {data.incidents.map((incident, index) => {
+                    const key = `${incident.type}-${incident.taskId ?? incident.bindingId ?? index}`
+                    return (
+                      <CompactRow
+                        key={key}
+                        title={incident.title}
+                        status={{
+                          label: incident.severity,
+                          tone:
+                            incident.severity === 'critical'
+                              ? 'badge--danger'
+                              : incident.severity === 'warning'
+                                ? 'badge--warn'
+                                : 'badge--muted',
+                        }}
+                        meta={[incident.type, formatTime(incident.at)]}
+                        open={detail.selectedId === key}
+                        onOpen={detail.openFrom(key)}
+                      />
+                    )
+                  })}
+                </CompactList>
               )}
             </section>
 
@@ -296,6 +305,49 @@ export function OpsPage() {
                 표시합니다.
               </PermissionNote>
             </section>
+
+            {selectedIncident ? (
+              <DetailSheet
+                eyebrow={`장애·지연 · ${selectedIncident.type}`}
+                title={selectedIncident.title}
+                meta={formatTime(selectedIncident.at)}
+                badge={
+                  <Badge
+                    tone={
+                      selectedIncident.severity === 'critical'
+                        ? 'badge--danger'
+                        : selectedIncident.severity === 'warning'
+                          ? 'badge--warn'
+                          : 'badge--muted'
+                    }
+                  >
+                    {selectedIncident.severity}
+                  </Badge>
+                }
+                onClose={detail.close}
+                returnFocusRef={detail.triggerRef}
+              >
+                <DetailList
+                  items={[
+                    { label: '종류', value: selectedIncident.type },
+                    { label: '심각도', value: selectedIncident.severity },
+                    { label: '대상', value: selectedIncident.title },
+                    { label: '내용', value: selectedIncident.detail },
+                    { label: '시각', value: formatTime(selectedIncident.at) },
+                  ]}
+                />
+                <div className="btn-row">
+                  {selectedIncident.taskId ? (
+                    <Link className="btn" to={`/tasks?query=${encodeURIComponent(selectedIncident.title)}`}>
+                      업무 보기
+                    </Link>
+                  ) : null}
+                  <Link className="btn btn--ghost" to="/tasks?status=failed">
+                    실패 업무
+                  </Link>
+                </div>
+              </DetailSheet>
+            ) : null}
           </>
         ) : null}
       </AdminGate>

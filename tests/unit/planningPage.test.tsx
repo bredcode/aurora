@@ -4,7 +4,7 @@
  * file proves the page calls the planning/approval RPCs, shows the real wait
  * states, and never invents a success.
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, within, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -322,9 +322,9 @@ describe('/planning', () => {
     const { client, state } = setupClient()
     renderPage()
 
+    await user.click(await screen.findByRole('button', { name: /고위험 실행/ }))
     const approve = await screen.findByRole('button', { name: '승인' })
     await user.click(approve)
-
     await waitFor(() => expect(state.approvalDecision).toBe('approve'))
     expect(client.rpc).toHaveBeenCalledWith(
       'v1_decide_approval',
@@ -338,9 +338,12 @@ describe('/planning', () => {
     setupClient({ approveFails: true })
     renderPage()
 
+    await user.click(await screen.findByRole('button', { name: /고위험 실행/ }))
     await user.click(await screen.findByRole('button', { name: '승인' }))
 
-    expect(await screen.findByText(/payload·결과가 바뀌어 승인할 수 없습니다/)).toBeInTheDocument()
+    // The refusal is shown inside the open review as well as on the page behind it.
+    const sheet = screen.getByRole('dialog')
+    expect(await within(sheet).findByText(/payload·결과가 바뀌어 승인할 수 없습니다/)).toBeInTheDocument()
     expect(screen.queryByText(/승인했습니다/)).not.toBeInTheDocument()
   })
 

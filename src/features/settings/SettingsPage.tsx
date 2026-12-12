@@ -1,3 +1,4 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { auroraApi } from '../../lib/auroraApi'
@@ -17,6 +18,10 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailList,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -38,13 +43,13 @@ export function SettingsPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const detail = useDetailSelection()
 
   const settings = useEnvelope(operator.client, 'settings', () => auroraApi.getSettings(operator.client!), {
     enabled: operator.isAdmin,
   })
 
-  const updatePrefs = (next: typeof prefs) => {
-    setPrefs(next)
+  const updatePrefs = (next: typeof prefs) => {    setPrefs(next)
     savePreferences(next)
     applyTheme(next.theme)
   }
@@ -79,6 +84,7 @@ export function SettingsPage() {
   }
 
   const data = settings.data
+  const selectedPolicy = data?.policies.find((policy) => policy.policyKey === detail.selectedId) ?? null
 
   return (
     <>
@@ -282,37 +288,48 @@ export function SettingsPage() {
               {data.policies.length === 0 ? (
                 <Empty>기록된 정책이 없습니다. 기본값이 적용됩니다.</Empty>
               ) : (
-                <div className="table-wrap">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th scope="col">정책</th>
-                        <th scope="col">종류</th>
-                        <th scope="col">상태</th>
-                        <th scope="col">버전</th>
-                        <th scope="col">만료</th>
-                        <th scope="col">값</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.policies.map((policy) => (
-                        <tr key={policy.policyKey}>
-                          <td>{policy.policyKey}</td>
-                          <td>{policy.kind}</td>
-                          <td>{policy.state}</td>
-                          <td>v{policy.version}</td>
-                          <td>{formatTime(policy.expiresAt)}</td>
-                          <td>
-                            <code className="code-inline">{JSON.stringify(policy.data)}</code>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <CompactList label="정책 목록">
+                  {data.policies.map((policy) => (
+                    <CompactRow
+                      key={policy.policyKey}
+                      title={policy.policyKey}
+                      status={{
+                        label: policy.state,
+                        tone: policy.state === 'active' ? 'badge--ok' : 'badge--muted',
+                      }}
+                      meta={[policy.kind, `v${policy.version}`, `만료 ${formatTime(policy.expiresAt)}`]}
+                      open={detail.selectedId === policy.policyKey}
+                      onOpen={detail.openFrom(policy.policyKey)}
+                    />
+                  ))}
+                </CompactList>
               )}
               <PermissionNote>정책 변경은 사용자만 합니다. 화면에서 값을 직접 고치지 않습니다.</PermissionNote>
             </section>
+
+            {selectedPolicy ? (
+              <DetailSheet
+                eyebrow="정책 버전"
+                title={selectedPolicy.policyKey}
+                meta={`${selectedPolicy.kind} · v${selectedPolicy.version} · 만료 ${formatTime(selectedPolicy.expiresAt)}`}
+                badge={<Badge tone={selectedPolicy.state === 'active' ? 'badge--ok' : 'badge--muted'}>{selectedPolicy.state}</Badge>}
+                onClose={detail.close}
+                returnFocusRef={detail.triggerRef}
+              >
+                <DetailList
+                  items={[
+                    { label: '정책', value: selectedPolicy.policyKey },
+                    { label: '종류', value: selectedPolicy.kind },
+                    { label: '상태', value: selectedPolicy.state },
+                    { label: '버전', value: `v${selectedPolicy.version}` },
+                    { label: '만료', value: formatTime(selectedPolicy.expiresAt) },
+                    { label: '승인자', value: selectedPolicy.approvedBy ?? '기록 없음' },
+                    { label: '생성', value: formatTime(selectedPolicy.createdAt) },
+                  ]}
+                />
+                <pre className="pre-block">{JSON.stringify(selectedPolicy.data, null, 2)}</pre>
+              </DetailSheet>
+            ) : null}
 
             <section className="card" aria-labelledby="settings-security-title">
               <div className="card-head">

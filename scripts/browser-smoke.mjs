@@ -407,6 +407,95 @@ async function checkPhoneMenu(){
   console.log('PASS phone menu 19 screens, search focus, Escape close, focus return')
 }
 
+// ---------- compact row / detail sheet density (UI-Renewal, D-066) ----------
+// The admin lists need a signed-in session, which this smoke does not have, so the
+// density contract is measured on a probe that carries the real classes: a PC row
+// is 52~60px, a phone row is at least 64px, a phone detail is the whole viewport
+// and a desktop drawer sits against the right edge without widening the page.
+async function compactReport(){
+  return evaluate(`(() => {
+    const existing = document.getElementById('aurora-compact-probe')
+    if (existing) existing.remove()
+    const host = document.createElement('div')
+    host.id = 'aurora-compact-probe'
+    host.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:0;overflow:visible'
+    const phone = window.innerWidth <= 900
+    host.innerHTML =
+      '<ul class="compact-list"><li class="compact-item">' +
+      '<button type="button" class="compact-row">' +
+      '<span class="badge compact-status badge--wait">대기</span>' +
+      '<span class="compact-main"><span class="compact-title">업무 제목 줄</span>' +
+      '<span class="compact-meta"><span class="compact-meta-item">EXECUTE · 우선순위 80</span>' +
+      '<span class="compact-meta-item">담당 Agent One</span>' +
+      '<span class="compact-meta-item">12-12 09:20</span></span></span>' +
+      '<span class="compact-open" aria-hidden="true">›</span></button></li></ul>' +
+      '<aside class="detail-sheet ' + (phone ? 'detail-sheet--phone' : 'detail-sheet--drawer') + '">' +
+      '<header class="detail-sheet-head"><div class="detail-sheet-titles">' +
+      '<h2 class="detail-sheet-title">상세 제목</h2></div></header>' +
+      '<div class="detail-sheet-body">본문</div></aside>'
+    // Real sheets render inside the page content; probing there measures the same
+    // containing block the admin screens use.
+    ;(document.querySelector('#main-content') || document.body).appendChild(host)
+    // The drawer slides in (170ms). Measuring mid-animation would report the
+    // entrance transform as if it were the resting geometry, so finish first.
+    try { for (const animation of host.getAnimations({ subtree: true })) animation.finish() } catch { /* no animation support */ }
+    const row = host.querySelector('.compact-row').getBoundingClientRect()
+    const sheet = host.querySelector('.detail-sheet').getBoundingClientRect()
+    const result = {
+      phone,
+      rowHeight: Math.round(row.height),
+      rowWidth: Math.round(row.width),
+      sheetWidth: Math.round(sheet.width),
+      sheetHeight: Math.round(sheet.height),
+      sheetRight: Math.round(sheet.right),
+      sheetLeft: Math.round(sheet.left),
+      sheetTop: Math.round(sheet.top),
+      scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      clientWidth: document.documentElement.clientWidth,
+      innerWidth: window.innerWidth,
+      bodyRight: document.body.getBoundingClientRect().right,
+    }
+    host.remove()
+    return result
+  })()`)
+}
+async function checkCompact(){
+  for(const viewport of VIEWPORTS){
+    const label = viewport.width+'×'+viewport.height
+    step = 'compact '+label
+    await setViewport(viewport)
+    await open('/','#home-title')
+    const report = await compactReport()
+    if(report.phone){
+      assert.ok(report.rowHeight >= 64, label+'px: a phone compact row must be at least 64px, got '+report.rowHeight)
+      assert.ok(report.rowHeight <= 84, label+'px: a phone compact row must stay compact, got '+report.rowHeight)
+      assert.ok(Math.abs(report.sheetWidth - report.clientWidth) <= 1, label+'px: a phone detail must fill the width')
+      assert.ok(report.sheetHeight >= viewport.height - 2, label+'px: a phone detail must be 100dvh, got '+report.sheetHeight)
+      assert.ok(report.sheetTop <= 1, label+'px: a phone detail must start at the top')
+    }else{
+      assert.ok(report.rowHeight >= 52 && report.rowHeight <= 60, label+'px: a PC compact row is 52~60px, got '+report.rowHeight)
+      assert.ok(report.sheetWidth > 200, label+'px: drawer width is '+report.sheetWidth)
+      // 46vw is resolved against the viewport including the scrollbar gutter.
+      assert.ok(report.sheetWidth <= Math.round(viewport.width * 0.42) + 1, label+'px: drawer wider than 42vw ('+report.sheetWidth+')')
+      assert.ok(report.sheetWidth <= 521, label+'px: drawer wider than 520px ('+report.sheetWidth+')')
+      // The drawer takes the right-hand column and its right edge is the layout
+      // viewport's right edge (a gutter of a few px is the headless scrollbar).
+      assert.ok(
+        report.sheetLeft >= report.clientWidth - report.sheetWidth - 24,
+        label+'px: drawer is not docked to the right '+JSON.stringify(report),
+      )
+      assert.ok(
+        Math.abs(report.sheetRight - report.clientWidth) <= 2,
+        label+'px: drawer right edge is not the viewport edge '+JSON.stringify(report),
+      )
+      assert.ok(report.sheetHeight >= viewport.height - 2, label+'px: drawer height is '+report.sheetHeight)
+    }
+    assert.ok(report.scroll <= 1, label+'px: compact probe scrolls sideways by '+report.scroll+'px')
+  }
+  await setViewport({width:1280,height:800})
+  console.log('PASS compact row 52~60px / phone 64px+ and detail sheet (phone 100dvh, PC right drawer) at '+VIEWPORTS.map(v=>v.width+'×'+v.height).join(' / '))
+}
+
 async function stop(child){
   if(!child||child.exitCode!==null)return
   const done=new Promise(r=>child.once('exit',r))
@@ -447,6 +536,7 @@ try{
   await checkMatrix()
   await checkThemes()
   await checkPhoneMenu()
+  await checkCompact()
   if(consoleWarnings.length > 0) console.log('NOTE '+consoleWarnings.length+' console warning(s), first: '+consoleWarnings[0])
   assert.deepEqual(pageErrors,[],'console/page errors:\n'+pageErrors.join('\n'))
   console.log('PASS actual Chromium static SPA smoke: '+ROUTES.length+' routes × '+VIEWPORTS.length+' viewports, light/dark palette, phone menu. Auth/DB/REAL-APP are NOT verified.')

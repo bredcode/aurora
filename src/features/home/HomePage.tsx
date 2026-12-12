@@ -9,7 +9,8 @@ import {
   formatPercent,
   taskStatusLabel,
 } from '../admin/labels'
-import { ApiFailure, Avatar, Badge, Empty, Loading, Stat } from '../admin/ui'
+import { ApiFailure, Avatar, Badge, CompactList, CompactRow, DetailSheet, Empty, Loading, Stat } from '../admin/ui'
+import { useDetailSelection } from '../admin/useDetailSelection'
 import {
   loadPreferences,
   moveWidget,
@@ -50,6 +51,7 @@ export function HomePage() {
   const operator = useOperator()
   const [prefs, setPrefs] = useState(() => loadPreferences())
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const detail = useDetailSelection()
 
   const briefing = useEnvelope(
     operator.client,
@@ -85,6 +87,9 @@ export function HomePage() {
   const facts = briefing.data?.facts
   const observation = briefing.data?.observation
   const queue = ops.data?.tasks.queue ?? null
+  // One detail surface for the three activity lists; the key carries the kind so
+  // a failure, a planned task and a person never collide on an id.
+  const [detailKind, detailId] = (detail.selectedId ?? '').split(':')
 
   // The urgent banner never depends on a widget being shown. It counts the SQL
   // totals, not the preview rows: `facts.failures` is capped by the server, so
@@ -105,6 +110,26 @@ export function HomePage() {
       .sort()
     return times.length > 0 ? times[times.length - 1] : null
   }
+
+  // The three activity lists share one detail surface. The row is a summary; the
+  // sheet says exactly what the server sent about that one item.
+  const selectedFailure = detailKind === 'failure' ? facts?.failures.find((task) => task.id === detailId) ?? null : null
+  const selectedPlan = detailKind === 'today' ? facts?.todayPlan.find((task) => task.id === detailId) ?? null : null
+  const selectedAgent =
+    detailKind === 'agent' ? (agents.data?.agents ?? []).find((agent) => agent.id === detailId) ?? null : null
+  const selectedAgentBindings = selectedAgent
+    ? (bindings.data?.bindings ?? [])
+        .filter((binding) => binding.agentId === selectedAgent.id)
+        .map((binding) => ({
+          id: binding.id,
+          app: binding.appName ?? '앱 미등록',
+          account: binding.accountLabel ?? '계정 미기록',
+          mode: binding.mode,
+          lifecycle: binding.lifecycle,
+          lastContactAt: binding.lastContactAt,
+        }))
+    : []
+  const detailTitle = selectedFailure?.title ?? selectedPlan?.title ?? selectedAgent?.name ?? ''
 
   const cards: Record<string, ReactNode> = {
     briefing: facts ? (
@@ -199,16 +224,18 @@ export function HomePage() {
         {facts.counts.failures === 0 ? (
           <Empty>전일 실패·차단으로 기록된 업무가 없습니다.</Empty>
         ) : (
-          <ul className="list">
+          <CompactList label="전일 실패·차단 업무">
             {facts.failures.map((task) => (
-              <li key={task.id} className="list-row">
-                <Link to={`/tasks?status=${task.status}`}>{task.title}</Link>
-                <span className="muted">
-                  {taskStatusLabel(task.status)} · {task.failureCode ?? '코드 없음'}
-                </span>
-              </li>
+              <CompactRow
+                key={task.id}
+                title={task.title}
+                status={{ label: taskStatusLabel(task.status), tone: 'badge--danger' }}
+                meta={[`실패 코드 ${task.failureCode ?? '없음'}`]}
+                open={detail.selectedId === `failure:${task.id}`}
+                onOpen={detail.openFrom(`failure:${task.id}`)}
+              />
             ))}
-          </ul>
+          </CompactList>
         )}
         {facts.failures.length < facts.counts.failures ? (
           <p className="card-meta">
@@ -227,16 +254,18 @@ export function HomePage() {
         {facts.todayPlan.length === 0 ? (
           <Empty>오늘 마감으로 잡힌 업무가 없습니다.</Empty>
         ) : (
-          <ul className="list">
+          <CompactList label="오늘 마감 업무">
             {facts.todayPlan.map((task) => (
-              <li key={task.id} className="list-row">
-                <span>{task.title}</span>
-                <span className="muted">
-                  {taskStatusLabel(task.status)} · {formatTime(task.dueAt ?? null)}
-                </span>
-              </li>
+              <CompactRow
+                key={task.id}
+                title={task.title}
+                status={{ label: taskStatusLabel(task.status), tone: 'badge--muted' }}
+                meta={[`마감 ${formatTime(task.dueAt ?? null)}`]}
+                open={detail.selectedId === `today:${task.id}`}
+                onOpen={detail.openFrom(`today:${task.id}`)}
+              />
             ))}
-          </ul>
+          </CompactList>
         )}
       </article>
     ) : null,
@@ -422,31 +451,30 @@ export function HomePage() {
             {agents.data && agents.data.agents.length === 0 ? (
               <Empty>등록된 AI 인력이 없습니다. /apps에서 앱·바인딩을 등록할 때 에이전트를 지정합니다.</Empty>
             ) : null}
-            <ul className="list">
-              {(agents.data?.agents ?? []).map((agent) => {
-                const lastContact = lastContactFor(agent.id)
-                return (
-                  <li key={agent.id} className="list-row">
-                    <span className="person-row">
-                      <Avatar name={agent.name} size="sm" />
-                      <span className="person-main">
-                        <span className="person-name">{agent.name}</span>
-                        <span className="person-meta">
-                          {agent.handle ? `@${agent.handle}` : '핸들 없음'} · {agent.status}
-                        </span>
-                      </span>
-                    </span>
-                    <span className="muted">
-                      {bindings.error
-                        ? '관측 기록 확인 불가'
-                        : lastContact
-                          ? `마지막 접속 관측 ${formatTime(lastContact)}`
-                          : '관측 기록 없음'}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
+            {agents.data && agents.data.agents.length > 0 ? (
+              <CompactList label="AI 인력 목록">
+                {(agents.data?.agents ?? []).map((agent) => {
+                  const lastContact = lastContactFor(agent.id)
+                  return (
+                    <CompactRow
+                      key={agent.id}
+                      title={agent.name}
+                      meta={[
+                        agent.handle ? `@${agent.handle}` : '핸들 없음',
+                        agent.status,
+                        bindings.error
+                          ? '관측 기록 확인 불가'
+                          : lastContact
+                            ? `마지막 접속 관측 ${formatTime(lastContact)}`
+                            : '관측 기록 없음',
+                      ]}
+                      open={detail.selectedId === `agent:${agent.id}`}
+                      onOpen={detail.openFrom(`agent:${agent.id}`)}
+                    />
+                  )
+                })}
+              </CompactList>
+            ) : null}
             <p className="card-meta">
               마지막 접속은 서버가 기록한 실행 바인딩의 접촉 시각입니다. 외부 앱 안에서의 로그인·업무 수행은 서버가
               볼 수 없으므로 “수행 확인”으로 표시하지 않습니다.
@@ -507,6 +535,123 @@ export function HomePage() {
               </ul>
             ) : null}
           </article>
+
+          {detail.selectedId && detailTitle ? (
+            <DetailSheet
+              eyebrow={
+                selectedFailure
+                  ? '전일 실패·차단'
+                  : selectedPlan
+                    ? '오늘 마감 업무'
+                    : 'AI 인력'
+              }
+              title={detailTitle}
+              meta={
+                selectedAgent
+                  ? `${selectedAgent.handle ? `@${selectedAgent.handle}` : '핸들 없음'} · 상태 ${selectedAgent.status}`
+                  : selectedFailure
+                    ? `상태 ${taskStatusLabel(selectedFailure.status)} · 실패 코드 ${selectedFailure.failureCode ?? '없음'}`
+                    : `상태 ${taskStatusLabel(selectedPlan?.status ?? '')} · 마감 ${formatTime(selectedPlan?.dueAt ?? null)}`
+              }
+              badge={
+                selectedAgent ? (
+                  <Badge tone="badge--muted">{selectedAgent.status}</Badge>
+                ) : (
+                  <Badge
+                    tone={
+                      selectedFailure
+                        ? 'badge--danger'
+                        : selectedPlan?.status === 'done'
+                          ? 'badge--ok'
+                          : 'badge--muted'
+                    }
+                  >
+                    {taskStatusLabel(selectedFailure?.status ?? selectedPlan?.status ?? '')}
+                  </Badge>
+                )
+              }
+              onClose={detail.close}
+              returnFocusRef={detail.triggerRef}
+            >
+              {selectedFailure ? (
+                <>
+                  <div className="chips">
+                    <span className="chip chip--warn">실패 코드 {selectedFailure.failureCode ?? '없음'}</span>
+                    <span className="chip">{taskStatusLabel(selectedFailure.status)}</span>
+                  </div>
+                  <p className="card-text">
+                    브리핑은 전일 실패·차단 업무의 앞부분만 준다. 전체 건수와 검수 기록은 업무 화면에서 확인한다.
+                  </p>
+                  <div className="btn-row">
+                    <Link className="btn" to={`/tasks?query=${encodeURIComponent(selectedFailure.title)}`}>
+                      업무 상세로
+                    </Link>
+                    <Link className="btn btn--ghost" to={`/tasks?status=${selectedFailure.status}`}>
+                      같은 상태 전체
+                    </Link>
+                  </div>
+                </>
+              ) : null}
+
+              {selectedPlan ? (
+                <>
+                  <div className="chips">
+                    <span className="chip">{taskStatusLabel(selectedPlan.status)}</span>
+                    <span className="chip">마감 {formatTime(selectedPlan.dueAt ?? null)}</span>
+                  </div>
+                  <div className="btn-row">
+                    <Link className="btn" to={`/tasks?query=${encodeURIComponent(selectedPlan.title)}`}>
+                      업무 상세로
+                    </Link>
+                  </div>
+                </>
+              ) : null}
+
+              {selectedAgent ? (
+                <>
+                  <div className="person-row">
+                    <Avatar name={selectedAgent.name} size="md" />
+                    <div className="person-main">
+                      <span className="person-name">{selectedAgent.name}</span>
+                      <span className="person-meta">
+                        {selectedAgent.handle ? `@${selectedAgent.handle}` : '핸들 없음'} · 마지막 접속 관측{' '}
+                        {formatTime(lastContactFor(selectedAgent.id))}
+                      </span>
+                    </div>
+                  </div>
+                  <h3 className="card-title">연결 바인딩 {selectedAgentBindings.length}건</h3>
+                  {selectedAgentBindings.length === 0 ? (
+                    <Empty>이 인력에 연결된 앱 바인딩이 없습니다. /apps에서 등록합니다.</Empty>
+                  ) : (
+                    <ul className="list">
+                      {selectedAgentBindings.map((binding) => (
+                        <li key={binding.id} className="list-row">
+                          <span>
+                            {binding.app} · {binding.account}
+                          </span>
+                          <span className="muted">
+                            {binding.mode} · {binding.lifecycle} · {formatTime(binding.lastContactAt)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="subtle-note">
+                    마지막 접속은 서버가 기록한 실행 바인딩의 접촉 시각입니다. 외부 앱 안에서의 로그인·업무 수행은 서버가 볼
+                    수 없으므로 “수행 확인”으로 표시하지 않습니다.
+                  </p>
+                  <div className="btn-row">
+                    <Link className="btn" to="/agents">
+                      AI 인력 자세히
+                    </Link>
+                    <Link className="btn btn--ghost" to="/apps">
+                      앱·바인딩
+                    </Link>
+                  </div>
+                </>
+              ) : null}
+            </DetailSheet>
+          ) : null}
         </>
       )}
 

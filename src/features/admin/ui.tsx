@@ -6,10 +6,14 @@
  * loading, and a list with no rows says why it is empty. No component invents a
  * number to fill a gap.
  */
-import type { CSSProperties, ReactNode } from 'react'
+import { useEffect, useId, useRef, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import type { ApiEnvelope } from '../../lib/auroraApi'
 import type { OperatorState } from '../../lib/useOperator'
+import { useMediaQuery } from '../../lib/useMediaQuery'
+
+/** The single phone breakpoint of the shell (D-063); the detail sheet follows it. */
+const PHONE_QUERY = '(max-width: 900px)'
 
 export function PageHeader({
   eyebrow,
@@ -219,6 +223,233 @@ export function Pager({
 
 export function PermissionNote({ children }: { children: ReactNode }) {
   return <p className="help">{children}</p>
+}
+
+/* ---------- Compact list + detail sheet (UI-Renewal, D-066) ----------
+ *
+ * One shape for every list-driven screen: a dense summary row that a person can
+ * scan in a column, and one detail surface that opens on tap. The row carries
+ * only what is needed to decide whether to open it — status, title, one or two
+ * facts — and the whole of the original content moves into the detail instead of
+ * being deleted. Nothing the screen used to say is lost; it is one tap away.
+ *
+ * The detail is a dialog on a phone (full height, its own scroll, focus moves in
+ * and comes back to the row that opened it) and a right-hand drawer on a desktop
+ * so the list stays usable while one item is open. Escape and the close button
+ * both do the same thing on either size.
+ */
+
+export function CompactList({ label, children }: { label?: string; children: ReactNode }) {
+  return (
+    <ul className="compact-list" aria-label={label}>
+      {children}
+    </ul>
+  )
+}
+
+/**
+ * One summary row. `meta` holds at most two short facts on purpose: a row that
+ * needs a third fact is a row whose detail is worth opening.
+ */
+export function CompactRow({
+  title,
+  status,
+  meta,
+  open = false,
+  onOpen,
+  testId,
+  bare = false,
+}: {
+  title: ReactNode
+  /** The server's status word, kept verbatim; the tone is its badge class. */
+  status?: { label: string; tone: string } | null
+  meta?: ReactNode[]
+  open?: boolean
+  onOpen: (event: MouseEvent<HTMLButtonElement>) => void
+  testId?: string
+  /** Render without the `<li>` wrapper, for a row that owns its own list item. */
+  bare?: boolean
+}) {
+  const facts = (meta ?? []).filter((item) => item !== null && item !== undefined && item !== '')
+  return (
+    <CompactRowFrame bare={bare}>
+      <button
+        type="button"
+        className={`compact-row${open ? ' compact-row--open' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={onOpen}
+        data-testid={testId}
+      >
+        {status ? (
+          <span className={`badge compact-status ${status.tone}`}>{status.label}</span>
+        ) : (
+          <span className="compact-status compact-status--empty" aria-hidden="true" />
+        )}
+        <span className="compact-main">
+          <span className="compact-title">{title}</span>
+          {facts.length > 0 ? (
+            <span className="compact-meta">
+              {facts.map((fact, index) => (
+                <span className="compact-meta-item" key={index}>
+                  {fact}
+                </span>
+              ))}
+            </span>
+          ) : null}
+        </span>
+        <span className="compact-open" aria-hidden="true">
+          ›
+        </span>
+      </button>
+    </CompactRowFrame>
+  )
+}
+
+function CompactRowFrame({ bare, children }: { bare: boolean; children: ReactNode }) {
+  if (bare) return <div className="compact-item">{children}</div>
+  return <li className="compact-item">{children}</li>
+}
+
+/**
+ * The one detail surface of the admin menus.
+ *
+ * Mounted only while an item is open, so it can be a real dialog: the page
+ * behind it does not scroll on a phone, Escape closes it, and focus returns to
+ * the row that opened it. On a desktop it is a right-hand drawer without a
+ * backdrop — the list must stay readable and clickable next to it.
+ */
+export function DetailSheet({
+  title,
+  eyebrow,
+  meta,
+  badge,
+  onClose,
+  returnFocusRef,
+  footer,
+  children,
+}: {
+  title: ReactNode
+  eyebrow?: ReactNode
+  meta?: ReactNode
+  badge?: ReactNode
+  onClose: () => void
+  returnFocusRef?: RefObject<HTMLElement | null>
+  /** Sticky bottom action bar: approve/reject, review, cancel. */
+  footer?: ReactNode
+  children: ReactNode
+}) {
+  const isPhone = useMediaQuery(PHONE_QUERY)
+  const rootRef = useRef<HTMLElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const headingId = useId()
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow
+    document.documentElement.setAttribute('data-detail-open', '1')
+    // A phone sheet covers the whole screen, so the page behind it must not
+    // scroll, must not take Tab focus and must not be reached by a screen reader.
+    // A desktop drawer leaves the list in place, scrollable and clickable.
+    if (isPhone) document.body.style.overflow = 'hidden'
+    closeRef.current?.focus()
+    bodyRef.current?.scrollTo?.({ top: 0 })
+
+    // Everything beside the sheet's own ancestor path is made inert.
+    const inerted: HTMLElement[] = []
+    if (isPhone && rootRef.current) {
+      let node: HTMLElement | null = rootRef.current.parentElement
+      while (node && node !== document.body) {
+        for (const sibling of Array.from(node.children)) {
+          if (!(sibling instanceof HTMLElement)) continue
+          if (sibling === rootRef.current || sibling.contains(rootRef.current)) continue
+          if (sibling.hasAttribute('inert')) continue
+          sibling.setAttribute('inert', '')
+          inerted.push(sibling)
+        }
+        node = node.parentElement
+      }
+    }
+
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+        return
+      }
+      // A phone sheet declares aria-modal, so Tab must not reach the list behind
+      // it. It wraps inside the sheet the same way the phone menu does (D-063).
+      if (event.key !== 'Tab' || !isPhone) return
+      const items = Array.from(
+        rootRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((element) => element.offsetParent !== null || element === document.activeElement)
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement as HTMLElement | null
+      const inside = active ? rootRef.current?.contains(active) ?? false : false
+      if (event.shiftKey && (active === first || !inside)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (active === last || !inside)) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      for (const element of inerted) element.removeAttribute('inert')
+      if (isPhone) document.body.style.overflow = previousOverflow
+      document.documentElement.removeAttribute('data-detail-open')
+      // Read at close time on purpose: pressing another row while the detail is
+      // open moves the return target to that row, not the first one.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      const target = returnFocusRef?.current ?? null
+      if (target && document.contains(target)) target.focus()
+    }
+    // Re-run when the phone breakpoint changes: a sheet open across 900px must
+    // stop being a modal (release scroll lock and inertness) or start being one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPhone])
+
+  return (
+    <aside
+      ref={rootRef}
+      className={`detail-sheet${isPhone ? ' detail-sheet--phone' : ' detail-sheet--drawer'}`}
+      role="dialog"
+      aria-modal={isPhone ? true : undefined}
+      aria-labelledby={headingId}
+    >
+      <header className="detail-sheet-head">
+        <button
+          ref={closeRef}
+          type="button"
+          className="icon-btn detail-sheet-close"
+          aria-label="상세 닫기"
+          onClick={onClose}
+        >
+          <span aria-hidden="true">{isPhone ? '←' : '✕'}</span>
+        </button>
+        <div className="detail-sheet-titles">
+          {eyebrow ? <p className="detail-sheet-eyebrow">{eyebrow}</p> : null}
+          <h2 id={headingId} className="detail-sheet-title">
+            {title}
+          </h2>
+          {meta ? <p className="detail-sheet-meta">{meta}</p> : null}
+        </div>
+        {badge ? <div className="detail-sheet-badge">{badge}</div> : null}
+      </header>
+      <div ref={bodyRef} className="detail-sheet-body">
+        {children}
+      </div>
+      {footer ? <footer className="detail-sheet-foot">{footer}</footer> : null}
+    </aside>
+  )
 }
 
 /**

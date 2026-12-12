@@ -1,3 +1,4 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { auroraApi } from '../../lib/auroraApi'
@@ -7,6 +8,10 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailList,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -92,6 +97,10 @@ export function WorkspacesPage() {
   }
 
   const goals = list.data?.goals ?? []
+  const detail = useDetailSelection()
+  const [detailKind, detailId] = (detail.selectedId ?? '').split(':')
+  const selectedWorkspace = detailKind === 'ws' ? list.data?.workspaces.find((row) => row.id === detailId) ?? null : null
+  const selectedProject = detailKind === 'project' ? list.data?.projects.find((row) => row.id === detailId) ?? null : null
 
   return (
     <>
@@ -125,21 +134,20 @@ export function WorkspacesPage() {
                 {list.data.workspaces.length === 0 ? (
                   <Empty>아직 워크스페이스가 없습니다. 아래에서 첫 분야를 만드세요.</Empty>
                 ) : (
-                  <ul className="list">
+                  <CompactList label="워크스페이스 목록">
                     {list.data.workspaces.map((workspace) => (
-                      <li key={workspace.id} className="list-row">
-                        <div>
-                          <strong>{workspace.name}</strong>
-                          <p className="card-meta">
-                            <span className="code-inline">{workspace.handle ?? '식별자 없음'}</span> · 프로젝트{' '}
-                            {workspace.projectCount} · 목표 {workspace.goalCount}
-                          </p>
-                          {workspace.description ? <p className="card-text">{workspace.description}</p> : null}
-                        </div>
-                        <span className="muted">{formatTime(workspace.createdAt)}</span>
-                      </li>
+                      <CompactRow
+                        key={workspace.id}
+                        title={workspace.name}
+                        meta={[
+                          workspace.handle ?? '식별자 없음',
+                          `프로젝트 ${workspace.projectCount} · 목표 ${workspace.goalCount}`,
+                        ]}
+                        open={detail.selectedId === `ws:${workspace.id}`}
+                        onOpen={detail.openFrom(`ws:${workspace.id}`)}
+                      />
                     ))}
-                  </ul>
+                  </CompactList>
                 )}
               </article>
 
@@ -151,24 +159,70 @@ export function WorkspacesPage() {
                 {list.data.projects.length === 0 ? (
                   <Empty>프로젝트가 없습니다.</Empty>
                 ) : (
-                  <ul className="list">
+                  <CompactList label="프로젝트 목록">
                     {list.data.projects.map((project) => (
-                      <li key={project.id} className="list-row">
-                        <div>
-                          <strong>{project.name}</strong>
-                          <p className="card-meta">
-                            {project.workspaceName ?? '워크스페이스 없음'} · 목표 {project.goalCount}
-                          </p>
-                        </div>
-                        <Link className="btn btn--ghost" to="/goals">
-                          목표
-                        </Link>
-                      </li>
+                      <CompactRow
+                        key={project.id}
+                        title={project.name}
+                        meta={[project.workspaceName ?? '워크스페이스 없음', `목표 ${project.goalCount}`]}
+                        open={detail.selectedId === `project:${project.id}`}
+                        onOpen={detail.openFrom(`project:${project.id}`)}
+                      />
                     ))}
-                  </ul>
+                  </CompactList>
                 )}
               </article>
             </div>
+
+            {selectedWorkspace ? (
+              <DetailSheet
+                eyebrow="워크스페이스"
+                title={selectedWorkspace.name}
+                meta={`프로젝트 ${selectedWorkspace.projectCount} · 목표 ${selectedWorkspace.goalCount}`}
+                badge={<Badge tone="badge--muted">{selectedWorkspace.handle ?? '식별자 없음'}</Badge>}
+                onClose={detail.close}
+                returnFocusRef={detail.triggerRef}
+              >
+                <p className="card-text">{selectedWorkspace.description ?? '설명 없음'}</p>
+                <DetailList
+                  items={[
+                    { label: '식별자', value: selectedWorkspace.handle ?? '없음' },
+                    { label: '프로젝트', value: `${selectedWorkspace.projectCount}개` },
+                    { label: '목표', value: `${selectedWorkspace.goalCount}개` },
+                    { label: '만든 시각', value: formatTime(selectedWorkspace.createdAt) },
+                  ]}
+                />
+                <div className="btn-row">
+                  <Link className="btn" to="/goals">
+                    이 분야 목표
+                  </Link>
+                </div>
+              </DetailSheet>
+            ) : null}
+
+            {selectedProject ? (
+              <DetailSheet
+                eyebrow="프로젝트"
+                title={selectedProject.name}
+                meta={selectedProject.workspaceName ?? '워크스페이스 없음'}
+                onClose={detail.close}
+                returnFocusRef={detail.triggerRef}
+              >
+                <p className="card-text">{selectedProject.description ?? '설명 없음'}</p>
+                <DetailList
+                  items={[
+                    { label: '워크스페이스', value: selectedProject.workspaceName ?? '없음' },
+                    { label: '목표', value: `${selectedProject.goalCount}개` },
+                    { label: '만든 시각', value: formatTime(selectedProject.createdAt) },
+                  ]}
+                />
+                <div className="btn-row">
+                  <Link className="btn" to="/goals">
+                    목표
+                  </Link>
+                </div>
+              </DetailSheet>
+            ) : null}
 
             <div className="grid">
               <article className="card">

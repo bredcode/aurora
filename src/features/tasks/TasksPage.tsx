@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useDetailSelection } from '../admin/useDetailSelection'
+import { useState, type RefObject } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { auroraApi, type AdminTaskItem } from '../../lib/auroraApi'
 import { newRequestId } from '../../lib/requestId'
@@ -13,6 +14,9 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailSheet,
   Empty,
   FilterChips,
   Loading,
@@ -73,6 +77,7 @@ export function TasksPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(Boolean(kind || query || readyOnly))
+  const detail = useDetailSelection()
 
   const tasks = useEnvelope(
     operator.client,
@@ -101,6 +106,10 @@ export function TasksPage() {
   const applyFilter = () => {
     patch({ query: draftQuery.trim(), page: null })
   }
+
+  // The open row is looked up in the current page of rows, so a filter or page
+  // change that drops it closes the detail instead of showing a stale task.
+  const selected = tasks.data?.tasks.find((task) => task.id === detail.selectedId) ?? null
 
   return (
     <>
@@ -261,24 +270,26 @@ export function TasksPage() {
             {tasks.data.tasks.length === 0 ? (
               <Empty>조건에 맞는 업무가 없습니다. 필터를 줄이거나 새 요청을 /chat에서 보내세요.</Empty>
             ) : (
-              <div className="task-cards">
+              <CompactList label="업무 목록">
                 {tasks.data.tasks.map((task) => (
-                  <TaskCard
+                  <CompactRow
                     key={task.id}
-                    task={task}
-                    client={operator.client!}
-                    onDone={(text) => {
-                      setNotice(text)
-                      setError(null)
-                      tasks.reload()
-                    }}
-                    onError={(text) => {
-                      setError(text)
-                      setNotice(null)
-                    }}
+                    title={task.title}
+                    status={{ label: taskStatusLabel(task.status), tone: taskStatusBadge(task.status) }}
+                    meta={[
+                      `${task.kind} · 우선순위 ${task.priority}`,
+                      task.claimedAgentName
+                        ? `실행 ${task.claimedAgentName}`
+                        : task.assignedAgentName
+                          ? `담당 ${task.assignedAgentName}`
+                          : '담당 없음',
+                      task.status === 'open' ? (task.claimable ? '선점 가능' : `선행 ${task.waitingOn}건 대기`) : formatTime(task.createdAt),
+                    ]}
+                    open={detail.selectedId === task.id}
+                    onOpen={detail.openFrom(task.id)}
                   />
                 ))}
-              </div>
+              </CompactList>
             )}
             <Pager
               total={tasks.data.total}
@@ -293,19 +304,46 @@ export function TasksPage() {
             </PermissionNote>
           </section>
         ) : null}
+
+        {selected ? (
+          <TaskDetail
+            key={selected.id}
+            task={selected}
+            client={operator.client!}
+            error={error}
+            onClose={detail.close}
+            returnFocusRef={detail.triggerRef}
+            onDone={(text) => {
+              setNotice(text)
+              setError(null)
+              tasks.reload()
+            }}
+            onError={(text) => {
+              setError(text)
+              setNotice(null)
+            }}
+          />
+        ) : null}
       </AdminGate>
     </>
   )
 }
 
-function TaskCard({
+function TaskDetail({
   task,
   client,
+  error,
+  onClose,
+  returnFocusRef,
   onDone,
   onError,
 }: {
   task: AdminTaskItem
   client: NonNullable<ReturnType<typeof useOperator>['client']>
+  /** A refused review or cancel is readable inside the sheet, not only behind it. */
+  error: string | null
+  onClose: () => void
+  returnFocusRef: RefObject<HTMLElement | null>
   onDone: (text: string) => void
   onError: (text: string) => void
 }) {
@@ -313,6 +351,7 @@ function TaskCard({
   const [note, setNote] = useState('')
   const [cancelReason, setCancelReason] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const cancelable = !['done', 'cancelled', 'failed'].includes(task.status)
 
   const review = async () => {
     setBusy('review')
@@ -346,18 +385,46 @@ function TaskCard({
   }
 
   return (
-    <article className={`task-card task-card--${task.status}`}>
-      <div className="card-head">
-        <div>
-          <h3 className="task-title">{task.title}</h3>
-          <p className="task-meta">
-            <span className="code-inline">{task.kind}</span> · 우선순위 {task.priority} · {verificationLevelLabel(task.verificationLevel)}
-            {task.assignedAgentName ? ` · 담당 ${task.assignedAgentName}` : ''}
-            {task.claimedAgentName ? ` · 실행 ${task.claimedAgentName}` : ''}
-          </p>
+    <DetailSheet
+      eyebrow={`업무 · ${task.kind}`}
+      title={task.title}
+      meta={`우선순위 ${task.priority} · ${verificationLevelLabel(task.verificationLevel)}${
+        task.claimedAgentName ? ` · 실행 ${task.claimedAgentName}` : task.assignedAgentName ? ` · 담당 ${task.assignedAgentName}` : ''
+      }`}
+      badge={<Badge tone={taskStatusBadge(task.status)}>{taskStatusLabel(task.status)}</Badge>}
+      onClose={onClose}
+      returnFocusRef={returnFocusRef}
+      footer={
+        <>
+          <div className="approval-actions">
+            <button
+              type="button"
+              className="btn btn--primary btn--action"
+              onClick={() => void review()}
+              disabled={busy !== null}
+            >
+              {busy === 'review' ? '적용 중…' : '검수 적용'}
+            </button>
+            {cancelable ? (
+              <button
+                type="button"
+                className="btn btn--danger btn--action"
+                onClick={() => void cancel()}
+                disabled={busy !== null}
+              >
+                {busy === 'cancel' ? '취소 중…' : '취소'}
+              </button>
+            ) : null}
+          </div>
+          <p className="subtle-note">검수·취소는 서버 상태 전이를 통과해야 반영됩니다.</p>
+        </>
+      }
+    >
+      {error ? (
+        <div className="notice notice--warn" role="alert">
+          {error}
         </div>
-        <Badge tone={taskStatusBadge(task.status)}>{taskStatusLabel(task.status)}</Badge>
-      </div>
+      ) : null}
 
       {task.objective ? <p className="card-text">{task.objective}</p> : null}
 
@@ -377,7 +444,7 @@ function TaskCard({
 
       {task.dependsOn.length > 0 ? (
         <div>
-          <h4 className="card-title">선행 작업</h4>
+          <h3 className="card-title">선행 작업</h3>
           <ul className="list">
             {task.dependsOn.map((dep) => (
               <li key={dep.id} className="list-row">
@@ -422,32 +489,22 @@ function TaskCard({
             onChange={(event) => setNote(event.target.value)}
           />
         </div>
-        <button type="button" className="btn" onClick={() => void review()} disabled={busy !== null}>
-          {busy === 'review' ? '적용 중…' : '검수 적용'}
-        </button>
       </div>
 
-      {!['done', 'cancelled', 'failed'].includes(task.status) ? (
-        <details className="details">
-          <summary>업무 취소</summary>
-          <div className="row-actions">
-            <div className="field">
-              <label className="label" htmlFor={`cancel-${task.id}`}>
-                취소 사유
-              </label>
-              <input
-                id={`cancel-${task.id}`}
-                className="input"
-                value={cancelReason}
-                onChange={(event) => setCancelReason(event.target.value)}
-              />
-            </div>
-            <button type="button" className="btn" onClick={() => void cancel()} disabled={busy !== null}>
-              {busy === 'cancel' ? '취소 중…' : '취소'}
-            </button>
-          </div>
-        </details>
+      {cancelable ? (
+        <div className="field">
+          <label className="label" htmlFor={`cancel-${task.id}`}>
+            취소 사유
+          </label>
+          <input
+            id={`cancel-${task.id}`}
+            className="input"
+            value={cancelReason}
+            onChange={(event) => setCancelReason(event.target.value)}
+            placeholder="비우면 기본 사유가 기록됩니다"
+          />
+        </div>
       ) : null}
-    </article>
+    </DetailSheet>
   )
 }

@@ -1,3 +1,4 @@
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { auroraApi, type MessageKind } from '../../lib/auroraApi'
@@ -9,6 +10,9 @@ import {
   AdminGate,
   ApiFailure,
   Badge,
+  CompactList,
+  CompactRow,
+  DetailSheet,
   Empty,
   Loading,
   PageHeader,
@@ -32,7 +36,7 @@ const FILTERS = [
  */
 export function CollaborationPage() {
   const operator = useOperator()
-  const [selected, setSelected] = useState<string | null>(null)
+  const detailSelection = useDetailSelection()
   const [kindFilter, setKindFilter] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -49,8 +53,8 @@ export function CollaborationPage() {
 
   const activeThread = useMemo(() => {
     const list = threads.data?.threads ?? []
-    return list.find((thread) => thread.id === selected) ?? list[0] ?? null
-  }, [threads.data, selected])
+    return list.find((thread) => thread.id === detailSelection.selectedId) ?? null
+  }, [threads.data, detailSelection.selectedId])
 
   const messages = useEnvelope(
     operator.client,
@@ -127,62 +131,64 @@ export function CollaborationPage() {
           </div>
         ) : null}
 
-        <div className="split">
-          <section className="card" aria-labelledby="collab-threads-title">
-            <div className="card-head">
-              <h2 id="collab-threads-title" className="card-title">
-                스레드
-              </h2>
-              <Badge tone="badge--muted">{threads.data?.total ?? 0}건</Badge>
-            </div>
-            {threads.loading && !threads.data ? <Loading /> : null}
-            {threads.data && threads.data.threads.length === 0 ? <Empty>협업 스레드가 없습니다.</Empty> : null}
-            <ul className="list">
+        <section className="card" aria-labelledby="collab-threads-title">
+          <div className="card-head">
+            <h2 id="collab-threads-title" className="card-title">
+              스레드
+            </h2>
+            <Badge tone="badge--muted">{threads.data?.total ?? 0}건</Badge>
+          </div>
+          {threads.loading && !threads.data ? <Loading /> : null}
+          {threads.data && threads.data.threads.length === 0 ? <Empty>협업 스레드가 없습니다.</Empty> : null}
+          {threads.data && threads.data.threads.length > 0 ? (
+            <CompactList label="협업 스레드 목록">
               {(threads.data?.threads ?? []).map((thread) => (
-                <li key={thread.id}>
-                  <button
-                    type="button"
-                    className={`thread-button ${activeThread?.id === thread.id ? 'thread-button--active' : ''}`}
-                    onClick={() => setSelected(thread.id)}
-                    aria-pressed={activeThread?.id === thread.id}
-                  >
-                    <span className="thread-title">{thread.title}</span>
-                    <span className="thread-meta">
-                      {thread.messageCount}개 · {formatTime(thread.lastMessageAt)}
-                    </span>
-                  </button>
-                </li>
+                <CompactRow
+                  key={thread.id}
+                  title={thread.title}
+                  status={{ label: thread.status, tone: thread.status === 'active' ? 'badge--ok' : 'badge--muted' }}
+                  meta={[`메시지 ${thread.messageCount}개`, formatTime(thread.lastMessageAt)]}
+                  open={activeThread?.id === thread.id}
+                  onOpen={detailSelection.openFrom(thread.id)}
+                />
               ))}
-            </ul>
-          </section>
+            </CompactList>
+          ) : null}
+        </section>
 
-          <section className="card" aria-labelledby="collab-timeline-title">
-            <div className="card-head">
-              <h2 id="collab-timeline-title" className="card-title">
-                {activeThread ? activeThread.title : '스레드를 고르세요'}
-              </h2>
-              <div className="field">
-                <label className="label" htmlFor="collab-kind">
-                  종류 필터
-                </label>
-                <select
-                  id="collab-kind"
-                  className="select"
-                  value={kindFilter}
-                  onChange={(event) => setKindFilter(event.target.value)}
-                >
-                  {FILTERS.map((filter) => (
-                    <option key={filter.value} value={filter.value}>
-                      {filter.label}
-                    </option>
-                  ))}
-                </select>
+        {activeThread ? (
+          <DetailSheet
+            eyebrow="협업 타임라인"
+            title={activeThread.title}
+            meta={`메시지 ${activeThread.messageCount}개 · ${formatTime(activeThread.lastMessageAt)}`}
+            onClose={detailSelection.close}
+            returnFocusRef={detailSelection.triggerRef}
+          >
+            {error ? (
+              <div className="notice notice--warn" role="alert">
+                {error}
               </div>
+            ) : null}
+
+            <div className="field">
+              <label className="label" htmlFor="collab-kind">
+                종류 필터
+              </label>
+              <select
+                id="collab-kind"
+                className="select"
+                value={kindFilter}
+                onChange={(event) => setKindFilter(event.target.value)}
+              >
+                {FILTERS.map((filter) => (
+                  <option key={filter.value} value={filter.value}>
+                    {filter.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {!activeThread ? (
-              <Empty>스레드를 고르면 타임라인이 표시됩니다.</Empty>
-            ) : messages.loading && !messages.data ? (
+            {messages.loading && !messages.data ? (
               <Loading />
             ) : messagesList.length === 0 ? (
               <Empty>이 조건에 맞는 메시지가 없습니다.</Empty>
@@ -207,87 +213,81 @@ export function CollaborationPage() {
               </ol>
             )}
 
-            {activeThread ? (
-              <div className="form">
-                <div className="field">
-                  <label className="label" htmlFor="collab-text">
-                    메시지 <span className="req">*</span>
-                  </label>
-                  <textarea
-                    id="collab-text"
-                    className="textarea"
-                    value={form.text}
-                    onChange={(event) => setForm({ ...form, text: event.target.value })}
-                  />
-                </div>
-                <div className="grid grid-2">
-                  <div className="field">
-                    <label className="label" htmlFor="collab-form-kind">
-                      종류
-                    </label>
-                    <select
-                      id="collab-form-kind"
-                      className="select"
-                      value={form.kind}
-                      onChange={(event) => setForm({ ...form, kind: event.target.value as MessageKind })}
-                    >
-                      <option value="message">메시지</option>
-                      <option value="rebuttal">반론</option>
-                      <option value="correction">정정</option>
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label className="label" htmlFor="collab-revision">
-                      정정 대상
-                    </label>
-                    <select
-                      id="collab-revision"
-                      className="select"
-                      value={form.revisionOf}
-                      onChange={(event) => setForm({ ...form, revisionOf: event.target.value })}
-                    >
-                      <option value="">없음</option>
-                      {messagesList.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {messageKindLabel(item.kind)} · {item.summary.slice(0, 50)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn--primary"
-                  onClick={() => void send()}
-                  disabled={busy !== null || !form.text.trim()}
-                >
-                  {busy === 'send' ? '보내는 중…' : '보내기'}
-                </button>
+            <div className="form">
+              <div className="field">
+                <label className="label" htmlFor="collab-text">
+                  메시지 <span className="req">*</span>
+                </label>
+                <textarea
+                  id="collab-text"
+                  className="textarea"
+                  value={form.text}
+                  onChange={(event) => setForm({ ...form, text: event.target.value })}
+                />
               </div>
-            ) : null}
-
-            {activeThread ? (
-              <>
-                <h3 className="card-title">하위 업무</h3>
-                {childTasks.loading && !childTasks.data ? <Loading /> : null}
-                {childTasks.data && childTasks.data.tasks.length === 0 ? (
-                  <Empty>이 스레드에 연결된 업무가 없습니다.</Empty>
-                ) : (
-                  <ul className="list">
-                    {(childTasks.data?.tasks ?? []).map((task) => (
-                      <li key={task.id} className="list-row">
-                        <span>
-                          {task.title} <span className="muted">· {task.kind}</span>
-                        </span>
-                        <Badge tone={taskStatusBadge(task.status)}>{taskStatusLabel(task.status)}</Badge>
-                      </li>
+              <div className="grid grid-2">
+                <div className="field">
+                  <label className="label" htmlFor="collab-form-kind">
+                    종류
+                  </label>
+                  <select
+                    id="collab-form-kind"
+                    className="select"
+                    value={form.kind}
+                    onChange={(event) => setForm({ ...form, kind: event.target.value as MessageKind })}
+                  >
+                    <option value="message">메시지</option>
+                    <option value="rebuttal">반론</option>
+                    <option value="correction">정정</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label" htmlFor="collab-revision">
+                    정정 대상
+                  </label>
+                  <select
+                    id="collab-revision"
+                    className="select"
+                    value={form.revisionOf}
+                    onChange={(event) => setForm({ ...form, revisionOf: event.target.value })}
+                  >
+                    <option value="">없음</option>
+                    {messagesList.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {messageKindLabel(item.kind)} · {item.summary.slice(0, 50)}
+                      </option>
                     ))}
-                  </ul>
-                )}
-              </>
-            ) : null}
-          </section>
-        </div>
+                  </select>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => void send()}
+                disabled={busy !== null || !form.text.trim()}
+              >
+                {busy === 'send' ? '보내는 중…' : '보내기'}
+              </button>
+            </div>
+
+            <h3 className="card-title">하위 업무</h3>
+            {childTasks.loading && !childTasks.data ? <Loading /> : null}
+            {childTasks.data && childTasks.data.tasks.length === 0 ? (
+              <Empty>이 스레드에 연결된 업무가 없습니다.</Empty>
+            ) : (
+              <ul className="list">
+                {(childTasks.data?.tasks ?? []).map((task) => (
+                  <li key={task.id} className="list-row">
+                    <span>
+                      {task.title} <span className="muted">· {task.kind}</span>
+                    </span>
+                    <Badge tone={taskStatusBadge(task.status)}>{taskStatusLabel(task.status)}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </DetailSheet>
+        ) : null}
       </AdminGate>
     </>
   )
