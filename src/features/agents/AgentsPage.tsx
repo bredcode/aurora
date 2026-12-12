@@ -144,6 +144,16 @@ export function AgentsPage() {
             onClose={detailSelection.close}
             returnFocusRef={detailSelection.triggerRef}
           >
+            {detail.error ? (
+              <>
+                <ApiFailure error={detail.error} />
+                <div className="btn-row">
+                  <button type="button" className="btn" onClick={() => detail.reload()} disabled={detail.loading}>
+                    {detail.loading ? '다시 불러오는 중…' : '다시 불러오기'}
+                  </button>
+                </div>
+              </>
+            ) : null}
             {detail.loading && !agentDetail ? (
               <Loading label="상세를 불러오는 중…" />
             ) : agentDetail ? (

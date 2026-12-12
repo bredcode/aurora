@@ -122,6 +122,15 @@ export function MigrationUnitRow({
           }
         >
           <p className="card-meta">
+            효과 키{' '}
+            {item.effectKey ? (
+              <code className="code-inline">{item.effectKey}</code>
+            ) : (
+              '없음 — 외부 행동 키가 기록되지 않았습니다'
+            )}
+          </p>
+
+          <p className="card-meta">
             출처 {item.sourceVerified ? '확인됨' : '미확인'} · 중앙 업무{' '}
             {item.taskId ? (
               <>

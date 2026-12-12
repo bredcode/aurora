@@ -295,6 +295,16 @@ export function ReportsPage() {
               </div>
             }
           >
+            {detail.error ? (
+              <>
+                <ApiFailure error={detail.error} />
+                <div className="btn-row">
+                  <button type="button" className="btn" onClick={() => detail.reload()} disabled={detail.loading}>
+                    {detail.loading ? '다시 불러오는 중…' : '다시 불러오기'}
+                  </button>
+                </div>
+              </>
+            ) : null}
             {detail.loading && !detailData ? (
               <Loading label="원본을 불러오는 중…" />
             ) : (
