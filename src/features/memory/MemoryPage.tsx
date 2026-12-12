@@ -74,8 +74,9 @@ export function MemoryPage() {
   const [total, setTotal] = useState(0)
   const [searchNote, setSearchNote] = useState<string | null>(null)
   const [conflicts, setConflicts] = useState<KnowledgeItem[]>([])
-  const memoryDetail = useDetailSelection()
-  const conflictDetail = useDetailSelection()
+  // One selection for both lists: with two, a search result and a conflict could
+  // each keep a sheet mounted and the desktop drawer would stack.
+  const detail = useDetailSelection()
 
   const [busy, setBusy] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -313,8 +314,9 @@ export function MemoryPage() {
   const isAdmin = entity?.role === 'admin'
   const canPropose = entity?.role === 'admin' || entity?.role === 'agent'
 
-  const selectedMemory = items.find((item) => item.id === memoryDetail.selectedId) ?? null
-  const selectedConflict = conflicts.find((item) => item.id === conflictDetail.selectedId) ?? null
+  const [detailKind, detailId] = (detail.selectedId ?? '').split(':')
+  const selectedMemory = detailKind === 'search' ? items.find((item) => item.id === detailId) ?? null : null
+  const selectedConflict = detailKind === 'conflict' ? conflicts.find((item) => item.id === detailId) ?? null : null
 
   return (
     <>
@@ -474,8 +476,8 @@ export function MemoryPage() {
                   sensitivityLabel(item.sensitivity),
                   item.expired ? '만료' : null,
                 ]}
-                open={memoryDetail.selectedId === item.id}
-                onOpen={memoryDetail.openFrom(item.id)}
+                open={detail.selectedId === `search:${item.id}`}
+                onOpen={detail.openFrom(`search:${item.id}`)}
               />
             ))}
           </CompactList>
@@ -489,8 +491,8 @@ export function MemoryPage() {
                   {truthLabel(selectedMemory.truthState)}
                 </span>
               }
-              onClose={memoryDetail.close}
-              returnFocusRef={memoryDetail.triggerRef}
+              onClose={detail.close}
+              returnFocusRef={detail.triggerRef}
             >
               <div className="chips">
                 <span className="chip">{scopeLabel(selectedMemory.scope)}</span>
@@ -522,7 +524,7 @@ export function MemoryPage() {
                         scopeEntityId: selectedMemory.scopeEntityId ?? '',
                       })
                       setVersions([])
-                      memoryDetail.close()
+                      detail.close()
                     }}
                   >
                     버전 이력 보기
@@ -565,8 +567,8 @@ export function MemoryPage() {
                     `${scopeLabel(item.scope)} · 제안자 ${String(item.metadata.proposedBy ?? '—')}`,
                     formatTime(item.createdAt),
                   ]}
-                  open={conflictDetail.selectedId === item.id}
-                  onOpen={conflictDetail.openFrom(item.id)}
+                  open={detail.selectedId === `conflict:${item.id}`}
+                  onOpen={detail.openFrom(`conflict:${item.id}`)}
                 />
               ))}
             </CompactList>
@@ -582,8 +584,8 @@ export function MemoryPage() {
                     {truthLabel(selectedConflict.truthState)}
                   </span>
                 }
-                onClose={conflictDetail.close}
-                returnFocusRef={conflictDetail.triggerRef}
+                onClose={detail.close}
+                returnFocusRef={detail.triggerRef}
                 footer={
                   <div className="approval-actions">
                     <button

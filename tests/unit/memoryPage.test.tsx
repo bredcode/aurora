@@ -285,6 +285,22 @@ describe('/memory', () => {
     expect(await screen.findByText(/기억을 승인해 활성화했습니다/)).toBeInTheDocument()
   })
 
+  it('keeps only one memory sheet open when a conflict is opened after a search result', async () => {
+    const user = userEvent.setup()
+    setup()
+    renderPage()
+
+    await screen.findByRole('heading', { name: '기억 검색' })
+    await user.click(screen.getByRole('button', { name: /창고 수령.*v1/ }))
+    expect(await screen.findAllByRole('dialog')).toHaveLength(1)
+    expect(screen.getByRole('dialog')).toHaveTextContent(/토요일 수령은 공식 공지로 확인되지 않았다/)
+
+    await user.click(screen.getByRole('button', { name: /창고 수령.*제안자/ }))
+    const sheets = await screen.findAllByRole('dialog')
+    expect(sheets).toHaveLength(1)
+    expect(sheets[0]).toHaveTextContent(/토요일도 13시까지 운영한다/)
+  })
+
   it('hides the conflict inbox and deprecate action from an executor', async () => {
     setup({ role: 'agent' })
     renderPage()

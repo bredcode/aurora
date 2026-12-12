@@ -125,8 +125,8 @@ export function LearningPage() {
     frozen: false,
   })
   const [evaluations, setEvaluations] = useState<EvaluationSummary[]>([])
-  const proposalDetail = useDetailSelection()
-  const evaluationDetail = useDetailSelection()
+  // One selection for both lists, so two detail sheets can never stack.
+  const detail = useDetailSelection()
   const [agents, setAgents] = useState<AgentSummary[]>([])
 
   const [busy, setBusy] = useState<string | null>(null)
@@ -397,8 +397,10 @@ export function LearningPage() {
   const envNote = env.issue ? ENV_ISSUE_MESSAGE[env.issue] : ENV_ISSUE_MESSAGE.missing
   const isAdmin = entity?.role === 'admin'
 
-  const selectedProposal = proposals.find((proposal) => proposal.id === proposalDetail.selectedId) ?? null
-  const selectedEvaluation = evaluations.find((evaluation) => evaluation.id === evaluationDetail.selectedId) ?? null
+  const [detailKind, detailId] = (detail.selectedId ?? '').split(':')
+  const selectedProposal = detailKind === 'proposal' ? proposals.find((proposal) => proposal.id === detailId) ?? null : null
+  const selectedEvaluation =
+    detailKind === 'evaluation' ? evaluations.find((evaluation) => evaluation.id === detailId) ?? null : null
 
   return (
     <>
@@ -471,8 +473,8 @@ export function LearningPage() {
                   proposal.autoPromotable ? '자동 승격 가능' : '자동 승격 불가',
                   `원복 ${proposal.rollbackVersion}`,
                 ]}
-                open={proposalDetail.selectedId === proposal.id}
-                onOpen={proposalDetail.openFrom(proposal.id)}
+                open={detail.selectedId === `proposal:${proposal.id}`}
+                onOpen={detail.openFrom(`proposal:${proposal.id}`)}
               />
             ))}
           </CompactList>
@@ -488,8 +490,8 @@ export function LearningPage() {
                   {proposalStateLabel(selectedProposal.state)}
                 </span>
               }
-              onClose={proposalDetail.close}
-              returnFocusRef={proposalDetail.triggerRef}
+              onClose={detail.close}
+              returnFocusRef={detail.triggerRef}
             >
               <p className="card-text">{selectedProposal.rationale}</p>
               <div className="chips">
@@ -877,8 +879,8 @@ export function LearningPage() {
                   `${formatTime(evaluation.periodStart)} → ${formatTime(evaluation.periodEnd)}`,
                   `평가자 ${evaluation.evaluatorName ?? '—'}`,
                 ]}
-                open={evaluationDetail.selectedId === evaluation.id}
-                onOpen={evaluationDetail.openFrom(evaluation.id)}
+                open={detail.selectedId === `evaluation:${evaluation.id}`}
+                onOpen={detail.openFrom(`evaluation:${evaluation.id}`)}
               />
             ))}
           </CompactList>
@@ -894,8 +896,8 @@ export function LearningPage() {
                   {selectedEvaluation.totalScore ?? '미측정'} / 100
                 </span>
               }
-              onClose={evaluationDetail.close}
-              returnFocusRef={evaluationDetail.triggerRef}
+              onClose={detail.close}
+              returnFocusRef={detail.triggerRef}
             >
               <p className="card-meta">측정 비중 {Math.round(selectedEvaluation.coverage * 100)}%</p>
               <div className="grid grid-2">

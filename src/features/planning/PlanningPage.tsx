@@ -515,7 +515,12 @@ export function PlanningPage() {
                   type="button"
                   className="btn btn--ghost"
                   disabled={busy !== null}
-                  onClick={() => void loadGraph(selectedApproval.rootTaskId ?? selectedApproval.id)}
+                  onClick={() => {
+                    // The graph renders in the page section, which a phone sheet
+                    // covers — close the sheet so the result is actually visible.
+                    void loadGraph(selectedApproval.rootTaskId ?? selectedApproval.id)
+                    approvalDetail.close()
+                  }}
                 >
                   그래프 보기
                 </button>

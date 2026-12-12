@@ -412,9 +412,10 @@ export function DetailSheet({
       const target = returnFocusRef?.current ?? null
       if (target && document.contains(target)) target.focus()
     }
-    // Mount only: swapping rows keeps the sheet and its focus where they are.
+    // Re-run when the phone breakpoint changes: a sheet open across 900px must
+    // stop being a modal (release scroll lock and inertness) or start being one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [isPhone])
 
   return (
     <aside
