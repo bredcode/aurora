@@ -343,6 +343,12 @@ export interface UserInputData {
   task: TaskSummary
   classification: string
   workspaceCandidate: { id: string; name: string } | null
+  /**
+   * 기획(PLAN) 업무의 고정 담당. 서버가 lmb(총괄)를 찾아 배정하며, 찾지 못하면
+   * 접수 자체가 PLAN_OWNER_MISSING 으로 거절된다(업무가 만들어지지 않음).
+   * 이전 서버 응답에는 없을 수 있어 optional 이다.
+   */
+  planOwner?: { agentId: string; handle: string; name: string; requiredCapabilities: string[] }
 }
 
 export interface PlanNodeInput {

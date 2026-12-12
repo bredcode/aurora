@@ -523,6 +523,17 @@
 - **확인하지 않은 것**: 로그인 세션의 실제 데이터가 있는 관리자 화면(운영 DB 없음), 실제 iOS/Android 기기에서의 전체화면 시트·가상 키보드, REAL-APP 왕복.
 - **상태**: 승인됨(사용자 지시 2026-12-12) · 실기기·운영 DB 화면 확인 전
 
+## D-068 웹 자유 입력(PLAN)은 총괄 이명박(lmb)에게 고정 배정한다
+
+- **결정**: (1) 새 마이그레이션 `20261213020000_a12_plan_owner_routing.sql`이 `app_private.plan_owner_agent()`(kind='agent'·handle='lmb'·status='active')와 `app_private.submit_user_input_impl`(CREATE OR REPLACE)을 추가·교체한다. `v1_submit_user_input`이 만드는 PLAN 업무는 `assigned_to = lmb.id`, `required_capabilities = ARRAY['orchestrate']`로 생성되고, payload·이벤트·응답에 `planOwner`(agentId·handle·name·requiredCapabilities)가 함께 남는다. 기존 응답 키(thread·message·task·classification·workspaceCandidate)는 이름·타입 그대로이고 필드만 추가했다. (2) lmb을 찾지 못하면 thread·message·task를 하나도 만들지 않고 `PLAN_OWNER_MISSING`(agentHandle='lmb')으로 거절한다 — 배정 없는 PLAN이 조용히 생겨 모든 에이전트에게 노출되는 일을 막는다. (3) `claim_task_eligible`·관리자 예외는 건드리지 않았다. PLAN은 이제 `assigned_to`가 lmb이므로 기존 규칙만으로 lmb과 관리자만 수령할 수 있고, 다른 에이전트의 `v1_list_agent_tasks`는 open 업무 중 `assigned_to is null or = 나`만 보여 주므로 목록에도 나타나지 않는다(쿼리 변경 없음).
+- **이유**: 2026-12-13 이명박 님이 등록한 EXECUTE 업무 “웹 자유 입력(PLAN) 업무가 항상 총괄 이명박(lmb)에게만 자동 배정되도록 수정”(2ae4ea71). 지금까지 PLAN은 배정 없이 생성되어 먼저 가져간 에이전트가 기획을 맡았고, 총괄이 접속하기 전에는 다른 실행자가 기획 업무를 가져갈 수 있었다. `MASTER_SPEC.md` §7.1은 “이명박 또는 능력이 검증된 기획 AI가 계획을 제출한다”, §5.2는 실행자 선정을 서버가 검증하도록 요구한다.
+- **명세와의 긴장**: `MASTER_SPEC.md` §4.2·절대 제약은 “특정 에이전트명을 실행 로직에 고정하지 않는다”고 한다. 이 변경은 사용자의 명시적 지시에 따른 예외이며, handle 참조를 `app_private.plan_owner_agent()` 한 곳에만 두어 총괄이 바뀌면 그 함수만 새 마이그레이션으로 교체하면 되게 했다. T11(“이명박 미가용 시 다른 검증된 planner가 대체, 없으면 대기”)에서 **대체 경로는 비활성**이고 “대기”만 남는다 — 이번 지시가 “항상 lmb에게만”이기 때문이다. 대체 기획자를 허용하려면 사용자가 정책을 바꿔야 한다.
+- **영향**: 새 업무 생성 경로만 바뀐다. 기존에 이미 만들어진 배정 없는 PLAN 업무는 이 마이그레이션이 바꾸지 않는다(원하면 별도 SQL로 일괄 배정). lmb의 `meta.capabilities`에 `orchestrate`가 없으면 lmb도 수령할 수 없어 PLAN이 대기 상태로 남는다 — 실제 lmb의 능력 선언 확인이 필요하다(아래 미확인). 관리자 계정은 기존처럼 모든 PLAN을 가져올 수 있다. 비용·권한·RLS 변화 없음.
+- **테스트 변경**: PLAN의 수령·계획 제출·스레드 발신 주체가 총괄로 바뀌었으므로 기존 INTEGRATION(P4·A01·A03)에서 PLAN 업무를 가져오던 실행자와 `submitPlan` 기본 인자를 `lmb`로 바꾸고, 에이전트 목록 픽스처에 총괄(lmb, `orchestrate`)을 추가했다(목록 기대 인원 2→3). 검증 항목·기대값은 완화하지 않았다(자기검증 거절·비소유자 거절·동시성·승인 게이트 모두 그대로).
+- **검증**: INTEGRATION `A12 plan owner routing` 3건 — ① PLAN 생성 결과 `assigned_to=lmb`, `required_capabilities={orchestrate}`, kind/status/root/thread/payload 유지, 응답 키 동일 + planOwner ② lmb 부재 시 `PLAN_OWNER_MISSING`이고 task·thread·report 0건(부분 쓰기 없음) ③ msk·agent2 목록에 미노출, 관리자 목록에는 노출, lmb 수령 성공, 관리자 예외 수령 성공. 전체 `npx vitest run --no-file-parallelism` 32파일 429건 통과.
+- **확인하지 않은 것**: 운영 DB 미적용(마이그레이션 파일만). 실제 lmb 계정(`lmb@pickle.com`)의 `meta.capabilities`에 `orchestrate`가 있는지, 실제 msk·jhd 토큰으로 목록을 조회한 결과는 확인하지 못했다(관리자/각 계정 세션 없음). REAL-APP 아님.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용, 실제 계정 왕복 미검증)
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
