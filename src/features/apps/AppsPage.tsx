@@ -369,7 +369,7 @@ export function AppsPage() {
   return (
     <>
       <section className="page-head" aria-labelledby="apps-title">
-        <p className="page-eyebrow">앱 · 계정 · 바인딩 · /apps</p>
+        <p className="page-eyebrow">연결 · 앱·바인딩</p>
         <h1 id="apps-title" className="page-title">
           어떤 앱이 어떤 계정으로 연결되어 있나
         </h1>

@@ -83,7 +83,6 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="시스템 · 설정"
         title="설정"
         lead="인증·정책 버전·긴급 정지·알림 시간대·무료 한도를 확인합니다. 테마와 메뉴 즐겨찾기는 이 브라우저에만 저장되는 화면 설정입니다."
       />

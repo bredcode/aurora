@@ -47,6 +47,45 @@ async function checkRoute(origin,path,heading,extra){
   await until(()=>evaluate('document.readyState==="complete" && location.pathname==='+JSON.stringify(path)+' && !!document.querySelector('+JSON.stringify(heading)+')'),'reload '+path)
   console.log('PASS browser route '+path+' and direct reload')
 }
+
+// Lay out every public route at phone-to-desktop widths and fail if the page (or
+// anything in <main>) runs past the viewport. Elements inside an intentional
+// horizontal scroller (table, raw payload, thread list, chips) are exempt: those
+// scroll inside their own box by design.
+const VIEWPORTS=[320,375,768,900,1024,1440,1920]
+async function checkOverflow(origin,path){
+  for(const width of VIEWPORTS){
+    await cdp('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<=900})
+    await cdp('Page.navigate',{url:origin+path})
+    await until(()=>evaluate('document.readyState==="complete"'),'load '+path+' at '+width)
+    await delay(250)
+    const result=await evaluate(`(() => {
+      const scroller = (el) => {
+        let p = el.parentElement
+        while (p && p !== document.body) {
+          const s = getComputedStyle(p)
+          if (s.overflowX === 'auto' || s.overflowX === 'scroll' || s.overflowX === 'hidden') return true
+          p = p.parentElement
+        }
+        return false
+      }
+      const offenders = Array.from(document.querySelectorAll('#main-content *')).filter((el) => {
+        const r = el.getBoundingClientRect()
+        if (r.width <= 0 || r.height <= 0) return false
+        if (r.right <= window.innerWidth + 1) return false
+        return !scroller(el)
+      }).slice(0, 5).map((el) => el.tagName.toLowerCase() + (el.className ? '.' + String(el.className).split(' ').join('.') : ''))
+      return {
+        scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        offenders,
+      }
+    })()`)
+    assert.ok(result.scroll <= 1, path+' at '+width+'px scrolls sideways by '+result.scroll+'px')
+    assert.equal(result.offenders.length, 0, path+' at '+width+'px overflows: '+result.offenders.join(', '))
+  }
+  await cdp('Emulation.clearDeviceMetricsOverride')
+  console.log('PASS no horizontal overflow '+path+' at '+VIEWPORTS.join('/')+'px')
+}
 async function stop(child){
   if(!child||child.exitCode!==null)return
   const done=new Promise(r=>child.once('exit',r))
@@ -82,6 +121,10 @@ try{
     assert.equal(controls.length,3);assert.ok(controls.every(Boolean),'unauthenticated actions must be disabled')
   })
   await checkRoute(origin,'/nonexistent-smoke-route','#nf-title')
+  await checkOverflow(origin,'/')
+  await checkOverflow(origin,'/login')
+  await checkOverflow(origin,'/agent')
+  await checkOverflow(origin,'/nonexistent-smoke-route')
   assert.equal(exceptions.length,0,'uncaught browser exceptions')
   console.log('PASS actual Chromium static SPA smoke; Auth/DB/REAL-APP are NOT verified.')
 }finally{

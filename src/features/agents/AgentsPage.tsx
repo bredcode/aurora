@@ -6,6 +6,7 @@ import { availabilityLabel, formatTime, lifecycleLabel } from '../agent/agentLab
 import {
   AdminGate,
   ApiFailure,
+  Avatar,
   Badge,
   Empty,
   Loading,
@@ -44,6 +45,32 @@ export function AgentsPage() {
     { enabled: operator.isAdmin && Boolean(activeId) },
   )
 
+  // The last observed activity of a worker is the newest contact time of its
+  // execution bindings. When there is none, the row says so instead of showing an
+  // invented "active" (AGENTS.md §3).
+  const bindings = useEnvelope(
+    operator.client,
+    'agent-bindings',
+    () => auroraApi.listBindings(operator.client!, { limit: 100 }),
+    { enabled: operator.isAdmin },
+  )
+
+  const observed = (agentId: string): { lastContactAt: string | null; availability: string | null } => {
+    const rows = (bindings.data?.bindings ?? []).filter((binding) => binding.agentId === agentId)
+    const contacts = rows
+      .map((binding) => binding.lastContactAt)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+    const seen = rows
+      .map((binding) => binding.availabilityObservedAt)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+    return {
+      lastContactAt: contacts.length > 0 ? contacts[contacts.length - 1] : null,
+      availability: seen.length > 0 ? rows.find((binding) => binding.availabilityObservedAt === seen[seen.length - 1])?.availability ?? null : null,
+    }
+  }
+
   return (
     <>
       <PageHeader
@@ -67,21 +94,36 @@ export function AgentsPage() {
               <Empty>등록된 AI 인력이 없습니다. /apps에서 앱·바인딩을 등록할 때 에이전트를 지정합니다.</Empty>
             ) : null}
             <ul className="list">
-              {(agents.data?.agents ?? []).map((agent) => (
-                <li key={agent.id}>
-                  <button
-                    type="button"
-                    className={`thread-button ${activeId === agent.id ? 'thread-button--active' : ''}`}
-                    onClick={() => setSelected(agent.id)}
-                    aria-pressed={activeId === agent.id}
-                  >
-                    <span className="thread-title">{agent.name}</span>
-                    <span className="thread-meta">
-                      {agent.handle ? `@${agent.handle}` : '핸들 없음'} · {agent.status}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {(agents.data?.agents ?? []).map((agent) => {
+                const last = observed(agent.id)
+                return (
+                  <li key={agent.id}>
+                    <button
+                      type="button"
+                      className={`thread-button ${activeId === agent.id ? 'thread-button--active' : ''}`}
+                      onClick={() => setSelected(agent.id)}
+                      aria-pressed={activeId === agent.id}
+                    >
+                      <span className="person-row">
+                        <Avatar name={agent.name} />
+                        <span className="person-main">
+                          <span className="person-name">{agent.name}</span>
+                          <span className="person-meta">
+                            {agent.handle ? `@${agent.handle}` : '핸들 없음'} · {agent.kind} · {agent.status}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="thread-meta">
+                        {bindings.error
+                          ? '마지막 관측 확인 불가'
+                          : last.lastContactAt
+                            ? `마지막 접속 관측 ${formatTime(last.lastContactAt)}`
+                            : '관측 기록 없음'}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
           </section>
 
@@ -93,13 +135,17 @@ export function AgentsPage() {
             ) : detail.data ? (
               <>
                 <div className="card-head">
-                  <h2 id="agent-detail-title" className="card-title">
-                    {detail.data.agent.name}
-                  </h2>
+                  <span className="person-row">
+                    <Avatar name={detail.data.agent.name} />
+                    <h2 id="agent-detail-title" className="card-title">
+                      {detail.data.agent.name}
+                    </h2>
+                  </span>
                   <Badge tone={detail.data.agent.status === 'active' ? 'badge--ok' : 'badge--muted'}>
                     {detail.data.agent.status}
                   </Badge>
                 </div>
+                <p className="card-meta">역할 {detail.data.agent.role} · 마지막 접속 관측 {formatTime(observed(detail.data.agent.id).lastContactAt)}</p>
                 <p className="card-text">
                   {detail.data.agent.instructions ?? '등록된 인격 지침이 없습니다. 지침은 기억·학습 화면에서 버전으로 관리합니다.'}
                 </p>

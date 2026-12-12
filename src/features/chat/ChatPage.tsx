@@ -21,29 +21,45 @@ const KINDS: { value: MessageKind; label: string }[] = [
   { value: 'rebuttal', label: '반론' },
 ]
 
+interface ReplyDraft {
+  text: string
+  kind: MessageKind
+  revisionOf: string
+}
+
+const EMPTY_REPLY: ReplyDraft = { text: '', kind: 'message', revisionOf: '' }
+
+type ComposerMode = 'reply' | 'request'
+
 /**
  * `/chat` — one asynchronous conversation for the whole operation (§12.1).
  *
+ * Desktop keeps the list and the thread side by side; `<= 900px` shows one pane
+ * at a time (list, then thread, with 목록으로 back) because two 160px columns on a
+ * phone are worse than a real screen change. The composer is sticky above the
+ * bottom tabs and the home indicator, so a keyboard opening over the page does
+ * not cover it.
+ *
  * A new request goes through `v1_submit_user_input` (thread → message → PLAN
- * task). Replies use `v1_send_message`. Stopping a plan calls `v1_cancel_task`;
- * asking for re-verification posts a rebuttal to the same thread instead of
- * silently deciding the result was fine.
+ * task). Replies use `v1_send_message`. The composer starts in 답장 for an
+ * existing thread and in 새 업무 요청 for a new one, and the person can switch;
+ * an unsent draft belongs to its own conversation and never appears in another.
+ * There is no typing or streaming indicator: an external agent answers
+ * asynchronously, and an animation would claim progress the server never saw.
  */
 export function ChatPage() {
   const operator = useOperator()
   const [selected, setSelected] = useState<string | null>(null)
+  const [mobileView, setMobileView] = useState<'list' | 'detail'>('list')
   const [page, setPage] = useState(0)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [mode, setMode] = useState<ComposerMode>('reply')
 
   const [intake, setIntake] = useState({ text: '', title: '' })
-  const [reply, setReply] = useState<{ text: string; kind: MessageKind; revisionOf: string }>({
-    text: '',
-    kind: 'message',
-    revisionOf: '',
-  })
+  const [drafts, setDrafts] = useState<Record<string, ReplyDraft>>({})
   const [stopReason, setStopReason] = useState('')
   const pendingIntake = useRef<PendingRequest | null>(null)
   const pendingFollowup = useRef<PendingRequest | null>(null)
@@ -60,6 +76,10 @@ export function ChatPage() {
     const list = threads.data?.threads ?? []
     return list.find((thread) => thread.id === selected) ?? list[0] ?? null
   }, [threads.data, selected])
+
+  const draftKey = activeThread?.id ?? 'new'
+  const reply = drafts[draftKey] ?? EMPTY_REPLY
+  const setReply = (next: ReplyDraft) => setDrafts((current) => ({ ...current, [draftKey]: next }))
 
   const messages = useEnvelope(
     operator.client,
@@ -90,6 +110,12 @@ export function ChatPage() {
     }
   }
 
+  const openThread = (threadId: string) => {
+    setSelected(threadId)
+    setMode('reply')
+    setMobileView('detail')
+  }
+
   const submitIntake = async () => {
     if (!intake.text.trim()) {
       setError('요청 내용을 적어 주세요.')
@@ -106,11 +132,17 @@ export function ChatPage() {
         title: intake.title.trim() || null,
         requestId,
       })
-      if (result.ok && result.data) setSelected(result.data.thread.id)
+      if (result.ok && result.data) {
+        setSelected(result.data.thread.id)
+        setMobileView('detail')
+      }
       return result
     })
     intakeLock.current = false
-    if (answer) { pendingIntake.current = null; setIntake({ text: '', title: '' }) }
+    if (answer) {
+      pendingIntake.current = null
+      setIntake({ text: '', title: '' })
+    }
   }
 
   const sendReply = async (kind: MessageKind = reply.kind, text = reply.text) => {
@@ -122,28 +154,34 @@ export function ChatPage() {
       setError('보낼 내용을 적어 주세요.')
       return
     }
+    const threadId = activeThread.id
     const requestId = newRequestId()
     const sent = await run('reply', () =>
       auroraApi.sendMessage(operator.client!, {
-        threadId: activeThread.id,
+        threadId,
         text: text.trim(),
         kind,
         revisionOf: reply.revisionOf || null,
         requestId,
       }),
     )
-    if (sent) setReply({ text: '', kind: 'message', revisionOf: '' })
+    if (sent) setDrafts((current) => ({ ...current, [threadId]: { ...EMPTY_REPLY } }))
   }
 
   const submitFollowup = async () => {
     if (!activeThread || !reply.text.trim() || intakeLock.current) return
     intakeLock.current = true
-    const input = { threadId: activeThread.id, text: reply.text.trim() }
+    const threadId = activeThread.id
+    const input = { threadId, text: reply.text.trim() }
     pendingFollowup.current = requestIdFor(pendingFollowup.current, stablePayload(input))
     const requestId = pendingFollowup.current.id
     const sent = await run('followup', () => auroraApi.submitUserInput(operator.client!, { ...input, requestId }))
     intakeLock.current = false
-    if (sent) { pendingFollowup.current = null; setReply({ text: '', kind: 'message', revisionOf: '' }) }
+    if (sent) {
+      pendingFollowup.current = null
+      setDrafts((current) => ({ ...current, [threadId]: { ...EMPTY_REPLY } }))
+      setMode('reply')
+    }
   }
 
   const stopPlan = async () => {
@@ -183,8 +221,8 @@ export function ChatPage() {
           </div>
         ) : null}
 
-        <div className="split">
-          <section className="card" aria-labelledby="thread-list-title">
+        <div className="chat-layout" data-mobile-view={mobileView}>
+          <section className="card chat-pane chat-pane--list" aria-labelledby="thread-list-title">
             <div className="card-head">
               <h2 id="thread-list-title" className="card-title">
                 스레드
@@ -209,7 +247,7 @@ export function ChatPage() {
             </div>
             {threads.loading && !threads.data ? <Loading /> : null}
             {threads.data && threads.data.threads.length === 0 ? (
-              <Empty>아직 대화가 없습니다. 아래에 새 요청을 적으면 스레드와 PLAN 업무가 만들어집니다.</Empty>
+              <Empty>아직 대화가 없습니다. 아래 새 요청에 내용을 적으면 스레드와 PLAN 업무가 만들어집니다.</Empty>
             ) : null}
             <ul className="list thread-list">
               {(threads.data?.threads ?? []).map((thread) => (
@@ -217,12 +255,17 @@ export function ChatPage() {
                   <button
                     type="button"
                     className={`thread-button ${activeThread?.id === thread.id ? 'thread-button--active' : ''}`}
-                    onClick={() => setSelected(thread.id)}
+                    onClick={() => openThread(thread.id)}
                     aria-pressed={activeThread?.id === thread.id}
                   >
                     <span className="thread-title">{thread.title}</span>
                     <span className="thread-meta">
                       메시지 {thread.messageCount} · 열린 업무 {thread.openTasks} · {formatTime(thread.lastMessageAt)}
+                    </span>
+                    <span className="thread-meta">
+                      {thread.rootTask
+                        ? `업무 ${taskStatusLabel(thread.rootTask.status)} · ${thread.rootTask.title}`
+                        : '연결된 업무 없음'}
                     </span>
                     {thread.lastMessage ? <span className="thread-preview">{thread.lastMessage}</span> : null}
                   </button>
@@ -236,13 +279,70 @@ export function ChatPage() {
               nextOffset={threads.data?.nextOffset ?? null}
               onOffset={(next) => setPage(Math.floor(next / 20))}
             />
+
+            <div className="form">
+              <div className="section-head">
+                <h3 className="card-title">새 스레드로 요청</h3>
+                <Badge tone="badge--muted">새 업무 요청</Badge>
+              </div>
+              <p className="subtle-note">
+                새 스레드를 열고 그 안에 PLAN 업무를 만듭니다. 이미 있는 대화에 요청하려면 그 스레드를 연 뒤 작성
+                화면에서 “새 업무 요청”을 고르세요.
+              </p>
+              <div className="field">
+                <label className="label" htmlFor="intake-title-input">
+                  제목 (선택)
+                </label>
+                <input
+                  id="intake-title-input"
+                  className="input"
+                  value={intake.title}
+                  onChange={(event) => setIntake({ ...intake, title: event.target.value })}
+                  placeholder="예: 12월 무료 혜택 조사"
+                />
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="intake-text">
+                  요청 <span className="req">*</span>
+                </label>
+                <textarea
+                  id="intake-text"
+                  className="textarea"
+                  value={intake.text}
+                  onChange={(event) => setIntake({ ...intake, text: event.target.value })}
+                  placeholder="하고 싶은 일을 그대로 적으세요."
+                />
+              </div>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => void submitIntake()}
+                disabled={busy !== null || !intake.text.trim()}
+              >
+                {busy === 'intake' ? '접수 중…' : '요청 보내기'}
+              </button>
+              <p className="subtle-note">
+                서버가 자유 텍스트를 분류해 PLAN 업무를 만듭니다. 여기서 계획을 직접 승인하지 않고 결과는 업무·검증
+                화면에서 확인합니다.
+              </p>
+            </div>
           </section>
 
-          <section className="card" aria-labelledby="thread-view-title">
+          <section className="card chat-pane chat-pane--detail" aria-labelledby="thread-view-title">
             <div className="card-head">
-              <h2 id="thread-view-title" className="card-title">
-                {activeThread ? activeThread.title : '대화를 선택하세요'}
-              </h2>
+              <div className="person-row">
+                <button
+                  type="button"
+                  className="btn btn--ghost chat-back"
+                  onClick={() => setMobileView('list')}
+                  aria-label="스레드 목록으로"
+                >
+                  ← 목록으로
+                </button>
+                <h2 id="thread-view-title" className="card-title">
+                  {activeThread ? activeThread.title : '대화를 선택하세요'}
+                </h2>
+              </div>
               {activeThread?.rootTask ? (
                 <Badge tone="badge--wait">
                   {taskStatusLabel(activeThread.rootTask.status)} · {activeThread.rootTask.title}
@@ -251,7 +351,7 @@ export function ChatPage() {
             </div>
 
             {!activeThread ? (
-              <Empty>왼쪽에서 스레드를 고르면 메시지가 표시됩니다.</Empty>
+              <Empty>목록에서 스레드를 고르면 메시지가 표시됩니다.</Empty>
             ) : messages.loading && !messages.data ? (
               <Loading label="메시지를 불러오는 중…" />
             ) : messages.data && messages.data.messages.length === 0 ? (
@@ -279,7 +379,34 @@ export function ChatPage() {
             )}
 
             {activeThread ? (
-              <div className="form">
+              <p className="subtle-note">
+                외부 에이전트는 비동기로 답합니다. 답이 없을 때 타이핑 표시나 가짜 진행률을 보여 주지 않습니다.
+              </p>
+            ) : null}
+
+            {activeThread ? (
+              <div className="composer composer-bar">
+                <div className="composer-mode" role="group" aria-label="보내기 방식">
+                  <button
+                    type="button"
+                    aria-pressed={mode === 'reply'}
+                    onClick={() => setMode('reply')}
+                  >
+                    답장
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mode === 'request'}
+                    onClick={() => setMode('request')}
+                  >
+                    새 업무 요청
+                  </button>
+                </div>
+                <p className="composer-hint">
+                  {mode === 'reply'
+                    ? '이 스레드에 답장으로 남깁니다. 정정·반론은 같은 대화에 원본과 함께 보존됩니다.'
+                    : '이 스레드에 새 PLAN 업무를 요청합니다. 스레드는 그대로 두고 업무만 새로 만들어집니다.'}
+                </p>
                 <div className="field">
                   <label className="label" htmlFor="reply-text">
                     답장 <span className="req">*</span>
@@ -289,68 +416,85 @@ export function ChatPage() {
                     className="textarea"
                     value={reply.text}
                     onChange={(event) => setReply({ ...reply, text: event.target.value })}
-                    placeholder="정정·반론·추가 지시를 적습니다."
+                    placeholder={mode === 'reply' ? '정정·반론·추가 지시를 적습니다.' : '새로 요청할 일을 적습니다.'}
                   />
                 </div>
-                <div className="grid grid-2">
-                  <div className="field">
-                    <label className="label" htmlFor="reply-kind">
-                      종류
-                    </label>
-                    <select
-                      id="reply-kind"
-                      className="select"
-                      value={reply.kind}
-                      onChange={(event) => setReply({ ...reply, kind: event.target.value as MessageKind })}
-                    >
-                      {KINDS.map((kind) => (
-                        <option key={kind.value} value={kind.value}>
-                          {kind.label}
-                        </option>
-                      ))}
-                    </select>
+                {mode === 'reply' ? (
+                  <div className="filter-row">
+                    <div className="field">
+                      <label className="label" htmlFor="reply-kind">
+                        종류
+                      </label>
+                      <select
+                        id="reply-kind"
+                        className="select"
+                        value={reply.kind}
+                        onChange={(event) => setReply({ ...reply, kind: event.target.value as MessageKind })}
+                      >
+                        {KINDS.map((kind) => (
+                          <option key={kind.value} value={kind.value}>
+                            {kind.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label className="label" htmlFor="reply-revision">
+                        정정 대상 메시지 (선택)
+                      </label>
+                      <select
+                        id="reply-revision"
+                        className="select"
+                        value={reply.revisionOf}
+                        onChange={(event) => setReply({ ...reply, revisionOf: event.target.value })}
+                      >
+                        <option value="">없음</option>
+                        {(messages.data?.messages ?? []).map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.summary.slice(0, 60)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                  <div className="field">
-                    <label className="label" htmlFor="reply-revision">
-                      정정 대상 메시지 (선택)
-                    </label>
-                    <select
-                      id="reply-revision"
-                      className="select"
-                      value={reply.revisionOf}
-                      onChange={(event) => setReply({ ...reply, revisionOf: event.target.value })}
-                    >
-                      <option value="">없음</option>
-                      {(messages.data?.messages ?? []).map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.summary.slice(0, 60)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                ) : null}
                 <div className="btn-row">
                   <button
                     type="button"
                     className="btn btn--primary"
-                    onClick={() => void sendReply()}
+                    onClick={() => void (mode === 'reply' ? sendReply() : submitFollowup())}
                     disabled={busy !== null || !reply.text.trim()}
                   >
-                    {busy === 'reply' ? '보내는 중…' : '보내기'}
+                    {busy === 'reply' || busy === 'followup'
+                      ? '보내는 중…'
+                      : mode === 'reply'
+                        ? '보내기'
+                        : '업무 요청 보내기'}
                   </button>
-                  <button type="button" className="btn" onClick={() => void submitFollowup()}
-                    disabled={busy !== null || !reply.text.trim() || reply.kind !== 'message' || !!reply.revisionOf}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void submitFollowup()}
+                    disabled={
+                      busy !== null ||
+                      !reply.text.trim() ||
+                      reply.kind !== 'message' ||
+                      Boolean(reply.revisionOf) ||
+                      mode !== 'reply'
+                    }
+                  >
                     {busy === 'followup' ? '업무 접수 중…' : '이 대화에서 새 기획 업무 요청'}
                   </button>
                   <button
                     type="button"
                     className="btn"
                     onClick={() => void sendReply('rebuttal', reply.text || '이 결과에 대한 재검증을 요청합니다.')}
-                    disabled={busy !== null}
+                    disabled={busy !== null || mode !== 'reply'}
                   >
                     재검증 요청
                   </button>
                 </div>
+                <p className="subtle-note">작성 중인 내용은 이 대화에만 남습니다. 다른 스레드로 옮겨 가지 않습니다.</p>
               </div>
             ) : null}
 
@@ -379,53 +523,6 @@ export function ChatPage() {
             ) : null}
           </section>
         </div>
-
-        <section className="card" aria-labelledby="intake-title">
-          <div className="card-head">
-            <h2 id="intake-title" className="card-title">
-              새 요청
-            </h2>
-            <Badge tone="badge--muted">PLAN 업무 생성</Badge>
-          </div>
-          <p className="card-text">
-            자유 텍스트를 보내면 서버가 분류해 PLAN 업무와 스레드를 만듭니다. 여기서는 계획을 직접 승인하지 않고,
-            결과는 업무·검증 화면에서 확인합니다.
-          </p>
-          <div className="form">
-            <div className="field">
-              <label className="label" htmlFor="intake-title-input">
-                제목 (선택)
-              </label>
-              <input
-                id="intake-title-input"
-                className="input"
-                value={intake.title}
-                onChange={(event) => setIntake({ ...intake, title: event.target.value })}
-                placeholder="예: 12월 무료 혜택 조사"
-              />
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="intake-text">
-                요청 <span className="req">*</span>
-              </label>
-              <textarea
-                id="intake-text"
-                className="textarea"
-                value={intake.text}
-                onChange={(event) => setIntake({ ...intake, text: event.target.value })}
-                placeholder="하고 싶은 일을 그대로 적으세요."
-              />
-            </div>
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => void submitIntake()}
-              disabled={busy !== null || !intake.text.trim()}
-            >
-              {busy === 'intake' ? '접수 중…' : '요청 보내기'}
-            </button>
-          </div>
-        </section>
       </AdminGate>
     </>
   )

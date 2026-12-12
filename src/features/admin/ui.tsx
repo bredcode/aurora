@@ -6,7 +6,7 @@
  * loading, and a list with no rows says why it is empty. No component invents a
  * number to fill a gap.
  */
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { ApiEnvelope } from '../../lib/auroraApi'
 import type { OperatorState } from '../../lib/useOperator'
@@ -17,14 +17,15 @@ export function PageHeader({
   lead,
   actions,
 }: {
-  eyebrow: string
+  /** Group name; omitted when the title already says it (D-064). */
+  eyebrow?: string
   title: string
   lead?: ReactNode
   actions?: ReactNode
 }) {
   return (
     <section className="page-head" aria-labelledby="page-title">
-      <p className="page-eyebrow">{eyebrow}</p>
+      {eyebrow ? <p className="page-eyebrow">{eyebrow}</p> : null}
       <h1 id="page-title" className="page-title">
         {title}
       </h1>
@@ -36,6 +37,104 @@ export function PageHeader({
 
 export function Badge({ tone = 'badge--muted', children }: { tone?: string; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>
+}
+
+export interface FilterChipOption {
+  value: string
+  label: string
+  count?: number
+}
+
+/**
+ * The status/period filter of a list screen (D-064).
+ *
+ * A row of chips that scrolls sideways on a phone instead of wrapping into a
+ * tall block, so the list itself stays the first thing under the header. Every
+ * chip is a real button with `aria-pressed`; the count is only shown when the
+ * server gave one.
+ */
+export function FilterChips({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string
+  options: FilterChipOption[]
+  value: string
+  onChange: (next: string) => void
+}) {
+  return (
+    <div className="chip-scroller" role="group" aria-label={label}>
+      {options.map((option) => {
+        const active = option.value === value
+        return (
+          <button
+            key={option.value || 'all'}
+            type="button"
+            className={`filter-chip${active ? ' filter-chip--on' : ''}`}
+            aria-pressed={active}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+            {typeof option.count === 'number' ? <span className="filter-chip-count">{option.count}</span> : null}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function initialsOf(name: string): string {
+  const trimmed = name.trim()
+  if (!trimmed) return '?'
+  const words = trimmed.split(/\s+/).filter(Boolean)
+  if (words.length === 1) return Array.from(words[0]).slice(0, 2).join('')
+  return (Array.from(words[0])[0] ?? '') + (Array.from(words[1])[0] ?? '')
+}
+
+function hueOf(name: string): number {
+  let hash = 0
+  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) % 360
+  return hash
+}
+
+/**
+ * Initials avatar for an AI worker or a person.
+ *
+ * There is no uploaded picture anywhere in this system, so the avatar is drawn
+ * from the name itself: two letters and a stable hue. It is decoration — the
+ * name is always next to it in text, so a missing or square avatar never hides
+ * who the row is about.
+ */
+export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' }) {
+  return (
+    <span
+      className={`avatar avatar--${size}`}
+      style={{ '--avatar-hue': hueOf(name) } as CSSProperties}
+      aria-hidden="true"
+    >
+      {initialsOf(name)}
+    </span>
+  )
+}
+
+/**
+ * A label/value list for review details (approval target, cost, expiry …).
+ * A value that the server did not send is shown as its own sentence, never as a
+ * reassuring default (AGENTS.md §3).
+ */
+export function DetailList({ items }: { items: { label: string; value: ReactNode; tone?: string }[] }) {
+  return (
+    <dl className="detail-list">
+      {items.map((item) => (
+        <div className="detail-row" key={item.label}>
+          <dt>{item.label}</dt>
+          <dd className={item.tone ?? undefined}>{item.value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
 }
 
 export function Stat({

@@ -312,7 +312,7 @@ export function MemoryPage() {
   return (
     <>
       <section className="page-head" aria-labelledby="memory-title">
-        <p className="page-eyebrow">기억 · 충돌 · 버전 · /memory</p>
+        <p className="page-eyebrow">기록 · 기억</p>
         <h1 id="memory-title" className="page-title">
           무엇을 기억하고, 무엇이 아직 사실인가
         </h1>

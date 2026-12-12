@@ -14,6 +14,7 @@ import {
   ApiFailure,
   Badge,
   Empty,
+  FilterChips,
   Loading,
   PageHeader,
   Pager,
@@ -30,6 +31,23 @@ const STATUSES = [
   'waiting_dependency',
   'done',
   'cancelled',
+]
+
+/**
+ * The chips a phone user sees first (D-064). Each one is a single server status:
+ * the RPC filters by one `p_status`, so a chip never pretends to be a group the
+ * server cannot filter. “진행 중” is 실행 중(claimed); 업무를 이제 막 집어간 실행
+ * 바인딩을 보여 준다. 그룹을 화면에서 만들어 두 가지 상태를 섞으면 총계가
+ * 틀려지기 때문에 그렇게 하지 않는다.
+ */
+const STATUS_CHIPS = [
+  { value: '', label: '전체' },
+  { value: 'claimed', label: '진행 중' },
+  { value: 'open', label: '대기' },
+  { value: 'waiting_approval', label: '승인 대기' },
+  { value: 'done', label: '완료' },
+  { value: 'failed', label: '실패' },
+  { value: 'blocked', label: '차단' },
 ]
 
 const KINDS = ['PLAN', 'EXECUTE', 'VERIFY', 'SYNTHESIZE', 'MAINTENANCE', 'SMOKE']
@@ -54,6 +72,7 @@ export function TasksPage() {
   const [draftQuery, setDraftQuery] = useState(query)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [advancedOpen, setAdvancedOpen] = useState(Boolean(kind || query || readyOnly))
 
   const tasks = useEnvelope(
     operator.client,
@@ -114,88 +133,117 @@ export function TasksPage() {
         ) : null}
 
         <section className="card" aria-labelledby="task-filter-title">
-          <h2 id="task-filter-title" className="card-title">
-            필터
-          </h2>
-          <div className="grid grid-2">
-            <div className="field">
-              <label className="label" htmlFor="filter-status">
-                상태
-              </label>
-              <select
-                id="filter-status"
-                className="select"
-                value={status}
-                onChange={(event) => patch({ status: event.target.value, page: null })}
-              >
-                <option value="">전체</option>
-                {STATUSES.map((value) => (
-                  <option key={value} value={value}>
-                    {taskStatusLabel(value)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="filter-kind">
-                종류
-              </label>
-              <select
-                id="filter-kind"
-                className="select"
-                value={kind}
-                onChange={(event) => patch({ kind: event.target.value, page: null })}
-              >
-                <option value="">전체</option>
-                {KINDS.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="filter-query">
-                검색
-              </label>
-              <input
-                id="filter-query"
-                className="input"
-                value={draftQuery}
-                onChange={(event) => setDraftQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') applyFilter()
-                }}
-                placeholder="제목·목표"
-              />
-            </div>
-            <div className="field">
-              <span className="label">선행 조건</span>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={readyOnly}
-                  onChange={(event) => patch({ ready: event.target.checked ? '1' : null, page: null })}
-                />
-                지금 가져갈 수 있는 업무만
-              </label>
-            </div>
+          <div className="card-head">
+            <h2 id="task-filter-title" className="card-title">
+              상태로 거르기
+            </h2>
+            <Badge tone={status ? 'badge--wait' : 'badge--muted'}>{status ? taskStatusLabel(status) : '전체'}</Badge>
           </div>
+          <FilterChips
+            label="업무 상태 필터"
+            options={STATUS_CHIPS}
+            value={status}
+            onChange={(next) => patch({ status: next, page: null })}
+          />
+          <p className="subtle-note">
+            진행 중 = 실행 중(claimed), 대기 = 지금 가져갈 수 있는 업무(open)입니다. 서버는 한 번에 한 상태로
+            거르므로 화면이 여러 상태를 합쳐 세지 않습니다.
+          </p>
           <div className="btn-row">
-            <button type="button" className="btn" onClick={applyFilter}>
-              적용
-            </button>
             <button
               type="button"
-              className="btn btn--ghost"
-              onClick={() => {
-                setDraftQuery('')
-                setParams(new URLSearchParams(), { replace: true })
-              }}
+              className="btn"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((open) => !open)}
             >
-              초기화
+              고급 필터{kind || query || readyOnly ? ' · 적용 중' : ''}
             </button>
+            {status || kind || query || readyOnly ? (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => {
+                  setDraftQuery('')
+                  setParams(new URLSearchParams(), { replace: true })
+                }}
+              >
+                필터 초기화
+              </button>
+            ) : null}
           </div>
+          {advancedOpen ? (
+            <div className="form">
+              <div className="filter-row">
+                <div className="field">
+                  <label className="label" htmlFor="filter-status">
+                    상태 (전체 목록)
+                  </label>
+                  <select
+                    id="filter-status"
+                    className="select"
+                    value={status}
+                    onChange={(event) => patch({ status: event.target.value, page: null })}
+                  >
+                    <option value="">전체</option>
+                    {STATUSES.map((value) => (
+                      <option key={value} value={value}>
+                        {taskStatusLabel(value)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label" htmlFor="filter-kind">
+                    종류
+                  </label>
+                  <select
+                    id="filter-kind"
+                    className="select"
+                    value={kind}
+                    onChange={(event) => patch({ kind: event.target.value, page: null })}
+                  >
+                    <option value="">전체</option>
+                    {KINDS.map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label" htmlFor="filter-query">
+                    검색
+                  </label>
+                  <input
+                    id="filter-query"
+                    className="input"
+                    value={draftQuery}
+                    onChange={(event) => setDraftQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') applyFilter()
+                    }}
+                    placeholder="제목·목표"
+                  />
+                </div>
+                <div className="field">
+                  <span className="label">선행 조건</span>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={readyOnly}
+                      onChange={(event) => patch({ ready: event.target.checked ? '1' : null, page: null })}
+                    />
+                    지금 가져갈 수 있는 업무만
+                  </label>
+                </div>
+              </div>
+              <div className="btn-row">
+                <button type="button" className="btn" onClick={applyFilter}>
+                  검색 적용
+                </button>
+              </div>
+            </div>
+          ) : null}
         </section>
 
         {tasks.loading && !tasks.data ? <Loading label="업무를 불러오는 중…" /> : null}
@@ -298,7 +346,7 @@ function TaskCard({
   }
 
   return (
-    <article className="task-card">
+    <article className={`task-card task-card--${task.status}`}>
       <div className="card-head">
         <div>
           <h3 className="task-title">{task.title}</h3>
