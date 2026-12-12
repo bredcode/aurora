@@ -180,6 +180,10 @@ export function ApprovalsPage() {
             note={notes[selected.id] ?? ''}
             onNote={(text) => setNotes({ ...notes, [selected.id]: text })}
             busy={busy}
+            error={error}
+            errorCode={errorCode}
+            reloading={approvals.loading}
+            onReload={() => approvals.reload()}
             onDecide={(decision) => void decide(selected, decision)}
             onClose={detail.close}
             returnFocusRef={detail.triggerRef}
@@ -242,6 +246,10 @@ function ApprovalDetail({
   note,
   onNote,
   busy,
+  error,
+  errorCode,
+  reloading,
+  onReload,
   onDecide,
   onClose,
   returnFocusRef,
@@ -251,6 +259,11 @@ function ApprovalDetail({
   note: string
   onNote: (text: string) => void
   busy: string | null
+  /** A refused or failed decision must be readable without closing the review. */
+  error: string | null
+  errorCode: string | null
+  reloading: boolean
+  onReload: () => void
   onDecide: (decision: 'approve' | 'reject') => void
   onClose: () => void
   returnFocusRef: RefObject<HTMLElement | null>
@@ -301,6 +314,21 @@ function ApprovalDetail({
       }
     >
       <p className="card-text">최근 요약: {approval.latestSummary ?? '제출된 요약이 없습니다.'}</p>
+
+      {error ? (
+        <div className="notice notice--warn" role="alert">
+          {errorCode ? <strong>{errorCode}</strong> : null} {error}
+          <div className="btn-row" style={{ marginTop: 'var(--space-2)' }}>
+            <button type="button" className="btn" onClick={onReload} disabled={reloading}>
+              {reloading ? '새로고침 중…' : '최신 상태 새로고침'}
+            </button>
+          </div>
+          <p className="subtle-note">
+            만료·버전 충돌이면 이 화면의 내용이 이미 낡았습니다. 새로고침하면 서버의 현재 상태와 해시를 다시
+            읽습니다.
+          </p>
+        </div>
+      ) : null}
 
       <h3 className="card-title">무엇을 승인하는지</h3>
       <DetailList

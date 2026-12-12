@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { auroraApi, type ApiEnvelope, type LegacyMigrationItem } from '../../lib/auroraApi'
 import { formatTime } from '../agent/agentLabels'
 import { taskStatusBadge, taskStatusLabel } from '../admin/labels'
 import { Badge, CompactRow, DetailSheet, PermissionNote } from '../admin/ui'
+import type { DetailSelection } from '../admin/useDetailSelection'
 import {
   actionKindLabel,
   cutoverBlockerLabel,
@@ -24,18 +25,19 @@ export function MigrationUnitRow({
   client,
   item,
   onChanged,
+  unitDetail,
 }: {
   client: SupabaseClient
   item: LegacyMigrationItem
   onChanged: () => void
+  unitDetail: DetailSelection
 }) {
   const [reason, setReason] = useState('')
   const [legacyStopped, setLegacyStopped] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [open, setOpen] = useState(false)
   const [failure, setFailure] = useState<ApiEnvelope<unknown> | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const triggerRef = useRef<HTMLElement | null>(null)
+  const open = unitDetail.selectedId === item.id
 
   const blockers = item.approveBlockers ?? []
   const isActive = item.stage === 'active_in_aurora'
@@ -92,10 +94,7 @@ export function MigrationUnitRow({
           item.effectKey ? `효과 키 ${item.effectKey}` : '외부 행동 키 없음',
         ]}
         open={open}
-        onOpen={(event) => {
-          triggerRef.current = event.currentTarget
-          setOpen(true)
-        }}
+        onOpen={unitDetail.openFrom(item.id)}
       />
 
       {open ? (
@@ -104,8 +103,8 @@ export function MigrationUnitRow({
           title={item.title ?? item.sourceId}
           meta={`${actionKindLabel(item.actionKind)} · ${item.sourceId}`}
           badge={<Badge tone={migrationStageBadge(item.stage)}>{migrationStageLabel(item.stage)}</Badge>}
-          onClose={() => setOpen(false)}
-          returnFocusRef={triggerRef}
+          onClose={unitDetail.close}
+          returnFocusRef={unitDetail.triggerRef}
           footer={
             <div className="approval-actions">
               <button type="button" className="btn btn--primary btn--action" disabled={!canApprove} onClick={() => void run('approve')}>

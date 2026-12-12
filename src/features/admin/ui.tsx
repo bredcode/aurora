@@ -340,6 +340,7 @@ export function DetailSheet({
   children: ReactNode
 }) {
   const isPhone = useMediaQuery(PHONE_QUERY)
+  const rootRef = useRef<HTMLElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const headingId = useId()
@@ -350,19 +351,59 @@ export function DetailSheet({
     const previousOverflow = document.body.style.overflow
     document.documentElement.setAttribute('data-detail-open', '1')
     // A phone sheet covers the whole screen, so the page behind it must not
-    // scroll. A desktop drawer leaves the list in place and scrollable.
+    // scroll, must not take Tab focus and must not be reached by a screen reader.
+    // A desktop drawer leaves the list in place, scrollable and clickable.
     if (isPhone) document.body.style.overflow = 'hidden'
     closeRef.current?.focus()
     bodyRef.current?.scrollTo?.({ top: 0 })
 
+    // Everything beside the sheet's own ancestor path is made inert.
+    const inerted: HTMLElement[] = []
+    if (isPhone && rootRef.current) {
+      let node: HTMLElement | null = rootRef.current.parentElement
+      while (node && node !== document.body) {
+        for (const sibling of Array.from(node.children)) {
+          if (!(sibling instanceof HTMLElement)) continue
+          if (sibling === rootRef.current || sibling.contains(rootRef.current)) continue
+          if (sibling.hasAttribute('inert')) continue
+          sibling.setAttribute('inert', '')
+          inerted.push(sibling)
+        }
+        node = node.parentElement
+      }
+    }
+
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      onCloseRef.current()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+        return
+      }
+      // A phone sheet declares aria-modal, so Tab must not reach the list behind
+      // it. It wraps inside the sheet the same way the phone menu does (D-063).
+      if (event.key !== 'Tab' || !isPhone) return
+      const items = Array.from(
+        rootRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((element) => element.offsetParent !== null || element === document.activeElement)
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement as HTMLElement | null
+      const inside = active ? rootRef.current?.contains(active) ?? false : false
+      if (event.shiftKey && (active === first || !inside)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (active === last || !inside)) {
+        event.preventDefault()
+        first.focus()
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('keydown', onKey)
+      for (const element of inerted) element.removeAttribute('inert')
       if (isPhone) document.body.style.overflow = previousOverflow
       document.documentElement.removeAttribute('data-detail-open')
       // Read at close time on purpose: pressing another row while the detail is
@@ -377,6 +418,7 @@ export function DetailSheet({
 
   return (
     <aside
+      ref={rootRef}
       className={`detail-sheet${isPhone ? ' detail-sheet--phone' : ' detail-sheet--drawer'}`}
       role="dialog"
       aria-modal={isPhone ? true : undefined}

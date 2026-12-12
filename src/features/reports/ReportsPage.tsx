@@ -83,8 +83,11 @@ export function ReportsPage() {
     { enabled: operator.isAdmin && Boolean(selected) },
   )
 
-  const active: ReportSummary | null =
-    detail.data?.report ?? list.data?.reports.find((report) => report.id === selected) ?? null
+  const active: ReportSummary | null = selected
+    ? (detail.data?.report?.id === selected ? detail.data.report : null) ??
+      list.data?.reports.find((report) => report.id === selected) ??
+      null
+    : null
 
   const exportJson = () => {
     if (!detail.data) return
@@ -302,6 +305,14 @@ export function ReportsPage() {
                 </div>
 
                 <p className="card-text">{active.bodyPreview}</p>
+
+                {/* The header clamps a very long summary; the whole of it is here. */}
+                {active.summary.length > 120 ? (
+                  <>
+                    <h3 className="card-title">요약 전문</h3>
+                    <p className="card-text">{active.summary}</p>
+                  </>
+                ) : null}
 
                 {detail.data ? (
                   <details className="details" open>

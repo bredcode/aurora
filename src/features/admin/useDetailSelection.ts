@@ -24,3 +24,6 @@ export function useDetailSelection() {
     close: () => setSelectedId(null),
   }
 }
+
+/** The shape a list page passes down to the component that owns the detail. */
+export type DetailSelection = ReturnType<typeof useDetailSelection>

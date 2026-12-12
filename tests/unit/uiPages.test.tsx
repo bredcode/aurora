@@ -438,12 +438,15 @@ describe('UI-Pages /approvals', () => {
     expect(approve.className).toContain('btn--action')
     await user.click(approve)
 
-    expect(await screen.findByText('CONFLICT')).toBeInTheDocument()
+    // The refusal is readable inside the open review as well as on the page behind it.
+    const sheet = screen.getByRole('dialog')
+    expect(await within(sheet).findByText('CONFLICT')).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: '최신 상태 새로고침' })).toBeInTheDocument()
     const calls = () =>
       client.rpc.mock.calls.filter((call: unknown[]) => call[0] === 'v1_decide_approval').length
     expect(calls()).toBe(1)
 
-    await user.click(screen.getByRole('button', { name: '최신 상태 새로고침' }))
+    await user.click(within(sheet).getByRole('button', { name: '최신 상태 새로고침' }))
     await waitFor(() => expect(calls()).toBe(1))
     expect(client.rpc).toHaveBeenCalledWith('v1_list_approvals', expect.anything())
   })

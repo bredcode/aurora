@@ -425,7 +425,9 @@ async function compactReport(){
       '<button type="button" class="compact-row">' +
       '<span class="badge compact-status badge--wait">대기</span>' +
       '<span class="compact-main"><span class="compact-title">업무 제목 줄</span>' +
-      '<span class="compact-meta"><span class="compact-meta-item">담당 · 오늘 09:00</span></span></span>' +
+      '<span class="compact-meta"><span class="compact-meta-item">EXECUTE · 우선순위 80</span>' +
+      '<span class="compact-meta-item">담당 Agent One</span>' +
+      '<span class="compact-meta-item">12-12 09:20</span></span></span>' +
       '<span class="compact-open" aria-hidden="true">›</span></button></li></ul>' +
       '<aside class="detail-sheet ' + (phone ? 'detail-sheet--phone' : 'detail-sheet--drawer') + '">' +
       '<header class="detail-sheet-head"><div class="detail-sheet-titles">' +
@@ -434,6 +436,9 @@ async function compactReport(){
     // Real sheets render inside the page content; probing there measures the same
     // containing block the admin screens use.
     ;(document.querySelector('#main-content') || document.body).appendChild(host)
+    // The drawer slides in (170ms). Measuring mid-animation would report the
+    // entrance transform as if it were the resting geometry, so finish first.
+    try { for (const animation of host.getAnimations({ subtree: true })) animation.finish() } catch { /* no animation support */ }
     const row = host.querySelector('.compact-row').getBoundingClientRect()
     const sheet = host.querySelector('.detail-sheet').getBoundingClientRect()
     const result = {
@@ -463,6 +468,7 @@ async function checkCompact(){
     const report = await compactReport()
     if(report.phone){
       assert.ok(report.rowHeight >= 64, label+'px: a phone compact row must be at least 64px, got '+report.rowHeight)
+      assert.ok(report.rowHeight <= 84, label+'px: a phone compact row must stay compact, got '+report.rowHeight)
       assert.ok(Math.abs(report.sheetWidth - report.clientWidth) <= 1, label+'px: a phone detail must fill the width')
       assert.ok(report.sheetHeight >= viewport.height - 2, label+'px: a phone detail must be 100dvh, got '+report.sheetHeight)
       assert.ok(report.sheetTop <= 1, label+'px: a phone detail must start at the top')
@@ -470,13 +476,17 @@ async function checkCompact(){
       assert.ok(report.rowHeight >= 52 && report.rowHeight <= 60, label+'px: a PC compact row is 52~60px, got '+report.rowHeight)
       assert.ok(report.sheetWidth > 200, label+'px: drawer width is '+report.sheetWidth)
       // 46vw is resolved against the viewport including the scrollbar gutter.
-      assert.ok(report.sheetWidth <= Math.round(viewport.width * 0.46) + 1, label+'px: drawer wider than 46vw ('+report.sheetWidth+')')
-      // The drawer takes the right-hand column: its left edge sits where the
-      // viewport minus its own width puts it (a gutter of a few px is the
-      // headless scrollbar), and the page itself never widens (checked below).
+      assert.ok(report.sheetWidth <= Math.round(viewport.width * 0.42) + 1, label+'px: drawer wider than 42vw ('+report.sheetWidth+')')
+      assert.ok(report.sheetWidth <= 521, label+'px: drawer wider than 520px ('+report.sheetWidth+')')
+      // The drawer takes the right-hand column and its right edge is the layout
+      // viewport's right edge (a gutter of a few px is the headless scrollbar).
       assert.ok(
         report.sheetLeft >= report.clientWidth - report.sheetWidth - 24,
         label+'px: drawer is not docked to the right '+JSON.stringify(report),
+      )
+      assert.ok(
+        Math.abs(report.sheetRight - report.clientWidth) <= 2,
+        label+'px: drawer right edge is not the viewport edge '+JSON.stringify(report),
       )
       assert.ok(report.sheetHeight >= viewport.height - 2, label+'px: drawer height is '+report.sheetHeight)
     }

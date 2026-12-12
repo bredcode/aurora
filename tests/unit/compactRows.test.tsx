@@ -33,6 +33,7 @@ vi.mock('../../src/lib/supabase', () => ({ getSupabaseClient: supabaseMock.getSu
 
 import { TasksPage } from '../../src/features/tasks/TasksPage'
 import { ApprovalsPage } from '../../src/features/approvals/ApprovalsPage'
+import { ReportsPage } from '../../src/features/reports/ReportsPage'
 
 function makeSession(): Session {
   return {
@@ -178,6 +179,130 @@ describe('compact rows — /tasks', () => {
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith('v1_list_tasks', expect.objectContaining({ p_status: 'failed', p_offset: 0 })),
     )
+  })
+})
+
+describe('compact rows — /reports', () => {
+  const REPORT = {
+    id: 'r-1',
+    kind: 'result',
+    status: 'verified',
+    summary: '공식 공고 확인',
+    authorEntityId: 'entity-agent',
+    authorName: 'Agent One',
+    taskId: 'task-1',
+    threadId: null,
+    revisionOf: null,
+    createdAt: '2026-12-11T09:00:00Z',
+    updatedAt: '2026-12-11T10:00:00Z',
+    task: { id: 'task-1', title: '공고 확인', status: 'done', kind: 'EXECUTE', risk: 'LOW', verificationLevel: 2, verificationRound: 1 },
+    evidenceCount: 1,
+    sources: [{ url: 'https://example.org/a', title: '공식 공고', sourceType: 'official', observedAt: '2026-12-11T06:00:00Z', status: 'observed' }],
+    bodyPreview: '본문 앞부분',
+    metadata: {},
+  }
+
+  it('closes the report sheet with the close button and with Escape once the body has loaded', async () => {
+    setup({
+      v1_list_reports: () => envelope({ reports: [REPORT], count: 1, total: 1, offset: 0, limit: 20, nextOffset: null, filters: {} }),
+      v1_get_report: () =>
+        envelope({
+          report: { ...REPORT, body: { text: '본문 전체' }, evidence: [] },
+          taskDetail: { ...REPORT.task, objective: null, verificationLevelLabel: '독립 검증' },
+          revisions: [],
+          answers: null,
+        }),
+    })
+    const user = userEvent.setup()
+    renderPage(<ReportsPage />)
+
+    const row = await screen.findByRole('button', { name: /공식 공고 확인/ })
+    await user.click(row)
+    const sheet = await screen.findByRole('dialog')
+    await waitFor(() => expect(within(sheet).getByText(/본문 전체/)).toBeInTheDocument())
+
+    // The fetched report must not keep the sheet alive after the selection clears.
+    await user.click(within(sheet).getByRole('button', { name: '상세 닫기' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: /공식 공고 확인/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+})
+
+describe('compact rows — one detail at a time', () => {
+  it('replaces the migration unit sheet when another unit is pressed', async () => {
+    const { MigrationPage } = await import('../../src/features/migration/MigrationPage')
+    const item = (id: string, title: string) => ({
+      id,
+      batchId: 'b-1',
+      sourceSystem: 'event_entries',
+      sourceId: `src-${id}`,
+      title,
+      actionKind: 'manual',
+      effectKey: null,
+      stage: 'readonly_imported',
+      sourceVerified: false,
+      taskId: null,
+      taskStatus: null,
+      taskDueAt: null,
+      deadline: null,
+      latestComparison: null,
+      approveBlockers: [],
+      version: 1,
+      metadata: {},
+      createdAt: '2026-12-11T09:00:00Z',
+      updatedAt: '2026-12-11T09:00:00Z',
+    })
+    setup({
+      v1_list_migration_batches: () =>
+        envelope({
+          batches: [
+            {
+              id: 'b-1',
+              batchKey: 'event-entries/1',
+              label: 'event-entries 1차 수집',
+              sourceSystem: 'event_entries',
+              stage: 'readonly_imported',
+              note: null,
+              createdAt: '2026-12-11T09:00:00Z',
+              counts: {
+                total: 2,
+                importedReadonly: 2,
+                shadowCompared: 0,
+                cutoverApproved: 0,
+                activeInAurora: 0,
+                rolledBack: 0,
+                mismatched: 0,
+                readyForCutover: 0,
+                sourceVerified: 0,
+              },
+              items: [item('i-1', '첫 단위'), item('i-2', '둘째 단위')],
+            },
+          ],
+          totalBatches: 1,
+          totals: { items: 2, importedReadonly: 2, shadowCompared: 0, cutoverApproved: 0, activeInAurora: 0, rolledBack: 0, mismatched: 0, readyForCutover: 0, sourceVerified: 0 },
+          permission: { cutover: 'admin', note: '관리자만 전환합니다.' },
+          note: '읽기 전용 수집입니다.',
+        }),
+    })
+    const user = userEvent.setup()
+    renderPage(<MigrationPage />)
+
+    const first = await screen.findByRole('listitem', { name: '이관 단위 첫 단위' })
+    const second = screen.getByRole('listitem', { name: '이관 단위 둘째 단위' })
+    await user.click(within(first).getAllByRole('button')[0])
+    expect(await screen.findAllByRole('dialog')).toHaveLength(1)
+
+    await user.click(within(second).getAllByRole('button')[0])
+    const sheets = await screen.findAllByRole('dialog')
+    expect(sheets).toHaveLength(1)
+    expect(sheets[0]).toHaveAccessibleName(/둘째 단위/)
+
+    await user.click(within(sheets[0]).getByRole('button', { name: '상세 닫기' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })
 

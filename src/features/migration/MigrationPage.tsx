@@ -3,6 +3,7 @@ import { auroraApi, type LegacyMigrationBatch } from '../../lib/auroraApi'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
 import { AdminGate, Badge, Empty, Loading, PageHeader, PermissionNote, Stat } from '../admin/ui'
+import { useDetailSelection, type DetailSelection } from '../admin/useDetailSelection'
 import { MigrationUnitRow } from './MigrationUnitRow'
 import { migrationStageBadge, migrationStageLabel, sourceSystemLabel } from './migrationLabels'
 
@@ -21,6 +22,7 @@ import { migrationStageBadge, migrationStageLabel, sourceSystemLabel } from './m
  */
 export function MigrationPage() {
   const operator = useOperator()
+  const unitDetail = useDetailSelection()
 
   const batches = useEnvelope(
     operator.client,
@@ -125,6 +127,7 @@ npm run legacy:compare -- --legacy migration-out/<batch>.mapped.json --aurora mi
             batch={batch}
             client={operator.client!}
             onChanged={batches.reload}
+            unitDetail={unitDetail}
           />
         ))}
 
@@ -141,10 +144,13 @@ function MigrationBatchCard({
   batch,
   client,
   onChanged,
+  unitDetail,
 }: {
   batch: LegacyMigrationBatch
   client: SupabaseClient
   onChanged: () => void
+  /** One unit is open across the whole screen, so two sheets never stack. */
+  unitDetail: DetailSelection
 }) {
   const counts = batch.counts
 
@@ -175,7 +181,7 @@ function MigrationBatchCard({
       ) : (
         <ul className="list">
           {batch.items.map((item) => (
-            <MigrationUnitRow key={item.id} client={client} item={item} onChanged={onChanged} />
+            <MigrationUnitRow key={item.id} client={client} item={item} onChanged={onChanged} unitDetail={unitDetail} />
           ))}
         </ul>
       )}
