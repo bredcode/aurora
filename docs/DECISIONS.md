@@ -551,6 +551,16 @@
 - **확인하지 않은 것**: 운영 Supabase에 미적용(운영 DB 실데이터 화면 미검증). 외부 앱 내부 로그인·실행 시각은 여전히 관측 불가.
 - **상태**: INTEGRATION_PASS·UNIT_PASS (호스팅 DB 미적용)
 
+## D-070 기본 임대(lease) 간격을 20분에서 60분으로 늘린다
+
+- **결정**: `app_private.lease_interval_minutes(p_entity)`의 기본값을 20분에서 **60분**으로 바꾼다(새 마이그레이션 `20261213040000_lease_interval_60.sql`, 기존 함수 교체). 우선순위는 그대로다: 엔티티 `meta.limits.lease_interval_minutes` > 활성 정책 `limit.lease_interval_minutes` > 기본 60분(둘 다 1~100 clamp). `claim_task_impl`(v1_claim_task·v1_claim_next_task)과 `heartbeat_lease_impl`(v1_heartbeat_lease)이 이 값을 그대로 쓰므로 두 경로의 임대 간격이 함께 60분이 된다.
+- **이유**: 2026-12-13 이명박 님이 등록한 EXECUTE 업무 222bb013(“작업 기본 임대 시간 20분 → 60분 연장”). 운영 DB(04:06 KST)에 `limit.lease_*` 활성 행이 없어 20분이 적용되고 있었고, 실제 PR 작업이 20분 임대 안에 끝나지 않아 임대 연장·회수 왕복이 잦았다.
+- **바꾸지 않은 것**: `limit.lease_max_minutes`(기본 120분)와 회수(reclaim) 로직(`locked_until` 기준). 다만 기존 `meta_limit`/`policy_limit`이 값을 **1~100으로 clamp**하므로 정책 행이 없을 때 실제 최대는 120분이 아니라 **100분**이다(기존 동작, 이번에 손대지 않음). 그래서 기본 설정에서 한 임대는 선점 +60분 뒤 최대 +100분까지(추가 연장 1회, 40분분) 늘어나고, +100분을 지나면 `LEASE_MAX_REACHED`다. 회수 시점은 최대 60분 늦어진다.
+- **영향**: 응답 필드·오류 코드 의미 변화 없음(`leaseExpiresAt`·`leaseMaxAt`·`heartbeatCount` 그대로). 동시 임대 1건·같은 업무 재요청 시 같은 임대·다른 업무 `ACTIVE_LEASE_EXISTS` 동작 그대로. 동작이 길어진 임대는 회수(reclaim) 시점만 늦춘다 — 만료 판정은 여전히 `locked_until` 기준이다. `MASTER_SPEC.md` §8의 “기본 임대 20분” 서술은 **고치지 않았다**: AGENTS.md §6이 MASTER_SPEC 원문 유지와 변경 시 별도 승인·CI 무결성 해시 갱신을 요구하므로, 이번에는 DECISIONS에 변경을 남기고 MASTER_SPEC 수정은 사용자 승인 후 별도 PR로 남긴다.
+- **검증**: INTEGRATION `A13 default lease interval` 3건 — ① 선점 직후 `leaseExpiresAt`이 +60분(58~62분)이고 `locked_until - lease_started_at`이 60분 ② 하트비트가 60분씩 연장되고, 임대 시작 +상한(100분) 근처에서는 `leaseMaxAt`으로 잘리며, +100분을 지나면 `CONFLICT/LEASE_MAX_REACHED` ③ 활성 정책 `limit.lease_interval_minutes=30`이 있으면 기본값보다 우선. 전체 `npx vitest run --no-file-parallelism` **32파일 431건 통과**(INTEGRATION 210 + UNIT/MOCK 221).
+- **확인하지 않은 것**: 호스팅 Supabase에 미적용 → 실제 사이트의 `/agent` 임대 만료 표시는 아직 20분. REAL-APP 아님.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
