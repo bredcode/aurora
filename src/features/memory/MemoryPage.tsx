@@ -607,6 +607,11 @@ export function MemoryPage() {
                   </div>
                 }
               >
+                {error ? (
+                  <div className="notice notice--warn" role="alert">
+                    {error}
+                  </div>
+                ) : null}
                 <p className="card-text">{selectedConflict.bodyMd}</p>
                 <p className="card-meta">제안 시각 {formatTime(selectedConflict.createdAt)}</p>
                 <p className="subtle-note">

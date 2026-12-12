@@ -493,6 +493,11 @@ export function LearningPage() {
               onClose={detail.close}
               returnFocusRef={detail.triggerRef}
             >
+              {error ? (
+                <div className="notice notice--warn" role="alert">
+                  {error}
+                </div>
+              ) : null}
               <p className="card-text">{selectedProposal.rationale}</p>
               <div className="chips">
                 <span className="chip">원복 {selectedProposal.rollbackVersion}</span>

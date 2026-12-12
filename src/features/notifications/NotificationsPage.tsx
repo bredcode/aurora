@@ -318,6 +318,11 @@ export function NotificationsPage() {
                   </div>
                 }
               >
+                {error ? (
+                  <div className="notice notice--warn" role="alert">
+                    {error}
+                  </div>
+                ) : null}
                 <div className="chips">
                   <Badge tone={selectedNotification.state === 'unread' ? 'badge--wait' : 'badge--muted'}>
                     {selectedNotification.state === 'unread'

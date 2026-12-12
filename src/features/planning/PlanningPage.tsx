@@ -495,6 +495,11 @@ export function PlanningPage() {
                 </div>
               }
             >
+              {error ? (
+                <div className="notice notice--warn" role="alert">
+                  {error}
+                </div>
+              ) : null}
               {selectedApproval.latestSummary ? <p className="card-text">{selectedApproval.latestSummary}</p> : null}
               <div className="field">
                 <label className="label" htmlFor="approval-note">
