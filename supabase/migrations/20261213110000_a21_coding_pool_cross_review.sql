@@ -1,4 +1,4 @@
--- A20 — 코딩 로드밸런싱(머스크 + 뮤즈)과 교차검증(자기가 쓴 코드는 자기가 리뷰하지 않는다)
+-- A21 — 코딩 로드밸런싱(머스크 + 뮤즈)과 교차검증(자기가 쓴 코드는 자기가 리뷰하지 않는다)
 --
 -- 사용자 지시(2026-12-13): "뮤즈들도 코딩하게하자 두개 로드밸런싱걸어서 …
 --   머스크 a 뮤즈 b 뮤즈 c 면 b 가 코딩시 a c 가 리뷰할 수 있게, c 가 코딩시 a b,
@@ -257,7 +257,7 @@ as $$
       where d.id is null or not (d.status = 'done' or
         (p_task.kind = 'VERIFY' and d.id = p_task.verification_target_task_id and d.status = 'submitted'))
     )
-    -- A20 교차검증: 리뷰 일감은 리뷰 대상 코드를 쓴 실행자가 가져갈 수 없다.
+    -- A21 교차검증: 리뷰 일감은 리뷰 대상 코드를 쓴 실행자가 가져갈 수 없다.
     --   A(머스크)가 코딩 → B·C(뮤즈)만, B 가 코딩 → A·C 만, C 가 코딩 → A·B 만.
     and (
       not app_private.is_cross_review_task(p_task)

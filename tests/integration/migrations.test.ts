@@ -7552,9 +7552,9 @@ describe('A19 write-response masking', () => {
 
 
 // ---------------------------------------------------------------------------
-// A20 — 코딩 로드밸런싱(머스크 + 뮤즈)과 교차검증(자기 코드 자기 리뷰 금지)
+// A21 — 코딩 로드밸런싱(머스크 + 뮤즈)과 교차검증(자기 코드 자기 리뷰 금지)
 // ---------------------------------------------------------------------------
-describe('A20 coding pool and cross review', () => {
+describe('A21 coding pool and cross review', () => {
   const CODER = AGENT_UID // 머스크(msk) 자리
   const MUSE = AGENT2_UID // 뮤즈(js·kn) 자리
   let CODER_ENTITY = ''
@@ -7598,7 +7598,7 @@ describe('A20 coding pool and cross review', () => {
          (id, title, kind, status, priority, required_capabilities, depends_on,
           claimed_by, assigned_to, parent_task_id, verification_target_task_id, payload)
        values
-         ('${id}', '${over.title ?? 'A20 업무'}', '${over.kind ?? 'EXECUTE'}', '${over.status ?? 'open'}',
+         ('${id}', '${over.title ?? 'A21 업무'}', '${over.kind ?? 'EXECUTE'}', '${over.status ?? 'open'}',
           50, ${capsSql}, ${depsSql},
           ${over.claimedBy ? `'${over.claimedBy}'::uuid` : 'null'},
           ${over.assignedTo ? `'${over.assignedTo}'::uuid` : 'null'},
