@@ -70,13 +70,19 @@ export async function readRoom(client: RpcClient): Promise<ApiEnvelope<RoomSnaps
   if (!claims.ok || !claims.data) return { ...claims, data: null }
   if (!assignments.ok || !assignments.data) return { ...assignments, data: null }
   const readAt = Date.now()
+  // v1_list_bindings has no offset and caps at 100, so a full page may be
+  // truncated; a failed read also means app icons may be missing. Either way
+  // the snapshot is partial and the page must say so instead of silently
+  // showing seats without their apps.
+  const bindingRows = bindings.ok ? bindings.data?.bindings ?? [] : []
+  const bindingsPartial = !bindings.ok || !bindings.data || bindingRows.length >= 100
   return {
     ...roster,
     data: {
       seats: seatAgents(roster.data.agents, [...claims.data.tasks, ...assignments.data.tasks], readAt,
-        appsByAgent(bindings.ok ? bindings.data?.bindings ?? [] : [])),
+        appsByAgent(bindingRows)),
       readAt,
-      partial: claims.data.partial || assignments.data.partial,
+      partial: claims.data.partial || assignments.data.partial || bindingsPartial,
     },
   }
 }

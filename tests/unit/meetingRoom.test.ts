@@ -71,6 +71,21 @@ describe('meeting room read contract', () => {
     const answer = await readRoom({ rpc } as unknown as RpcClient)
     expect(answer.ok).toBe(true)
     expect(answer.data?.seats.map(seat => seat.apps)).toEqual([[], []])
+    expect(answer.data?.partial).toBe(true)
+  })
+
+  it('marks the snapshot partial when the binding page hits the 100-row cap', async () => {
+    const rpc = vi.fn(async (name: string) => {
+      if (name === 'v1_list_agents') return ok({ agents: roster })
+      if (name === 'v1_list_bindings') {
+        return ok({ bindings: Array.from({ length: 100 }, (_, i) => (
+          { agentId: i === 99 ? 'b' : 'a', appName: '피클', lifecycle: 'active' })), count: 100 })
+      }
+      return ok({ tasks: [], total: 0, nextOffset: null })
+    })
+    const answer = await readRoom({ rpc } as unknown as RpcClient)
+    expect(answer.ok).toBe(true)
+    expect(answer.data?.partial).toBe(true)
   })
 
   it('propagates denied or unavailable reads instead of reporting idle agents', async () => {

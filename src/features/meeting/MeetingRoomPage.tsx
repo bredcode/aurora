@@ -149,7 +149,7 @@ function RoomBoard({ client }: { client: SupabaseClient }) {
         <>
           {(room.data.partial || seats.length === 100) && (
             <p className="notice notice--warn">
-              {room.data.partial && '조회 도중 대기열이 바뀌었습니다. 최신 목록을 다시 불러올 수 있습니다. '}
+              {room.data.partial && '일부 목록이 잘렸거나 조회 도중 바뀌어 표시가 완전하지 않을 수 있습니다(앱 아이콘 포함). 최신 목록을 다시 불러올 수 있습니다. '}
               {seats.length === 100 && '인력 목록은 최대 100명까지 표시합니다.'}
             </p>
           )}
