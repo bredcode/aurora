@@ -540,6 +540,7 @@ async function claimTask(
       leaseToken?: string | null
       attemptCount?: number
       checkpoint?: Record<string, unknown> | null
+      payload?: Record<string, unknown> | null
     }
     leaseExpiresAt: string
     leaseMaxAt: string
@@ -1256,6 +1257,7 @@ interface FailureData {
     hasCheckpoint: boolean
     checkpoint: Record<string, unknown> | null
     leaseToken: string | null
+    payload?: Record<string, unknown> | null
   }
   reportId: string
   failureCode: string
@@ -7416,5 +7418,444 @@ describe('A13 default lease interval', () => {
     expect(new Date(beat.data.leaseExpiresAt).getTime()).toBeLessThanOrEqual(
       new Date(beat.data.leaseMaxAt).getTime(),
     )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A19 — 쓰기 응답에서도 restrictedToAdmin 일감 payload 를 agent 에게서 가린다 (EXECUTE 4c1377aa)
+//   claim·claim_next 는 agent 에게 restricted 일감을 주지 않고(존재도 숨김),
+//   이미 임대된 일감이 나중에 restricted 로 바뀌면 heartbeat·실패 보고 응답의 payload 만 가린다.
+// ---------------------------------------------------------------------------
+describe('A19 write-response masking', () => {
+  const restrictedPayload = `'{"objective":"관리자 전용 목표","constraints":["관리자 전용 제약"],"acceptance":["관리자 전용 제출 조건"],"restrictedToAdmin":true}'::jsonb`
+
+  async function insertTaskA19(title: string, payload = `'{}'::jsonb`): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload, created_at, updated_at)
+       values ('${title}', 'EXECUTE', 'open', 50, ${payload}, now(), now())
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  it('rejects an agent claim of a restricted task by id and leaves it open', async () => {
+    const taskId = await insertTaskA19('관리자 전용 일감', restrictedPayload)
+
+    const denied = await claimTask(taskId, 'agent')
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(denied)).not.toContain('관리자 전용 제약')
+
+    const stored = await query<{ status: string; claimed_by: string | null }>(
+      `select status, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(stored[0].status).toBe('open')
+    expect(stored[0].claimed_by).toBeNull()
+  })
+
+  it('lets the admin claim the same restricted task with its payload', async () => {
+    const taskId = await insertTaskA19('관리자 전용 일감 (관리자)', restrictedPayload)
+
+    const claimed = await claimTask(taskId, 'admin')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task.payload).toMatchObject({
+      restrictedToAdmin: true,
+      constraints: ['관리자 전용 제약'],
+    })
+  })
+
+  it('masks payload on heartbeat and failure responses after the lease becomes restricted', async () => {
+    const { taskId, token } = await claimedTaskWithToken('나중에 제한되는 일감')
+
+    // 표식이 없을 때는 지금처럼 payload 가 그대로 보인다.
+    const before = await call<{ task: { payload: unknown } }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(before.ok, JSON.stringify(before)).toBe(true)
+    expect(before.data.task.payload).toEqual({})
+
+    // 임대 중에 관리자가 restrictedToAdmin 표식을 붙인다.
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+
+    const beat = await call<{ task: { payload: unknown; heartbeatCount: number } }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(beat.ok, JSON.stringify(beat)).toBe(true)
+    expect(beat.data.task.heartbeatCount).toBeGreaterThan(0)
+    expect(beat.data.task.payload).toBeNull()
+    expect(JSON.stringify(beat)).not.toContain('관리자 전용 제약')
+
+    const failed = await reportFailure('agent', taskId, token, 'TRANSIENT_NETWORK', '일시적 네트워크 오류')
+    expect(failed.ok, JSON.stringify(failed)).toBe(true)
+    expect(failed.data.task.payload).toBeNull()
+    expect(JSON.stringify(failed)).not.toContain('관리자 전용 제약')
+    // 임대·재시도 흐름은 그대로다.
+    expect(failed.data.fromStatus).toBe('claimed')
+    expect(failed.data.toStatus).toBe('open')
+  })
+
+  it('skips restricted tasks for an agent claim_next but not for the admin', async () => {
+    await insertTaskA19('관리자 전용 다음 일감', restrictedPayload)
+
+    const agentNext = await call('agent', 'public.v1_claim_next_task')
+    expect(agentNext.ok).toBe(false)
+    expect(agentNext.code).toBe('NO_ELIGIBLE_TASK')
+    expect(JSON.stringify(agentNext)).not.toContain('관리자 전용 제약')
+
+    const adminNext = await call<{ task: { id: string; payload: { restrictedToAdmin?: boolean } } }>(
+      'admin',
+      'public.v1_claim_next_task',
+    )
+    expect(adminNext.ok, JSON.stringify(adminNext)).toBe(true)
+    expect(adminNext.data.task.payload.restrictedToAdmin).toBe(true)
+  })
+
+  it('leaves a non-restricted claim response unchanged for the agent', async () => {
+    const taskId = await insertTaskA19('공개 일감')
+
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task.payload).toEqual({})
+  })
+
+  it('does not replay a stored claim response once the task becomes restricted', async () => {
+    const taskId = await insertTaskA19('재생 전에는 공개였던 일감')
+    const requestId = crypto.randomUUID()
+
+    const first = await call<{ task: { id: string; payload: unknown } }>(
+      'agent',
+      'public.v1_claim_next_task',
+      `'${requestId}'::uuid`,
+    )
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.data.task.id).toBe(taskId)
+
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+
+    const replay = await call('agent', 'public.v1_claim_next_task', `'${requestId}'::uuid`)
+    expect(replay.ok).toBe(false)
+    expect(replay.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(replay)).not.toContain('관리자 전용 제약')
+    expect(JSON.stringify(replay)).not.toContain('관리자 전용 목표')
+  })
+
+  it('refuses a restricted claim even with a request id, before the idempotency record', async () => {
+    const taskId = await insertTaskA19('관리자 전용 일감 (request id)', restrictedPayload)
+    const requestId = crypto.randomUUID()
+
+    const denied = await call('agent', 'public.v1_claim_task', `'${taskId}', '${requestId}'::uuid`)
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+
+    const stored = await query<{ n: number }>(
+      `select count(*)::int as n from app_private.idempotency_keys where actor_entity_id = (select id from app_private.entities where auth_user_id = '${AGENT_UID}')`,
+    )
+    expect(stored[0].n).toBe(0)
+  })
+
+  it('keeps an empty fixed search_path on the redefined write RPCs', async () => {
+    const rows = await query<{ fn: string; config: string[] | null }>(
+      `select p.proname as fn, p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname in ('v1_claim_task', 'v1_claim_next_task')
+        order by p.proname`,
+    )
+    expect(rows.length).toBe(2)
+    for (const row of rows) {
+      expect(row.config ?? []).toContain('search_path=""')
+    }
+  })
+})
+
+
+// ---------------------------------------------------------------------------
+// A21 — 코딩 로드밸런싱(머스크 + 뮤즈)과 교차검증(자기 코드 자기 리뷰 금지)
+// ---------------------------------------------------------------------------
+describe('A21 coding pool and cross review', () => {
+  const CODER = AGENT_UID // 머스크(msk) 자리
+  const MUSE = AGENT2_UID // 뮤즈(js·kn) 자리
+  let CODER_ENTITY = ''
+  let MUSE_ENTITY = ''
+
+  const CODING_CAPS = ['develop', 'code_change', 'pr_create', 'bug_fix']
+
+  async function setCaps(uid: string, caps: string[]): Promise<void> {
+    await query(
+      `update app_private.entities
+          set meta = jsonb_build_object('capabilities', '${JSON.stringify(caps)}'::jsonb)
+        where auth_user_id = '${uid}'`,
+    )
+  }
+
+  interface TaskInput {
+    title?: string
+    caps?: string[]
+    status?: string
+    kind?: string
+    claimedBy?: string | null
+    assignedTo?: string | null
+    parentId?: string | null
+    dependsOn?: string[]
+    payload?: Record<string, unknown>
+    verificationTarget?: string | null
+  }
+
+  async function insertTask(over: TaskInput): Promise<string> {
+    const id = crypto.randomUUID()
+    const caps = over.caps ?? []
+    const capsSql = caps.length
+      ? `array[${caps.map((c) => `'${c}'`).join(', ')}]::text[]`
+      : `'{}'::text[]`
+    const depsSql = (over.dependsOn ?? []).length
+      ? `array[${(over.dependsOn ?? []).map((d) => `'${d}'::uuid`).join(', ')}]::uuid[]`
+      : `'{}'::uuid[]`
+    const payload = JSON.stringify(over.payload ?? {})
+    await query(
+      `insert into app_private.tasks
+         (id, title, kind, status, priority, required_capabilities, depends_on,
+          claimed_by, assigned_to, parent_task_id, verification_target_task_id, payload)
+       values
+         ('${id}', '${over.title ?? 'A21 업무'}', '${over.kind ?? 'EXECUTE'}', '${over.status ?? 'open'}',
+          50, ${capsSql}, ${depsSql},
+          ${over.claimedBy ? `'${over.claimedBy}'::uuid` : 'null'},
+          ${over.assignedTo ? `'${over.assignedTo}'::uuid` : 'null'},
+          ${over.parentId ? `'${over.parentId}'::uuid` : 'null'},
+          ${over.verificationTarget ? `'${over.verificationTarget}'::uuid` : 'null'},
+          '${payload}'::jsonb)`,
+    )
+    return id
+  }
+
+  async function eligible(uid: string, taskId: string): Promise<boolean> {
+    const rows = await query<{ e: boolean }>(
+      `select app_private.claim_task_eligible(e, t) as e
+         from app_private.entities e, app_private.tasks t
+        where e.auth_user_id = '${uid}' and t.id = '${taskId}'`,
+    )
+    return rows[0].e
+  }
+
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  beforeEach(async () => {
+    await setCaps(CODER, [...CODING_CAPS, 'code_review_muse'])
+    await setCaps(MUSE, [...CODING_CAPS, 'code_review_muse'])
+    await setCaps(LMB_UID, ['collect_all', 'channel_scrape']) // 부이 자리: 코딩·리뷰 역량 없음
+    CODER_ENTITY = await entityIdOf(CODER)
+    MUSE_ENTITY = await entityIdOf(MUSE)
+  })
+
+  it('opens a coding task to the whole coder pool (msk·muse) and to nobody else', async () => {
+    const taskId = await insertTask({ title: '코딩 풀 일감', caps: ['develop', 'code_change'] })
+    expect(await eligible(CODER, taskId)).toBe(true)
+    expect(await eligible(MUSE, taskId)).toBe(true)
+    expect(await eligible(LMB_UID, taskId)).toBe(false) // 부이 풀은 코딩 역량이 없다
+    expect(await eligible(ADMIN_UID, taskId)).toBe(true)
+  })
+
+  it('refuses the coder of the change under review and keeps the other coders', async () => {
+    const coding = await insertTask({
+      title: '머스크가 고친 PR',
+      caps: ['develop', 'code_change'],
+      status: 'done',
+      claimedBy: CODER_ENTITY,
+    })
+    const review = await insertTask({
+      title: 'PR 리뷰(뮤즈 풀)',
+      caps: ['code_review_muse'],
+      dependsOn: [coding],
+    })
+
+    expect(await eligible(CODER, review)).toBe(false) // A 가 코딩하면 A 는 리뷰 불가
+    expect(await eligible(MUSE, review)).toBe(true) // B·C 는 리뷰 가능
+    expect(await eligible(ADMIN_UID, review)).toBe(true)
+  })
+
+  it('flips the exclusion when the muse wrote the change', async () => {
+    const coding = await insertTask({
+      title: '뮤즈가 고친 PR',
+      caps: ['develop', 'code_change'],
+      status: 'done',
+      claimedBy: MUSE_ENTITY,
+    })
+    const review = await insertTask({
+      title: 'PR 리뷰(뮤즈 풀)',
+      caps: ['code_review_muse'],
+      dependsOn: [coding],
+    })
+
+    expect(await eligible(MUSE, review)).toBe(false)
+    expect(await eligible(CODER, review)).toBe(true)
+  })
+
+  it('uses the parent coding task after the dependency is cleared on release', async () => {
+    const coding = await insertTask({
+      title: '[충돌 해결] PR #480',
+      caps: ['develop', 'code_change', 'pr_create'],
+      status: 'submitted',
+      claimedBy: MUSE_ENTITY,
+    })
+    const review = await insertTask({
+      title: 'PR 리뷰(뮤즈 풀): [충돌 해결] PR #480',
+      caps: ['code_review_muse'],
+      parentId: coding,
+      dependsOn: [],
+      payload: { reviewOf: coding, prNumber: 480 },
+    })
+
+    expect(await eligible(MUSE, review)).toBe(false)
+    expect(await eligible(CODER, review)).toBe(true)
+  })
+
+  it('uses payload.fixTaskId when the fix task is linked directly', async () => {
+    const fix = await insertTask({
+      title: '[자동 수정 R1] PR #481',
+      caps: ['develop', 'code_change'],
+      status: 'submitted',
+      claimedBy: CODER_ENTITY,
+    })
+    const review = await insertTask({
+      title: 'PR 리뷰(뮤즈 풀): PR #481 수정본 재검토',
+      caps: ['code_review_muse'],
+      payload: { fixTaskId: fix, prNumber: 481 },
+    })
+
+    expect(await eligible(CODER, review)).toBe(false)
+    expect(await eligible(MUSE, review)).toBe(true)
+  })
+
+  it('falls back to the most recent coding task of the same PR', async () => {
+    const older = await insertTask({
+      title: 'PR #482 원 변경',
+      caps: ['develop', 'code_change'],
+      status: 'done',
+      claimedBy: CODER_ENTITY,
+      payload: { prNumber: 482 },
+    })
+    await query(`update app_private.tasks set updated_at = now() - interval '2 hours' where id = '${older}'`)
+    const newest = await insertTask({
+      title: 'PR #482 자동 수정',
+      caps: ['develop', 'code_change'],
+      status: 'submitted',
+      claimedBy: MUSE_ENTITY,
+      payload: { prNumber: 482 },
+    })
+    expect(newest).not.toBe(older)
+
+    const review = await insertTask({
+      title: 'PR 리뷰(뮤즈 풀): PR #482',
+      caps: ['code_review_muse'],
+      payload: { prNumber: 482 },
+    })
+
+    expect(await eligible(MUSE, review)).toBe(false) // 가장 최근 코딩한 실행자
+    expect(await eligible(CODER, review)).toBe(true) // 그 전 라운드 작성자는 리뷰 가능
+  })
+
+  it('keeps an unrelated task with no coding link open to everyone with the capability', async () => {
+    const review = await insertTask({
+      title: 'PR 리뷰(뮤즈 풀): 링크 없는 리뷰',
+      caps: ['code_review_muse'],
+    })
+    expect(await eligible(CODER, review)).toBe(true)
+    expect(await eligible(MUSE, review)).toBe(true)
+  })
+
+  it('applies the same ban to a VERIFY review that targets a coding task', async () => {
+    const coding = await insertTask({
+      title: '검증 대상 코딩',
+      caps: ['develop', 'code_change'],
+      status: 'submitted',
+      claimedBy: CODER_ENTITY,
+    })
+    const verify = await insertTask({
+      title: 'VERIFY — 코딩 결과 검증(리뷰 역량)',
+      kind: 'VERIFY',
+      caps: ['code_review_muse'],
+      verificationTarget: coding,
+    })
+    expect(await eligible(CODER, verify)).toBe(false)
+    expect(await eligible(MUSE, verify)).toBe(true)
+  })
+
+  it('leaves the P4 VERIFY self-verification rule at submit time', async () => {
+    // 리뷰 역량이 없는 일반 VERIFY 는 예전처럼 수령할 수 있고, 제출에서 독립성이 판정된다.
+    const coding = await insertTask({
+      title: '검증 대상 코딩 2',
+      caps: ['develop', 'code_change'],
+      status: 'submitted',
+      claimedBy: CODER_ENTITY,
+    })
+    const verify = await insertTask({
+      title: 'VERIFY — 일반 검증',
+      kind: 'VERIFY',
+      caps: [],
+      verificationTarget: coding,
+    })
+    expect(await eligible(CODER, verify)).toBe(true)
+  })
+
+  it('rejects the coder at claim time and lets the other coder claim the same review', async () => {
+    const coding = await insertTask({
+      title: '머스크 PR #483',
+      caps: ['develop', 'code_change'],
+      status: 'done',
+      claimedBy: CODER_ENTITY,
+    })
+    const review = await insertTask({
+      title: 'PR 리뷰(뮤즈 풀): PR #483',
+      caps: ['code_review_muse'],
+      dependsOn: [coding],
+    })
+
+    const refused = await claimTask(review, 'agent')
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('FORBIDDEN')
+    expect((refused.data as { reason?: string }).reason).toBe('TASK_NOT_ELIGIBLE')
+
+    const rows = await query<{ status: string; claimed_by: string | null }>(
+      `select status, claimed_by from app_private.tasks where id = '${review}'`,
+    )
+    expect(rows[0].status).toBe('open')
+    expect(rows[0].claimed_by).toBeNull()
+
+    const claimed = await claimTask(review, 'agent2')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+  })
+
+  it('skips the self-review task when pick-next chooses for the coder', async () => {
+    const coding = await insertTask({
+      title: '머스크 PR #484',
+      caps: ['develop', 'code_change'],
+      status: 'done',
+      claimedBy: CODER_ENTITY,
+    })
+    await insertTask({
+      title: 'PR 리뷰(뮤즈 풀): PR #484',
+      caps: ['code_review_muse'],
+      dependsOn: [coding],
+    })
+
+    const picked = await call<{ reason?: string }>('agent', 'public.v1_claim_next_task')
+    expect(picked.ok).toBe(false)
+    expect(picked.code).toBe('NO_ELIGIBLE_TASK')
+
+    const pickedMuse = await call<{ task: { id: string } }>('agent2', 'public.v1_claim_next_task')
+    expect(pickedMuse.ok, JSON.stringify(pickedMuse)).toBe(true)
+  })
+
+  it('routes a coding task to the muse through pick-next (load balancing)', async () => {
+    await insertTask({ title: '코딩 풀 일감 #2', caps: ['develop', 'code_change'] })
+    const picked = await call<{ task: { id: string } }>('agent2', 'public.v1_claim_next_task')
+    expect(picked.ok, JSON.stringify(picked)).toBe(true)
   })
 })

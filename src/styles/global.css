@@ -720,6 +720,23 @@ fieldset.form {
   margin: 0;
 }
 
+.review-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.payload-raw {
+  margin-top: var(--space-3);
+}
+
+.payload-raw summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: var(--space-2) 0;
+}
+
 .pre-block {
   margin: 0;
   padding: var(--space-3);

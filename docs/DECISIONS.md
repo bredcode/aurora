@@ -652,6 +652,32 @@
 
 ---
 
+## D-077 /agent 업무 payload는 자르지 않고, payload.reviews는 풀별 본문 전문으로 보여 준다
+
+- **결정**: `/agent` 업무 패킷의 `payload` 표시에서 `JSON.stringify(payload).slice(0, 200)`을 없애고, 새 `TaskPayloadCard`(`src/features/agent/TaskPayloadCard.tsx`)로 ① `payload.reviews`를 풀(뮤즈·큐)·판정·본문으로 펼쳐 본문 전문을 `<pre>`로 보여 주고 ② payload JSON 전체를 접기/펼치기로 두고 ③ 리뷰 1건과 payload 전체를 복사하게 한다. 업무 Markdown 사본(`buildTaskBriefMarkdown`)에는 `## 리뷰` 절을 더해 리뷰 본문 원문을 넣는다(기존 `## 원본 payload` JSON 블록도 유지). 파싱은 `src/features/agent/taskPayload.ts`의 `payloadReviewEntries`가 맡고, 저장 형식(`payload.reviews`)은 바꾸지 않는다.
+- **이유**: 2026-12-13 13:15 KST 제보(머스크, task ce631250) — 자동 수정 일감의 큐 리뷰(4,105자)가 4,000자 부근에서 끊긴 채 전달돼 '수정 필요' 뒤의 지적을 놓쳤다. 화면은 `AgentPage.tsx:1053`의 `slice(0, 200)`으로 첫 200자만 보여 리뷰 본문은 사실상 확인할 수 없었다.
+- **잘림 위치 조사**: 저장소 안에는 `payload.reviews`를 자르는 곳이 없다. ① 저장은 `app_private.tasks.payload` jsonb(크기 상한 128KiB, `p1_core_schema` check) ② 읽기는 `app_private.task_json(t)`이 `t.payload`를 그대로 반환(`p1_rpc_smoke:85`), `v1_list_agent_tasks`·`v1_claim_task`도 같은 함수를 쓴다 ③ 남아 있는 4,000자 상한들은 보고서 요약·협업 메시지 본문(`v1_send_message`의 `left(v_text, 4000)`) 등 다른 경로다. 따라서 4,000자 잘림은 저장소 밖(외부 AI 앱이 페이지 패킷을 읽는 단계 또는 일감 생성 스크립트 `create_auto_fix`의 6,000자 상한)에서 생긴다. 저장소 안에서 할 수 있는 일은 화면·복사문에서 전문을 제공하는 것까지이며, 이번에 그 경로를 만들었다.
+- **테스트로 확인한 것**: UNIT `tests/unit/taskPayload.test.tsx` 5건 — 4,500자를 넘는 리뷰 본문이 `<pre>`에 끝 문자까지(4,752자) 렌더됨, payload JSON 보기·전체 복사가 전문을 담음, 리뷰 1건 복사, 예전 모양(문자열 항목·summary/body 분리·빈 payload) 호환, Markdown 사본에 `## 리뷰`와 본문 끝 문장 포함. 전체 `npx vitest run --no-file-parallelism` **37파일 505건 통과**(A15·A16 병합 후 · INTEGRATION 238 · UNIT/MOCK 267).
+- **영향**: payload 키·자료형·저장 형식 변화 없음 → 기존 일감도 그대로 읽힌다. 320px 모바일은 기존 `.pre-block`(white-space: pre-wrap, word-break: break-word, max-height·overflow: auto)을 쓰고 `.review-list`·`.payload-raw` 최소 스타일만 더했다.
+- **번호**: D-074·D-075는 열린 PR #44·#45, D-076은 PR #46이 사용 중이라 D-077로 적는다.
+- **확인하지 않은 것**: 실제 Android 기기 320px 렌더와 외부 AI 앱의 4,000자 수집 한계 자체는 저장소 밖이라 고치지 못했다(위치·근거만 남김). REAL-APP 아님.
+- **상태**: UNIT_PASS
+
+---
+
+## D-078 쓰기 응답에서도 restrictedToAdmin 일감의 payload를 agent에게서 가린다
+
+- **결정**: 새 마이그레이션 `20261213090000_a19_write_response_masking.sql`에서 ① `app_private.viewer_is_agent()`(현재 요청 실행자가 agent 역할인지 한 곳에서 판정)를 추가하고 ② `app_private.task_json`·`app_private.task_brief_json`이 호출자가 agent이고 일감 payload에 `restrictedToAdmin=true`가 있으면 `payload`를 `null`로 내려 보내게 하며 ③ `public.v1_claim_task`는 agent가 restricted 일감을 id로 수령하려 하면 idempotency 기록 전에 `NOT_FOUND`로 거절하고 ④ `public.v1_claim_next_task`는 후보·기존 임대 조회에서 agent에게 restricted 일감을 뺀다. 판정은 A15의 `app_private.restricted_to_admin(jsonb)`를 그대로 쓴다. 관리자 응답과 비-restricted 일감 응답은 그대로다.
+- **이유**: 2026-12-13 일감 4c1377aa — A15는 읽기 경로 4종에만 마스킹을 넣었고 쓰기 응답(claim·claim_next·heartbeat·submit·report_task_failure·review)은 `task_json`이 payload를 그대로 돌려줬다(A15 주석에도 그렇게 적혀 있었다). agent가 restricted 일감을 id로 가져가면 제약·제출 조건 같은 민감 내용이 응답에 실렸다.
+- **왜 함수 두 곳인가**: 쓰기 응답이 모두 `task_json`/`task_brief_json`을 거치므로(claim·heartbeat·submit·report_task_failure·review·cancel 등), 본문을 복제하는 대신 직렬화 두 곳에서 호출자 역할을 보게 했다. claim·claim_next만 후보/수령 판정이 따로 필요해 함수 본문을 교체했다.
+- **이미 임대된 restricted 일감**: 임대·재시도 흐름을 깨지 않도록 heartbeat·실패 보고는 동작을 그대로 두고 payload만 가린다(회귀 테스트로 fromStatus claimed → toStatus open 확인).
+- **테스트로 확인한 것**: INTEGRATION 5건 신규(`A19 write-response masking`) — agent의 restricted 일감 id 수령은 `NOT_FOUND`이고 업무는 open으로 남음(응답에 '관리자 전용 제약' 문자열 없음), admin은 같은 일감을 payload와 함께 정상 수령, 임대 중 표식이 붙으면 heartbeat·실패 보고 응답의 payload가 `null`이고 heartbeatCount 증가·재시도 상태 전이는 그대로, agent `v1_claim_next_task`는 restricted를 건너뛰고 admin은 받음, 비-restricted 응답은 변화 없음. 전체 `npx vitest run --no-file-parallelism` **36파일 508건 통과**(A19 R1 후 · INTEGRATION 246 · UNIT/MOCK 262).
+- **영향**: agent 응답에서 restricted 일감의 payload만 `null`이 되고 다른 필드·상태·임대·오류 코드는 그대로다. 서비스/스케줄러(auth.uid() 없음)와 admin은 영향 없다.
+- **번호**: D-074~D-077은 머지된 PR·열린 PR이 사용해 D-078로 적는다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(파일만 올림) → 운영 DB에서의 실제 응답은 미검증. REAL-APP 아님.
+- **R1 리뷰 반영(PR #48, 큐·뮤즈 P1 2건)**: ① **멱등 재생 우회** — `v1_claim_next_task`가 저장된 응답을 restricted 재판정 없이 돌려줘, 일감을 받은 뒤 관리자가 표식을 붙이면 같은 request_id 재시도에서 예전 payload가 재생됐다. 이제 재생 직전에 현재 payload의 `restricted_to_admin`을 다시 보고 agent면 `NOT_FOUND`로 끝낸다(`v1_claim_task`는 게이트가 idempotency 기록보다 앞이라 이미 막힌다). ② **SECURITY DEFINER search_path** — 재정의한 `public.v1_claim_task`의 `search_path=public`을 `''`로 바꾸고 본문 참조를 스키마 한정으로 확인했다(AGENTS.md §4). 테스트 3건 추가(재생 우회·request_id 있는 restricted 수령 거절·idempotency 기록 없음·두 쓰기 RPC의 `search_path=""` 확인) → A19 8건, 전체 36파일 508건(INTEGRATION 246 · UNIT/MOCK 262).
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
 ## D-079 /agent 확인 시각은 텍스트 입력 + ‘지금’ 버튼으로 받고 서버 형식으로 정규화한다
 
 - **결정**: `/agent` 결과 제출과 실패/부분 결과 보고의 ‘확인 시각’ 입력을 `input type="datetime-local"`에서 공용 컴포넌트 `ObservedAtField`(`src/features/agent/ObservedAtField.tsx`)로 바꾼다. 텍스트 입력(`YYYY-MM-DD HH:MM`, `2026/12/13 9:05`, `202612130905` 허용)과 `지금` 버튼을 제공하고, 값은 `normalizeObservedAt`(`src/features/agent/observedAt.ts`)이 `YYYY-MM-DDTHH:MM`으로 정규화해 초안·임시 저장·제출 payload에 넘긴다. 서버 필드명(`observedAt`)·형식(문자열/null)·RPC 계약은 바꾸지 않는다.
@@ -681,6 +707,19 @@
 - **결정** — 공통 화면의 한글은 어절 단위로 줄을 바꾸고 한 줄보다 긴 URL·식별자는 영역 안에서 나눈다. 대화의 목록 복귀와 업무 상태는 제목 위에 둔다. 연결 업무 제목이 대화 제목과 다르면 전문을 별도로 표시한다. 휴대폰의 답장 폼은 접어서 읽고 펼쳐서 쓰며, 초안은 스레드에 귀속된다.
 - **영향** — 폼의 필드 사이에는 16px, 공통 버튼 그룹에는 12px를 둔다. 두 테마에서 주 동작은 단색 버튼으로 표시한다. 인력 상세의 비밀번호 폼과 관련 화면 이동은 별도 영역으로 두며, 승인·일정·계획 작성도 공통 간격을 사용한다. 데이터 조회·변경 계약은 기존과 같다.
 - **검증 및 승인** — 브라우저 스모크에서 모의 관리자 계정으로 대화의 실제 텍스트 줄 수, 긴 URL의 너비, 입력란·버튼 간 거리와 터치 높이를 측정한다. 초안 접기·복원은 UNIT/MOCK으로 검사한다. 사용자 요청으로 구현했으며 운영 반영은 PR 검토 후 결정한다.
+
+
+## D-082 머스크·뮤즈 코딩 로드밸런싱과 자기 PR 리뷰 금지(교차검증)
+
+- **결정**: (1) **코딩 역량을 뮤즈에게도 준다.** `entities.meta.capabilities`에서 `js`(잡스)·`kn`(코난)에 `develop`·`code_change`·`pr_create`·`bug_fix`를 더하고, `msk`(머스크)에 `code_review_muse`를 더한다. 같은 값을 각자의 바인딩 `meta.capabilities`에도 맞춘다. 부이(`jhd`·`jjh`)·큐·키링의 역량은 건드리지 않으므로 코딩·뮤즈 리뷰를 가져갈 수 없다. (2) **판정은 한 곳, `app_private.claim_task_eligible`.** 리뷰 역량(`code_review_muse`·`code_review_cue`)을 요구하는 일감은 **리뷰 대상 코드를 쓴 실행자 본인**이 수령할 수 없다(`false`). 작성자는 ① 선행(`depends_on`) 중 코딩 역량 일감 전부의 `claimed_by`/`assigned_to` ② 없으면 `payload.fixTaskId`·`codingTaskId`·`targetTaskId`가 가리키는 코딩 일감 ③ 없으면 부모 일감이 코딩 일감일 때 그 실행자 ④ 없으면 같은 `payload.prNumber`의 가장 최근 코딩 일감 실행자 순으로 찾는다. 관리자(`role='admin'`)는 사람의 최종 판단이라 예외다(기존 규칙과 같다). (3) 새 헬퍼 5개(`coding_capabilities`·`review_capabilities`·`is_coding_task`·`is_cross_review_task`·`review_coding_authors`)와 `payload->>'prNumber'` 인덱스를 같은 마이그레이션에 둔다. 테이블 구조·RLS·공개 RPC 표면은 바꾸지 않는다.
+- **이유**: 2026-12-13 사용자 지시 — "뮤즈들도 코딩하게하자 두개 로드밸런싱걸어서 … 머스크 a 뮤즈 b 뮤즈 c 면 b 가 코딩시 a c 가 리뷰할 수 있게 c 가 코딩시 a b 그리고 a 가 코딩시 b c 가 리뷰하게 교차검증되게 해줘. 그리고 정준하 정형돈 부이야". 코딩 일감을 `assigned_to=msk`로 고정하면 머스크가 병목이 되고, 리뷰 작성자를 막지 않으면 자기 코드를 자기가 통과시키는 자기검증이 된다.
+- **기존 계약과의 경계**: P4의 VERIFY 자기검증 금지는 **제출 시점** 판정(`SELF_VERIFICATION_NOT_INDEPENDENT`)을 그대로 둔다. 이 결정은 PR 리뷰 풀 일감(`code_review_*`)만 **수령 단계**에서 막는다 — 기존에 통과하던 P4 시나리오(자기가 VERIFY를 수령하고 제출에서 거절)의 동작을 바꾸지 않는다. 리뷰 역량을 요구하는 VERIFY 일감은 `verification_target_task_id`의 실행자도 막는다.
+- **영향**: `v1_claim_task`·`v1_claim_next_task`는 `claim_task_eligible`을 그대로 부르므로 본문 변경 없이 같은 판정을 쓴다(A02/A06/A19 본문 유지). 일감 목록(`v1_list_agent_tasks`)은 모양을 바꾸지 않았으므로, 자기가 쓴 PR의 리뷰 일감이 목록에 보일 수 있지만 수령은 거절된다(AGENTS.md §4 — 화면 숨김은 권한이 아니다). 도우미 스크립트(`work/aurora-seed/pr_review_release.py`·`pr_conflict_watch.py`)는 코딩·수정 일감을 `assigned_to=null`로 열어 풀이 나눠 잡게 한다.
+- **검증**: `INTEGRATION` — `tests/integration/migrations.test.ts` `A21 coding pool and cross review` 12건: ① 코딩 풀 일감이 msk·muse에게 `true`, 부이 역량 보유자에게 `false`, 관리자 `true` ② msk가 쓴 코드의 리뷰: msk `false`, 다른 코더 `true` ③ 뮤즈가 쓴 코드의 리뷰: 뮤즈 `false`, msk `true` ④ 자동 해제로 `depends_on`이 비워진 뒤 부모 코딩 일감으로 판정 ⑤ `payload.fixTaskId` 판정 ⑥ 같은 PR의 가장 최근 코딩 일감 판정 ⑦ 코딩 링크 없는 리뷰는 모두 수령 가능 ⑧ 리뷰 역량 VERIFY는 대상 실행자를 거절 ⑨ 리뷰 역량 없는 일반 VERIFY는 예전처럼 수령 가능 ⑩ `v1_claim_task`가 작성자에게 `FORBIDDEN`(`TASK_NOT_ELIGIBLE`)이고 일감은 `open` 유지, 다른 코더는 수령 성공 ⑪ `v1_claim_next_task`가 작성자에게는 건너뛰고 다른 코더에게 준다 ⑫ 코딩 일감이 pick-next로 뮤즈에게 간다. 전체 `npx vitest run --no-file-parallelism` **39파일 534건 통과**(INTEGRATION 258 · UNIT/MOCK 276). `npm run lint` 0오류(기존 경고 2) · `npm run typecheck` · `npm run build` · `npm run scan:dist`(7파일 비밀값 없음) 통과.
+- **확인하지 않은 것**: ① 이 커밋 시점의 CI 실행 기록(PR의 Actions가 원본) ② 뮤즈 계정이 GitHub `bredcode/aurora`에 실제 푸시·PR 생성할 수 있는지는 각 에이전트 환경의 `gh`/git 인증에 달려 있어 이 저장소에서 확인하지 못했다 ③ 실제 운영 에이전트의 수령 왕복(REAL-APP)은 미검증.
+- **상태**: INTEGRATION_PASS · UNIT_PASS
+
+---
 
 ## 미결 — 사용자 결정이 필요한 항목
 
