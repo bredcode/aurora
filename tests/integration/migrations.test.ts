@@ -8188,3 +8188,210 @@ describe('A23 claim re-entry restriction guard', () => {
     expect(rows[0].config ?? []).toContain('search_path=""')
   })
 })
+
+describe('A24 capability mismatch exclusion', () => {
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  async function eligible(uid: string, taskId: string): Promise<boolean> {
+    const rows = await query<{ e: boolean }>(
+      `select app_private.claim_task_eligible(e, t) as e
+         from app_private.entities e, app_private.tasks t
+        where e.auth_user_id = '${uid}' and t.id = '${taskId}'`,
+    )
+    return rows[0].e
+  }
+
+  async function insertReview(payload: Record<string, unknown>): Promise<string> {
+    const id = crypto.randomUUID()
+    await query(
+      `insert into app_private.tasks
+         (id, title, kind, status, priority, required_capabilities, payload)
+       values
+         ('${id}', 'PR 리뷰(뮤즈 풀): A24', 'EXECUTE', 'open', 50,
+          array['code_review_muse']::text[], '${JSON.stringify(payload)}'::jsonb)`,
+    )
+    return id
+  }
+
+  async function setReviewer(uid: string, email?: string): Promise<void> {
+    const meta = email
+      ? `jsonb_build_object('capabilities', '["code_review_muse"]'::jsonb, 'email', '${email}')`
+      : `'{"capabilities":["code_review_muse"]}'::jsonb`
+    await query(`update app_private.entities set meta = ${meta} where auth_user_id = '${uid}'`)
+  }
+
+  async function taskRow(taskId: string): Promise<{
+    status: string
+    attempt_count: number
+    assigned_to: string | null
+    payload: Record<string, unknown>
+  }> {
+    const rows = await query<{
+      status: string
+      attempt_count: number
+      assigned_to: string | null
+      payload: Record<string, unknown>
+    }>(
+      `select status, attempt_count, assigned_to, payload
+         from app_private.tasks where id = '${taskId}'`,
+    )
+    return rows[0]
+  }
+
+  it('excludes the returning agent, rolls attempt_count back and clears self-assignment', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    const taskId = await createTask('A24 반납 제외')
+    await query(`update app_private.tasks set assigned_to = '${agentEntity}' where id = '${taskId}'`)
+
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task.attemptCount).toBe(1)
+    const token = claimed.data.task.leaseToken as string
+
+    const reported = await reportFailure('agent', taskId, token, 'CAPABILITY_MISMATCH', '내 코드라 리뷰 불가')
+    expect(reported.ok, JSON.stringify(reported)).toBe(true)
+    expect(reported.data.toStatus).toBe('open')
+    expect(reported.data.attemptCount).toBe(0)
+
+    const row = await taskRow(taskId)
+    expect(row.status).toBe('open')
+    expect(row.attempt_count).toBe(0)
+    expect(row.assigned_to).toBeNull()
+    expect(row.payload.excludedAgentIds).toEqual([agentEntity])
+
+    expect(await eligible(AGENT_UID, taskId)).toBe(false)
+    expect(await eligible(AGENT2_UID, taskId)).toBe(true)
+    expect(await eligible(ADMIN_UID, taskId)).toBe(true)
+
+    const refused = await claimTask(taskId, 'agent')
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('FORBIDDEN')
+    expect((await taskRow(taskId)).status).toBe('open')
+
+    const other = await claimTask(taskId, 'agent2')
+    expect(other.ok, JSON.stringify(other)).toBe(true)
+  })
+
+  it('does not exhaust the attempt budget and keeps excludedAgentIds deduplicated', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    const taskId = await createTask('A24 시도 횟수 비소진')
+    await query(`update app_private.tasks set attempt_count = 2 where id = '${taskId}'`)
+
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task.attemptCount).toBe(3)
+    const reported = await reportFailure(
+      'agent',
+      taskId,
+      claimed.data.task.leaseToken as string,
+      'CAPABILITY_MISMATCH',
+      '역량 불일치',
+    )
+    expect(reported.ok, JSON.stringify(reported)).toBe(true)
+    expect(reported.data.toStatus).toBe('open') // 되돌린 2 기준이라 failed 가 아니다
+    expect((await taskRow(taskId)).attempt_count).toBe(2)
+
+    // 같은 실행자가 다시 반납하는 종료 상태(경쟁·레거시)를 직접 만들어 중복 누적을 본다.
+    const token = crypto.randomUUID()
+    await query(
+      `update app_private.tasks
+          set status = 'claimed', claimed_by = '${agentEntity}',
+              lease_token = '${token}', attempt_count = 3,
+              locked_until = now() + interval '1 hour'
+        where id = '${taskId}'`,
+    )
+    const again = await reportFailure('agent', taskId, token, 'CAPABILITY_MISMATCH', '또 반납')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    const row = await taskRow(taskId)
+    expect(row.status).toBe('open')
+    expect(row.attempt_count).toBe(2)
+    expect(row.payload.excludedAgentIds).toEqual([agentEntity])
+  })
+
+  it('lets the admin claim even when the admin id is in excludedAgentIds', async () => {
+    const adminEntity = await entityIdOf(ADMIN_UID)
+    const taskId = await createTask('A24 관리자 예외')
+    await query(
+      `update app_private.tasks
+          set payload = '{"excludedAgentIds":["${adminEntity}"]}'::jsonb
+        where id = '${taskId}'`,
+    )
+    expect(await eligible(ADMIN_UID, taskId)).toBe(true)
+    const claimed = await claimTask(taskId, 'admin')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+  })
+
+  it('keeps other retry failures unchanged (no exclusion, attempt_count kept)', async () => {
+    const { taskId, token } = await claimedTaskWithToken('A24 일반 재시도')
+    const reported = await reportFailure('agent', taskId, token, 'MISSING_INPUT', '입력 없음')
+    expect(reported.ok, JSON.stringify(reported)).toBe(true)
+    const row = await taskRow(taskId)
+    expect(row.attempt_count).toBe(1)
+    expect(row.payload.excludedAgentIds).toBeUndefined()
+    const reclaimed = await claimTask(taskId, 'agent')
+    expect(reclaimed.ok, JSON.stringify(reclaimed)).toBe(true)
+  })
+
+  it('blocks the author named by payload.codingAuthorHandles and ignores unknown handles', async () => {
+    await setReviewer(AGENT_UID)
+    await setReviewer(AGENT2_UID)
+    const review = await insertReview({ codingAuthorHandles: ['agent1', 'no-such-handle'] })
+    expect(await eligible(AGENT_UID, review)).toBe(false)
+    expect(await eligible(AGENT2_UID, review)).toBe(true)
+    expect(await eligible(ADMIN_UID, review)).toBe(true)
+  })
+
+  it('blocks the author named by payload.codingAuthorIds and ignores invalid ids', async () => {
+    await setReviewer(AGENT_UID)
+    await setReviewer(AGENT2_UID)
+    const agentEntity = await entityIdOf(AGENT_UID)
+    const review = await insertReview({
+      codingAuthorIds: [agentEntity, 'not-a-uuid', crypto.randomUUID()],
+    })
+    expect(await eligible(AGENT_UID, review)).toBe(false)
+    expect(await eligible(AGENT2_UID, review)).toBe(true)
+  })
+
+  it('blocks the author named by payload.codingAuthorEmails and ignores unknown emails', async () => {
+    await setReviewer(AGENT_UID, 'js@muse.com')
+    await setReviewer(AGENT2_UID, 'kn@muse.com')
+    const review = await insertReview({
+      codingAuthorEmails: ['js@muse.com', 'nobody@example.test'],
+    })
+    expect(await eligible(AGENT_UID, review)).toBe(false)
+    expect(await eligible(AGENT2_UID, review)).toBe(true)
+  })
+
+  it('does not block anyone for an ambiguous or shared email identity', async () => {
+    await setReviewer(AGENT_UID, 'shared@example.test')
+    await setReviewer(AGENT2_UID, 'shared@example.test')
+    const ambiguous = await insertReview({ codingAuthorEmails: ['shared@example.test'] })
+    expect(await eligible(AGENT_UID, ambiguous)).toBe(true)
+    expect(await eligible(AGENT2_UID, ambiguous)).toBe(true)
+
+    await setReviewer(AGENT_UID, 'kkw564@naver.com')
+    await setReviewer(AGENT2_UID, 'kn@muse.com')
+    const shared = await insertReview({ codingAuthorEmails: ['kkw564@naver.com'] })
+    expect(await eligible(AGENT_UID, shared)).toBe(true)
+    expect(await eligible(AGENT2_UID, shared)).toBe(true)
+  })
+
+  it('keeps a fixed empty search_path on the redefined eligibility helpers', async () => {
+    const rows = await query<{ proname: string; config: string[] | null }>(
+      `select p.proname, p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private'
+          and p.proname in ('claim_task_eligible', 'review_coding_authors')
+        order by p.proname`,
+    )
+    expect(rows.length).toBe(2)
+    for (const row of rows) {
+      expect(row.config ?? []).toContain('search_path=""')
+    }
+  })
+})
