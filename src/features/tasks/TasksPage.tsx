@@ -91,7 +91,7 @@ export function TasksPage() {
         limit,
         offset: page * limit,
       }),
-    { enabled: operator.isAdmin },
+    { enabled: operator.canReadOperations },
   )
 
   const patch = (next: Record<string, string | null>) => {
@@ -128,7 +128,7 @@ export function TasksPage() {
           </>
         }
       />
-      <AdminGate operator={operator}>
+      <AdminGate operator={operator} allowAgent>
         <ApiFailure error={tasks.error} />
         {notice ? (
           <div className="notice notice--ok" role="status">
@@ -306,6 +306,7 @@ export function TasksPage() {
           <TaskDetail
             key={selected.id}
             task={selected}
+            readOnly={!operator.isAdmin}
             client={operator.client!}
             error={error}
             onClose={detail.close}
@@ -330,12 +331,15 @@ function TaskDetail({
   task,
   client,
   error,
+  readOnly,
   onClose,
   returnFocusRef,
   onDone,
   onError,
 }: {
   task: AdminTaskItem
+  /** A15: agent 는 읽기 전용이다. 검수·취소 조작을 화면에 내지 않는다. */
+  readOnly: boolean
   client: NonNullable<ReturnType<typeof useOperator>['client']>
   /** A refused review or cancel is readable inside the sheet, not only behind it. */
   error: string | null
@@ -392,6 +396,12 @@ function TaskDetail({
       onClose={onClose}
       returnFocusRef={returnFocusRef}
       footer={
+        readOnly ? (
+          <p className="subtle-note">
+            읽기 전용으로 보고 있습니다(AI 실행자 역할). 검수·취소는 관리자만 할 수 있고, 서버도 같은 요청을
+            거절합니다.
+          </p>
+        ) : (
         <>
           <div className="approval-actions">
             <button
@@ -415,6 +425,7 @@ function TaskDetail({
           </div>
           <p className="subtle-note">검수·취소는 서버 상태 전이를 통과해야 반영됩니다.</p>
         </>
+        )
       }
     >
       {error ? (
@@ -458,6 +469,7 @@ function TaskDetail({
         <pre className="pre-block">{task.payloadPreview}</pre>
       </details>
 
+      {readOnly ? null : (
       <div className="row-actions">
         <div className="field">
           <label className="label" htmlFor={`review-${task.id}`}>
@@ -488,7 +500,9 @@ function TaskDetail({
         </div>
       </div>
 
-      {cancelable ? (
+      )}
+
+      {cancelable && !readOnly ? (
         <div className="field">
           <label className="label" htmlFor={`cancel-${task.id}`}>
             취소 사유
