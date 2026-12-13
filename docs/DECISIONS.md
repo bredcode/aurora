@@ -551,14 +551,33 @@
 - **확인하지 않은 것**: 운영 Supabase에 미적용(운영 DB 실데이터 화면 미검증). 외부 앱 내부 로그인·실행 시각은 여전히 관측 불가.
 - **상태**: INTEGRATION_PASS·UNIT_PASS (호스팅 DB 미적용)
 
+## D-069 웹 자유 입력(PLAN)은 총괄 이명박(lmb)에게 고정 배정한다
+
+- **결정**: (1) 새 마이그레이션 `20261213020000_a12_plan_owner_routing.sql`이 `app_private.plan_owner_agent()`(kind='agent'·handle='lmb'·status='active')와 `app_private.submit_user_input_impl`(CREATE OR REPLACE)을 추가·교체한다. `v1_submit_user_input`이 만드는 PLAN 업무는 `assigned_to = lmb.id`, `required_capabilities = ARRAY['orchestrate']`로 생성되고, payload·이벤트·응답에 `planOwner`(agentId·handle·name·requiredCapabilities)가 함께 남는다. 기존 응답 키(thread·message·task·classification·workspaceCandidate)는 이름·타입 그대로이고 필드만 추가했다. (2) lmb을 찾지 못하면 thread·message·task를 하나도 만들지 않고 `PLAN_OWNER_MISSING`(agentHandle='lmb')으로 거절한다 — 배정 없는 PLAN이 조용히 생겨 모든 에이전트에게 노출되는 일을 막는다. (3) `claim_task_eligible`·관리자 예외는 건드리지 않았다. PLAN은 이제 `assigned_to`가 lmb이므로 기존 규칙만으로 lmb과 관리자만 수령할 수 있고, 다른 에이전트의 `v1_list_agent_tasks`는 open 업무 중 `assigned_to is null or = 나`만 보여 주므로 목록에도 나타나지 않는다(쿼리 변경 없음).
+- **이유**: 2026-12-13 이명박 님이 등록한 EXECUTE 업무 “웹 자유 입력(PLAN) 업무가 항상 총괄 이명박(lmb)에게만 자동 배정되도록 수정”(2ae4ea71). 지금까지 PLAN은 배정 없이 생성되어 먼저 가져간 에이전트가 기획을 맡았고, 총괄이 접속하기 전에는 다른 실행자가 기획 업무를 가져갈 수 있었다. `MASTER_SPEC.md` §7.1은 “이명박 또는 능력이 검증된 기획 AI가 계획을 제출한다”, §5.2는 실행자 선정을 서버가 검증하도록 요구한다.
+- **명세와의 긴장**: `MASTER_SPEC.md` §4.2·절대 제약은 “특정 에이전트명을 실행 로직에 고정하지 않는다”고 한다. 이 변경은 사용자의 명시적 지시에 따른 예외이며, handle 참조를 `app_private.plan_owner_agent()` 한 곳에만 두어 총괄이 바뀌면 그 함수만 새 마이그레이션으로 교체하면 되게 했다. T11(“이명박 미가용 시 다른 검증된 planner가 대체, 없으면 대기”)에서 **대체 경로는 비활성**이고 “대기”만 남는다 — 이번 지시가 “항상 lmb에게만”이기 때문이다. 대체 기획자를 허용하려면 사용자가 정책을 바꿔야 한다.
+- **영향**: 새 업무 생성 경로만 바뀐다. 기존에 이미 만들어진 배정 없는 PLAN 업무는 이 마이그레이션이 바꾸지 않는다(원하면 별도 SQL로 일괄 배정). lmb의 `meta.capabilities`에 `orchestrate`가 없으면 lmb도 수령할 수 없어 PLAN이 대기 상태로 남는다 — 실제 lmb의 능력 선언 확인이 필요하다(아래 미확인). 관리자 계정은 기존처럼 모든 PLAN을 가져올 수 있다. 비용·권한·RLS 변화 없음.
+- **테스트 변경**: PLAN의 수령·계획 제출·스레드 발신 주체가 총괄로 바뀌었으므로 기존 INTEGRATION(P4·A01·A03)에서 PLAN 업무를 가져오던 실행자와 `submitPlan` 기본 인자를 `lmb`로 바꾸고, 에이전트 목록 픽스처에 총괄(lmb, `orchestrate`)을 추가했다(목록 기대 인원 2→3). 검증 항목·기대값은 완화하지 않았다(자기검증 거절·비소유자 거절·동시성·승인 게이트 모두 그대로).
+- **검증**: INTEGRATION `A12 plan owner routing` 3건 — ① PLAN 생성 결과 `assigned_to=lmb`, `required_capabilities={orchestrate}`, kind/status/root/thread/payload 유지, 응답 키 동일 + planOwner ② lmb 부재 시 `PLAN_OWNER_MISSING`이고 task·thread·report 0건(부분 쓰기 없음) ③ msk·agent2 목록에 미노출, 관리자 목록에는 노출, lmb 수령 성공, 관리자 예외 수령 성공. 전체 `npx vitest run --no-file-parallelism` 32파일 429건 통과.
+- **확인하지 않은 것**: 운영 DB 미적용(마이그레이션 파일만). 실제 lmb 계정(`lmb@pickle.com`)의 `meta.capabilities`에 `orchestrate`가 있는지, 실제 msk·jhd 토큰으로 목록을 조회한 결과는 확인하지 못했다(관리자/각 계정 세션 없음). REAL-APP 아님.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용, 실제 계정 왕복 미검증)
+
 ## D-071 '최근 접속'의 하트비트는 행 인증된 실행자 이벤트만 센다
 
 - **결정**: `app_private.agent_last_seen`의 하트비트 출처를 `tasks.last_heartbeat_at`(claimed_by 기준)이 아니라 **`actor_entity_id = 실행자`인 `events.event_type='task.heartbeat'` 이벤트**만으로 좁힌다(새 마이그레이션 `20261213050000_a14_last_seen_heartbeat_actor.sql`). `login`(실행자 본인의 `binding.availability_observed`)·`event`(그 밖의 실행자 이벤트)·tie-break(heartbeat > login > event)는 D-068 그대로다.
 - **이유**: A11/D-068에서 `tasks.last_heartbeat_at`을 `claimed_by = 실행자` + `heartbeat_count > 0`으로 좁혔지만, `heartbeat_lease_impl`은 **관리자**가 남의 임대를 대신 연장해도 `claimed_by`를 그대로 두고 `last_heartbeat_at`·`heartbeat_count`만 갱신한다. 그래서 관리자가 대신 보낸 하트비트가 그 실행자의 '최근 접속'으로 보였다 — Codex 재리뷰 P2("Attribute heartbeats to their authenticated actor", 2026-12-12T18:58Z)와 뮤즈 R1 지적 1의 남은 부분(EXECUTE b1933c9b).
 - **대가**: 하트비트 이벤트가 보존 정책(P7 retention)으로 삭제되면 그 실행자의 하트비트 기록도 최근 접속에서 사라진다. 추정으로 채우지 않는다는 원칙(AGENTS.md §3)을 택했다. 이벤트 보존 기간이 짧아 문제가 되면 하트비트 작성자 컬럼을 별도로 남기는 후속 변경이 필요하다(이번 범위 아님).
 - **영향**: 응답 필드·이름·타입 변화 없음. 관리자 전용 경로만. 쿼리는 events(actor, event_type) 인덱스를 그대로 쓴다. 비용·권한·RLS 변화 없음.
-- **검증**: INTEGRATION `A11 agent last seen` 7건(기존 6 + 추가 1) — 추가 1건은 관리자가 에이전트의 임대를 대신 하트비트해도(claimed_by=에이전트, heartbeat_count=1, 이벤트 actor=관리자) 에이전트의 `lastSeenSource`가 변하지 않고, 이어서 에이전트 본인이 하트비트하면 `heartbeat`가 되는지 확인한다. 전체 32파일 429건 통과.
+- **검증**: INTEGRATION `A11 agent last seen` 7건(기존 6 + 추가 1) — 추가 1건은 관리자가 에이전트의 임대를 대신 하트비트해도(claimed_by=에이전트, heartbeat_count=1, 이벤트 actor=관리자) 에이전트의 `lastSeenSource`가 변하지 않고, 이어서 에이전트 본인이 하트비트하면 `heartbeat`가 되는지 확인한다. origin/main(A12·D-069·D-072) 병합 후 전체 32파일 435건 통과(INTEGRATION 214 · UNIT/MOCK 221).
 - **확인하지 않은 것**: 호스팅 Supabase 미적용 → 운영 `/agents` 화면 미검증. REAL-APP 아님.
+## D-072 PLAN 총괄 고정 배정은 임대 회수·실패 재시도에서도 유지한다
+
+- **결정**: (1) A12 마이그레이션(`20261213020000_a12_plan_owner_routing.sql`, 아직 어느 환경에도 적용되지 않은 이 PR의 파일)에 `BEFORE UPDATE` 트리거 `app_private.tasks_keep_plan_owner`를 추가한다. `kind='PLAN'`·`payload.planOwnerHandle` 존재(A12가 배정한 업무)이고, 상태가 `open`으로 돌아가면서 `assigned_to = claimed_by`인 '수령자 복사' 배정이 null로 지워지는 순간 `app_private.plan_owner_agent()`로 배정을 되돌린다. 총괄이 없으면(`null`) 기존처럼 배정 없이 둔다. (2) `app_private.submit_user_input_impl`의 `search_path`를 `public`→`''`로 고정한다(AGENTS.md §4). 본문 객체 참조는 모두 `app_private.*`로 한정되어 있고 남는 것은 `pg_catalog`뿐이다.
+- **이유**: 2026-12-13 `/agent` 업무 `32c160bb`(“[자동 수정 R2] PR #40 리뷰 지적 검토 및 수정”)의 R2 리뷰 풀은 뮤즈 `pass`·큐 `unverifiable`이었지만, PR #40의 GitHub Codex 리뷰(run at `ea14c00`)에 **P1 미해결 2건**이 남아 있었다. 두 지적 모두 코드로 확인해 **타당**했다: ① `v1_claim_task`는 수령자를 `assigned_to`에 복사하고, 배정이 풀리는 세 경로(P2 `reclaim_expired_leases_impl`, P2 검수 되돌림, P3 `report_task_failure_impl`)가 `assigned_to = claimed_by`이면 null로 되돌린다 — lmb가 가져간 PLAN이 임대 만료나 재시도 가능한 실패 뒤 배정 없이 open이 되어 모든 에이전트 목록에 다시 나타나고 `orchestrate` 권한자가 먼저 가져갈 수 있었다(D-069의 취지 위반). 수정 전 새 테스트가 `expected null to be <lmb id>`로 **실제로 실패**함을 확인했다. ② 새로 추가한 `SECURITY DEFINER` 함수가 `search_path = public`이었다.
+- **세 경로를 모두 복제하지 않은 이유**: P2·P3의 긴 함수 본문을 이 마이그레이션에 다시 복사하면 본문이 갈라져 이후 변경에서 조용히 되돌아갈 위험이 있다. 배정이 풀리는 순간은 세 경로가 모두 같은 형태(`assigned_to = claimed_by` → null, `claimed_by` → null)이므로 트리거 한 곳에서 잡고, 대상은 A12가 배정한 PLAN 업무로 좁혔다.
+- **영향**: A12가 만든 PLAN 업무의 회수·재시도 결과만 달라진다(배정이 총괄에게 남음). 그 밖의 업무·상태 전이·응답 필드·권한·비용 변화 없음. 관리자가 PLAN을 대신 가져가는 경우(`assigned_to = lmb`, `claimed_by = admin`)에는 조건이 성립하지 않아 기존처럼 `assigned_to`가 lmb로 유지된다.
+- **검증**: `INTEGRATION` — `A12 plan owner routing` 3건 추가: ① lmb 수령 → 임대 만료 → 관리자 회수 후 `status=open`·`claimed_by=null`·`assigned_to=lmb`, msk·agent2 목록 미노출, lmb 재수령 성공 ② lmb 수령 → `MISSING_INPUT`(재시도 가능 실패) 후 `assigned_to=lmb`, agent 목록 미노출 ③ `payload.planOwnerHandle`이 없는 PLAN 업무는 회수 후 `assigned_to=null`(기존 동작 유지). 수정 전 ①②가 실패, 수정 후 통과. 전체 `npx vitest run --no-file-parallelism` **32파일 434건 통과**, `npm run lint`(오류 0) · `npm run typecheck` · `npm run build` · `npm run scan:dist` 통과.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용이라 운영 DB에서의 동작·REAL-APP 왕복은 미검증. R2 리뷰 풀(뮤즈)은 GitHub status API 403으로 CI를 직접 조회하지 못해 보고 기준으로만 pass를 적었다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
 ---
