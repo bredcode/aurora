@@ -540,6 +540,7 @@ async function claimTask(
       checkpoint?: Record<string, unknown> | null
     }
     leaseExpiresAt: string
+    leaseMaxAt: string
   }>
 > {
   const args = requestId ? `'${taskId}', '${requestId}'::uuid` : `'${taskId}'`
@@ -6817,5 +6818,135 @@ describe('A11 agent last seen', () => {
     await expect(
       asAgent(() => query(`select app_private.agent_last_seen('${one}')`)),
     ).rejects.toMatchObject({ code: '42501' })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A13 — 기본 임대 간격 60분 (EXECUTE 222bb013)
+//   claim 직후 leaseExpiresAt ≈ +60분, 연장도 60분씩, 임대 시작 +상한(기본 설정 실효 100분 — policy_limit clamp)은 그대로.
+// ---------------------------------------------------------------------------
+describe('A13 default lease interval', () => {
+  it('claims with a 60-minute lease', async () => {
+    const taskId = await createTask('임대 60분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+
+    const minutes =
+      (new Date(claimed.data.leaseExpiresAt).getTime() - Date.now()) / 60000
+    expect(minutes).toBeGreaterThan(58)
+    expect(minutes).toBeLessThan(62)
+
+    // 저장값도 60분이고, 최대 시간(선언 120분·clamp 실효 100분)은 바뀌지 않았다.
+    const stored = await query<{ lease_started_at: string; locked_until: string }>(
+      `select lease_started_at, locked_until from app_private.tasks where id = '${taskId}'`,
+    )
+    const span =
+      (new Date(stored[0].locked_until).getTime() -
+        new Date(stored[0].lease_started_at).getTime()) /
+      60000
+    expect(Math.round(span)).toBe(60)
+  })
+
+  it('extends by 60 minutes per heartbeat and clamps at the stored 100-minute maximum', async () => {
+    const taskId = await createTask('임대 연장 60분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+
+    const beat = await call<{
+      leaseExpiresAt: string
+      leaseMaxAt: string
+      heartbeatCount: number
+    }>('agent', 'public.v1_heartbeat_lease', `'${taskId}'`)
+    expect(beat.ok).toBe(true)
+    expect(beat.data.heartbeatCount).toBe(1)
+    const extended =
+      (new Date(beat.data.leaseExpiresAt).getTime() - Date.now()) / 60000
+    expect(extended).toBeGreaterThan(58)
+    expect(extended).toBeLessThan(62)
+
+    // 상한 근처: 연장은 임대 시작 + 최대 상한(기본 100분 — policy_limit clamp)으로 잘린다.
+    await query(
+      `update app_private.tasks
+          set lease_started_at = now() - interval '95 minutes',
+              locked_until = now() + interval '5 minutes'
+        where id = '${taskId}'`,
+    )
+    const nearMax = await call<{ leaseExpiresAt: string; leaseMaxAt: string }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(nearMax.ok, JSON.stringify(nearMax)).toBe(true)
+    expect(new Date(nearMax.data.leaseExpiresAt).getTime()).toBe(
+      new Date(nearMax.data.leaseMaxAt).getTime(),
+    )
+
+    // 상한을 넘긴 뒤에는 더 연장하지 않는다.
+    await query(
+      `update app_private.tasks set lease_started_at = now() - interval '101 minutes' where id = '${taskId}'`,
+    )
+    const tooLate = await call<{ reason?: string }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(tooLate.ok).toBe(false)
+    expect(tooLate.code).toBe('CONFLICT')
+    expect(tooLate.data.reason).toBe('LEASE_MAX_REACHED')
+  })
+
+  it('still lets an active policy row override the default', async () => {
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data)
+       values ('limit.lease_interval_minutes', 'limit', 'active', 1, '{"max":30}'::jsonb)`,
+    )
+    const taskId = await createTask('임대 정책 30분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+    const minutes =
+      (new Date(claimed.data.leaseExpiresAt).getTime() - Date.now()) / 60000
+    expect(minutes).toBeGreaterThan(28)
+    expect(minutes).toBeLessThan(32)
+  })
+
+  it('never leases past lease_max_minutes when the interval default exceeds the cap', async () => {
+    // 큐 풀(황우석) 지적 재현: 상한 30분 · 간격 override 없음(기본 60분).
+    await query(
+      `delete from app_private.policies where policy_key = 'limit.lease_interval_minutes'`,
+    )
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data)
+       values ('limit.lease_max_minutes', 'limit', 'active', 1, '{"max":30}'::jsonb)`,
+    )
+
+    const taskId = await createTask('임대 상한 30분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+
+    // 최초 선점이 상한을 넘지 않고, 응답의 두 시각이 같은 상한을 가리킨다.
+    const expiresAt = new Date(claimed.data.leaseExpiresAt).getTime()
+    const maxAt = new Date(claimed.data.leaseMaxAt).getTime()
+    expect(expiresAt).toBeLessThanOrEqual(maxAt)
+    expect((maxAt - expiresAt) / 60000).toBeLessThan(1)
+
+    const stored = await query<{ lease_started_at: string; locked_until: string }>(
+      `select lease_started_at, locked_until from app_private.tasks where id = '${taskId}'`,
+    )
+    const span =
+      (new Date(stored[0].locked_until).getTime() -
+        new Date(stored[0].lease_started_at).getTime()) /
+      60000
+    expect(Math.round(span)).toBe(30)
+
+    // 연장도 상한을 넘지 않는다.
+    const beat = await call<{ leaseExpiresAt: string; leaseMaxAt: string }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(beat.ok, JSON.stringify(beat)).toBe(true)
+    expect(new Date(beat.data.leaseExpiresAt).getTime()).toBeLessThanOrEqual(
+      new Date(beat.data.leaseMaxAt).getTime(),
+    )
   })
 })

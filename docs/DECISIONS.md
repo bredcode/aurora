@@ -562,13 +562,21 @@
 - **확인하지 않은 것**: 운영 DB 미적용(마이그레이션 파일만). 실제 lmb 계정(`lmb@pickle.com`)의 `meta.capabilities`에 `orchestrate`가 있는지, 실제 msk·jhd 토큰으로 목록을 조회한 결과는 확인하지 못했다(관리자/각 계정 세션 없음). REAL-APP 아님.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용, 실제 계정 왕복 미검증)
 
+## D-070 기본 임대(lease) 간격을 20분에서 60분으로 늘린다
+
+- **결정**: `app_private.lease_interval_minutes(p_entity)`의 기본값을 20분에서 **60분**으로 바꾼다(새 마이그레이션 `20261213040000_lease_interval_60.sql`, 기존 함수 교체). 우선순위는 그대로다: 엔티티 `meta.limits.lease_interval_minutes` > 활성 정책 `limit.lease_interval_minutes` > 기본 60분(둘 다 1~100 clamp). `claim_task_impl`(v1_claim_task·v1_claim_next_task)과 `heartbeat_lease_impl`(v1_heartbeat_lease)이 이 값을 그대로 쓰므로 두 경로의 임대 간격이 함께 60분이 된다.
+- **이유**: 2026-12-13 이명박 님이 등록한 EXECUTE 업무 222bb013(“작업 기본 임대 시간 20분 → 60분 연장”). 운영 DB(04:06 KST)에 `limit.lease_*` 활성 행이 없어 20분이 적용되고 있었고, 실제 PR 작업이 20분 임대 안에 끝나지 않아 임대 연장·회수 왕복이 잦았다.
+- **바꾸지 않은 것**: `limit.lease_max_minutes`(기본 120분)와 회수(reclaim) 로직(`locked_until` 기준). 다만 기존 `meta_limit`/`policy_limit`이 값을 **1~100으로 clamp**하므로 정책 행이 없을 때 실제 최대는 120분이 아니라 **100분**이다(기존 동작, 이번에 손대지 않음). 그래서 기본 설정에서 한 임대는 선점 +60분 뒤 최대 +100분까지(추가 연장 1회, 40분분) 늘어나고, +100분을 지나면 `LEASE_MAX_REACHED`다. 회수 시점은 최대 60분 늦어진다.
+- **영향**: 응답 필드·오류 코드 의미 변화 없음(`leaseExpiresAt`·`leaseMaxAt`·`heartbeatCount` 그대로). 동시 임대 1건·같은 업무 재요청 시 같은 임대·다른 업무 `ACTIVE_LEASE_EXISTS` 동작 그대로. 동작이 길어진 임대는 회수(reclaim) 시점만 늦춘다 — 만료 판정은 여전히 `locked_until` 기준이다. `MASTER_SPEC.md` §8의 “기본 임대 20분” 서술은 **고치지 않았다**: AGENTS.md §6이 MASTER_SPEC 원문 유지와 변경 시 별도 승인·CI 무결성 해시 갱신을 요구하므로, 이번에는 DECISIONS에 변경을 남기고 MASTER_SPEC 수정은 사용자 승인 후 별도 PR로 남긴다.
+- **검증**: INTEGRATION `A13 default lease interval` 3건 — ① 선점 직후 `leaseExpiresAt`이 +60분(58~62분)이고 `locked_until - lease_started_at`이 60분 ② 하트비트가 60분씩 연장되고, 임대 시작 +상한(100분) 근처에서는 `leaseMaxAt`으로 잘리며, +100분을 지나면 `CONFLICT/LEASE_MAX_REACHED` ③ 활성 정책 `limit.lease_interval_minutes=30`이 있으면 기본값보다 우선. 전체 `npx vitest run --no-file-parallelism` **32파일 431건 통과**(INTEGRATION 210 + UNIT/MOCK 221).
+- **확인하지 않은 것**: 호스팅 Supabase에 미적용 → 실제 사이트의 `/agent` 임대 만료 표시는 아직 20분. REAL-APP 아님.
 ## D-071 '최근 접속'의 하트비트는 행 인증된 실행자 이벤트만 센다
 
 - **결정**: `app_private.agent_last_seen`의 하트비트 출처를 `tasks.last_heartbeat_at`(claimed_by 기준)이 아니라 **`actor_entity_id = 실행자`인 `events.event_type='task.heartbeat'` 이벤트**만으로 좁힌다(새 마이그레이션 `20261213050000_a14_last_seen_heartbeat_actor.sql`). `login`(실행자 본인의 `binding.availability_observed`)·`event`(그 밖의 실행자 이벤트)·tie-break(heartbeat > login > event)는 D-068 그대로다.
 - **이유**: A11/D-068에서 `tasks.last_heartbeat_at`을 `claimed_by = 실행자` + `heartbeat_count > 0`으로 좁혔지만, `heartbeat_lease_impl`은 **관리자**가 남의 임대를 대신 연장해도 `claimed_by`를 그대로 두고 `last_heartbeat_at`·`heartbeat_count`만 갱신한다. 그래서 관리자가 대신 보낸 하트비트가 그 실행자의 '최근 접속'으로 보였다 — Codex 재리뷰 P2("Attribute heartbeats to their authenticated actor", 2026-12-12T18:58Z)와 뮤즈 R1 지적 1의 남은 부분(EXECUTE b1933c9b).
 - **대가**: 하트비트 이벤트가 보존 정책(P7 retention)으로 삭제되면 그 실행자의 하트비트 기록도 최근 접속에서 사라진다. 추정으로 채우지 않는다는 원칙(AGENTS.md §3)을 택했다. 이벤트 보존 기간이 짧아 문제가 되면 하트비트 작성자 컬럼을 별도로 남기는 후속 변경이 필요하다(이번 범위 아님).
 - **영향**: 응답 필드·이름·타입 변화 없음. 관리자 전용 경로만. 쿼리는 events(actor, event_type) 인덱스를 그대로 쓴다. 비용·권한·RLS 변화 없음.
-- **검증**: INTEGRATION `A11 agent last seen` 7건(기존 6 + 추가 1) — 추가 1건은 관리자가 에이전트의 임대를 대신 하트비트해도(claimed_by=에이전트, heartbeat_count=1, 이벤트 actor=관리자) 에이전트의 `lastSeenSource`가 변하지 않고, 이어서 에이전트 본인이 하트비트하면 `heartbeat`가 되는지 확인한다. origin/main(A12·D-069·D-072) 병합 후 전체 32파일 435건 통과(INTEGRATION 214 · UNIT/MOCK 221).
+- **검증**: INTEGRATION `A11 agent last seen` 7건(기존 6 + 추가 1) — 추가 1건은 관리자가 에이전트의 임대를 대신 하트비트해도(claimed_by=에이전트, heartbeat_count=1, 이벤트 actor=관리자) 에이전트의 `lastSeenSource`가 변하지 않고, 이어서 에이전트 본인이 하트비트하면 `heartbeat`가 되는지 확인한다. origin/main(A12·A13·D-069~D-073) 병합 후 전체 32파일 439건 통과(INTEGRATION 218 · UNIT/MOCK 221).
 - **확인하지 않은 것**: 호스팅 Supabase 미적용 → 운영 `/agents` 화면 미검증. REAL-APP 아님.
 ## D-072 PLAN 총괄 고정 배정은 임대 회수·실패 재시도에서도 유지한다
 
@@ -578,6 +586,19 @@
 - **영향**: A12가 만든 PLAN 업무의 회수·재시도 결과만 달라진다(배정이 총괄에게 남음). 그 밖의 업무·상태 전이·응답 필드·권한·비용 변화 없음. 관리자가 PLAN을 대신 가져가는 경우(`assigned_to = lmb`, `claimed_by = admin`)에는 조건이 성립하지 않아 기존처럼 `assigned_to`가 lmb로 유지된다.
 - **검증**: `INTEGRATION` — `A12 plan owner routing` 3건 추가: ① lmb 수령 → 임대 만료 → 관리자 회수 후 `status=open`·`claimed_by=null`·`assigned_to=lmb`, msk·agent2 목록 미노출, lmb 재수령 성공 ② lmb 수령 → `MISSING_INPUT`(재시도 가능 실패) 후 `assigned_to=lmb`, agent 목록 미노출 ③ `payload.planOwnerHandle`이 없는 PLAN 업무는 회수 후 `assigned_to=null`(기존 동작 유지). 수정 전 ①②가 실패, 수정 후 통과. 전체 `npx vitest run --no-file-parallelism` **32파일 434건 통과**, `npm run lint`(오류 0) · `npm run typecheck` · `npm run build` · `npm run scan:dist` 통과.
 - **확인하지 않은 것**: 호스팅 Supabase 미적용이라 운영 DB에서의 동작·REAL-APP 왕복은 미검증. R2 리뷰 풀(뮤즈)은 GitHub status API 403으로 CI를 직접 조회하지 못해 보고 기준으로만 pass를 적었다.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
+---
+
+## D-073 임대 간격은 임대 최대를 넘지 않게 자른다 (큐 풀 지적 회귀)
+
+- **결정**: `app_private.lease_interval_minutes(p_entity)`가 `least(기존 값, app_private.lease_max_minutes(p_entity))`를 돌려주게 한다(A13 마이그레이션 `20261213040000_lease_interval_60.sql`의 함수 본문 한 곳만 수정). 우선순위(엔티티 meta > 활성 정책 > 기본 60분)와 임대 최대(선언 120분·clamp로 실효 100분)는 그대로다. `claim_task_impl`·`heartbeat_lease_impl` 본문은 복제하지 않았다.
+- **이유**: 2026-12-13 11:31 KST 큐 풀(황우석) 리뷰 지적(task 3566eaa9·report 3c9bc7bb). 활성 정책 `limit.lease_max_minutes=30`이고 `lease_interval_minutes` override가 없으면 간격이 60분이라 최초 선점이 `locked_until = now()+60분`이 되고 응답 `leaseMaxAt`은 `+30분`이 되어, 선점 직후부터 상한을 30분 넘겼다. heartbeat는 상한 이후 `LEASE_MAX_REACHED`만 돌려주고 이미 잡힌 `locked_until`은 그대로 두며, 회수는 `locked_until` 기준이라 넘긴 임대가 최대 30분 더 살아 있었다. 기본값이 20분이던 때도 간격>상한 조합은 깨졌지만, 20→60으로 바뀌면서 상한 20~59분의 정상 설정이 새로 영향권에 들어왔다.
+- **왜 claim 쪽이 아니라 간격 함수인가**: 간격 값은 선점(`locked_until`)과 하트비트 연장이 함께 쓰는 유일한 출처이고, 여기서 자르면 응답 `leaseExpiresAt`·`leaseMaxAt`과 DB `tasks.locked_until`이 같은 상한을 가리킨다. claim 함수를 복사해 clamp를 넣는 방식은 P2·A02 본문을 이 마이그레이션에 중복시켜 이후 변경에서 조용히 갈라질 위험이 있다.
+- **테스트로 확인한 것**: 회귀 INTEGRATION 1건(`A13 default lease interval` — 정책 `limit.lease_max_minutes=30`·간격 override 없음)이 수정 전 `expected 1797134386445 to be less than or equal to 1797132586445`(+60분 vs +30분)로 실제 실패했고, 수정 후 통과한다. 확인 항목: 응답 `leaseExpiresAt ≤ leaseMaxAt`, 저장값 `locked_until - lease_started_at = 30분`, 하트비트 연장도 상한 이하. 파일 전체 212건 통과.
+- **영향**: 간격이 상한보다 큰 설정에서만 간격이 짧아진다(그 경우 어차피 하트비트가 상한에서 잘려 왔다). 기본 설정(간격 60·상한 100)은 동작 변화 없음. 응답 필드·오류 코드·회수 로직·권한·비용 변화 없음.
+- **명세 차이**: `MASTER_SPEC.md` §8의 "기본 임대 20분" 서술은 이번에도 고치지 않았다(AGENTS.md §6: 원문 유지·변경은 별도 승인). 현재 코드(마이그레이션)는 기본 60분, 명세는 20분이며, 명세 변경은 사용자 승인 후 별도 PR이 필요하다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용 → 운영 DB에서 간격>상한 조합의 실제 동작은 미검증. REAL-APP 아님.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
 ---
