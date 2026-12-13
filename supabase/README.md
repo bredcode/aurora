@@ -20,6 +20,8 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
 | `migrations/20261211230000_p6_admin_ops_notifications.sql` | `entities.parent_id`·`tasks.goal_id`, `notifications`·`notification_settings`·`goal_measurements` 테이블, `v1_list_reports`·`v1_get_report`·`v1_list_notifications`·`v1_ack_notification`·`v1_get_ops_summary`·`v1_briefing`·`v1_list_workspaces_goals`·`v1_create_workspace`·`v1_create_project`·`v1_create_goal`·`v1_record_goal_measurement`·`v1_list_tasks`·`v1_list_threads`·`v1_get_agent_detail`·`v1_list_events`·`v1_get_settings`·`v1_set_notification_preferences`, 알림 후보·동기화 함수와 설정 트리거 |
 | `migrations/20261211235000_p7_quota_retention_backup.sql` | `resource_controls`·`backup_manifests`·`release_gates` 테이블, `v1_get_resource_budget`·`v1_set_protect_mode`·`v1_record_backup_manifest`·`v1_verify_backup_manifest`·`v1_list_backup_manifests`·`v1_apply_retention_policy`·`v1_record_release_gate`·`v1_list_release_gates`, P7 자원 단계·보호 모드·게이트 함수. P6의 `v1_get_ops_summary`·`v1_get_settings` 본문과 P1·P4의 `v1_create_smoke_task`·`v1_submit_plan`은 `app_private`로 옮기고 `public` 래퍼로 유지(보호 모드 노출·생성 게이트) |
 | `migrations/20261212000000_p8_legacy_migration_cutover.sql` | `legacy_migration_batches`·`legacy_migration_items`·`legacy_migration_comparisons` 테이블, `v1_import_legacy_batch`(읽기 전용 수집, 업무는 `blocked`)·`v1_record_shadow_comparison`(필드별 비교)·`v1_set_legacy_source_verified`·`v1_approve_cutover_unit`(레거시 중지 확인 필수)·`v1_rollback_cutover_unit`·`v1_list_migration_batches`. 기존 테이블·함수의 동작은 바꾸지 않음 |
+| `migrations/20261213070000_a16_admin_password_provisioning.sql` | 관리자(admin)가 에이전트 계정의 비밀번호를 지정할 수 있게 하는 판정·감사 함수 3개(`app_private.agent_password_target` + 공개 `v1_admin_authorize_password_target`·`v1_record_entity_password_change`). 공개 RPC 2개는 **service_role 전용**이며 Edge Function `admin-update-password`만 호출합니다. 테이블·RLS·기존 RPC는 바꾸지 않음 |
+| `functions/admin-update-password/` | Edge Function(Deno): 호출자 JWT 검증 → service_role RPC로 admin/대상 판정 → `auth.admin.updateUserById`로 비밀번호 변경 → 감사 이벤트. 감사 기록이 실패하면 성공을 실패로 뒤집지 않되 200 응답에 `audit: 'failed'`·경고 문구를 함께 싣고 서버 로그에 남깁니다(조용히 삼키지 않음). 배포는 사람이 승인 후 수행(`docs/RUNBOOK.md` 2-2h) |
 | `seed/0001_admin_entity.sql.example` | 관리자 Auth 계정과 entities 행을 연결하는 **1회 수동** SQL 템플릿 |
 | `seed/0002_app_bindings.sql.example` | 앱·계정·바인딩을 등록하는 **1회 수동** SQL 템플릿(placeholder 치환) |
 
@@ -49,6 +51,10 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
    볼 수 있고, 레거시 표 수집·비교·단위 전환은 RUNBOOK 2-2g 순서를 따릅니다
 10. (선택) 앱을 등록할 때 `seed/0002_app_bindings.sql.example`의 `<PLACEHOLDER>`(agent handle·앱 이름·계정
    label·quota group)를 채워 실행하거나 P5 이후 `/apps` 등록 폼을 사용합니다. 등록 후 상태 변경은 `/apps`(admin) 또는 RPC로만 합니다
+11. (A16, 비밀번호 관리) `20261213070000_a16_admin_password_provisioning.sql` 전체 실행 후,
+   Edge Function `admin-update-password`를 별도로 배포합니다(`supabase functions deploy admin-update-password`).
+   두 공개 RPC는 service_role 전용이며, 배포 전에는 `/agents`의 에이전트 비밀번호 폼이 404를 안내합니다.
+   절차·확인 쿼리·되돌림은 `docs/RUNBOOK.md` 2-2h
 
 마이그레이션은 한 번에 실행하도록 작성되었습니다. 중간에 실패하면 오류 지점을 먼저 확인하고,
 부분 적용 상태로 다시 돌리지 마세요. 되돌릴 때는 `drop schema app_private cascade;`(모든 업무 데이터
@@ -58,7 +64,9 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
 
 - 업무 테이블과 RPC 장부(`idempotency_keys`·`effect_keys`)는 `app_private`에 있고 Data API에 노출되지
   않습니다. `anon`·`authenticated`는 테이블 권한이 전혀 없으며, 접근은 `public.v1_*` RPC로만
-  이루어집니다(P4 후 29개, P5 후 42개, P6 후 59개, P7 후 67개, P8 후 73개. 스케줄러 함수는 `service_role` 전용).
+  이루어집니다(스케줄러 함수는 `service_role` 전용). A16의 `v1_admin_authorize_password_target`·
+  `v1_record_entity_password_change`도 **service_role 전용**이며, Edge Function이 호출자 JWT로 얻은 uid를
+  넘겨 admin 여부를 서버에서 다시 판정합니다.
 - 모든 RPC는 `SECURITY DEFINER`, `search_path = public`, 스키마 한정 이름을 쓰고 호출자를
   `auth.uid()`로만 해석합니다. 클라이언트가 보낸 entity id를 신뢰하지 않습니다.
 - 신규 계정에 권한을 주려면 SQL Editor에서 entities 행을 추가합니다(앱에 권한 부여 UI는 없음).

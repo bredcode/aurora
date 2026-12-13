@@ -73,14 +73,14 @@ export function ReportsPage() {
         limit,
         offset: page * limit,
       }),
-    { enabled: operator.isAdmin },
+    { enabled: operator.canReadOperations },
   )
 
   const detail = useEnvelope(
     operator.client,
     `report:${selected ?? 'none'}`,
     () => auroraApi.getReport(operator.client!, selected!),
-    { enabled: operator.isAdmin && Boolean(selected) },
+    { enabled: operator.canReadOperations && Boolean(selected) },
   )
 
   // `useEnvelope` keeps the previous answer while the next request runs, so a
@@ -134,7 +134,7 @@ export function ReportsPage() {
           </>
         }
       />
-      <AdminGate operator={operator}>
+      <AdminGate operator={operator} allowAgent>
         <ApiFailure error={list.error ?? detail.error} />
 
         <section className="card" aria-labelledby="report-filter-title">

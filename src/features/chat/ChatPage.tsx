@@ -72,7 +72,7 @@ export function ChatPage() {
     operator.client,
     `chat-threads:${query}:${page}`,
     () => auroraApi.listThreads(operator.client!, query || null, 20, page * 20),
-    { enabled: operator.isAdmin },
+    { enabled: operator.canReadOperations },
   )
 
   const activeThread = useMemo(() => {
@@ -88,8 +88,13 @@ export function ChatPage() {
     operator.client,
     `chat-messages:${activeThread?.id ?? 'none'}`,
     () => auroraApi.listThreadMessages(operator.client!, activeThread!.id, 100),
-    { enabled: operator.isAdmin && Boolean(activeThread) },
+    { enabled: operator.canReadOperations && Boolean(activeThread) },
   )
+
+  // A15 R1: agent 는 대화 목록은 읽지만 본문은 그 대화 관계자만 읽는다. 관계 없는 대화를 열면
+  // 서버가 FORBIDDEN 을 돌려주는데, 이를 오류 배너로 띄우면 화면이 고장 난 것처럼 보인다.
+  // 읽기 전용 역할에게는 “본문 열람 권한 없음” 안내로 보여 준다.
+  const messagesBlocked = messages.error?.code === 'FORBIDDEN'
 
   const run = async (label: string, action: () => Promise<{ ok: boolean; message: string }>) => {
     setBusy(label)
@@ -238,7 +243,7 @@ export function ChatPage() {
         type="button"
         className="btn btn--primary"
         onClick={() => void submitIntake()}
-        disabled={busy !== null || !intake.text.trim()}
+        disabled={!operator.isAdmin || busy !== null || !intake.text.trim()}
       >
         {busy === 'intake' ? '접수 중…' : '요청 보내기'}
       </button>
@@ -260,8 +265,8 @@ export function ChatPage() {
           </>
         }
       />
-      <AdminGate operator={operator}>
-        <ApiFailure error={threads.error ?? messages.error} />
+      <AdminGate operator={operator} allowAgent>
+        <ApiFailure error={threads.error ?? (messagesBlocked ? null : messages.error)} />
         {message ? (
           <div className="notice notice--ok" role="status">
             {message}
@@ -365,6 +370,11 @@ export function ChatPage() {
 
             {!activeThread ? (
               <Empty>목록에서 스레드를 고르면 메시지가 표시됩니다.</Empty>
+            ) : messagesBlocked ? (
+              <Empty>
+                이 대화의 본문은 대화 관계자와 관리자만 볼 수 있습니다. 읽기 전용 역할에서는 목록의 요약만
+                보입니다.
+              </Empty>
             ) : messages.loading && !messages.data ? (
               <Loading label="메시지를 불러오는 중…" />
             ) : messages.data && messages.data.messages.length === 0 ? (
@@ -397,7 +407,13 @@ export function ChatPage() {
               </p>
             ) : null}
 
-            {activeThread ? (
+            {activeThread && !operator.isAdmin ? (
+              <p className="subtle-note">
+                읽기 전용으로 보고 있습니다(AI 실행자 역할). 답장·새 업무 요청은 관리자만 할 수 있습니다.
+              </p>
+            ) : null}
+
+            {activeThread && operator.isAdmin ? (
               <div className="composer composer-bar">
                 <div className="composer-mode" role="group" aria-label="보내기 방식">
                   <button

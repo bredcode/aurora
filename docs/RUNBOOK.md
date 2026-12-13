@@ -376,6 +376,46 @@ P8은 **새 테이블 3개와 새 RPC 6개만 추가**합니다. 기존 함수·
 - 확인되지 않은 출처를 “확인됨”으로 표시, 비교 없이 전환, 레거시 중지 확인 없이 전환.
 - 이미 `active_in_aurora`인 단위를 다시 실행하기(중복 승인은 아무 것도 만들지 않습니다).
 
+## 2-2h. A16 비밀번호 관리 적용과 Edge Function 배포 (승인 후 1회)
+
+파일: `supabase/migrations/20261213070000_a16_admin_password_provisioning.sql`,
+함수: `supabase/functions/admin-update-password/`
+
+A16은 함수 3개(`app_private.agent_password_target` + 공개 RPC 2개)만 추가합니다. 테이블·RLS·기존 RPC·
+`v1_whoami`·`entities.role`은 바뀌지 않습니다. 적용 전에는 `/settings`의 '내 비밀번호 변경'은 그대로
+동작하고(Supabase Auth 기능), `/agents`의 에이전트 비밀번호 폼은 “함수가 배포되지 않았습니다”(404)로
+정직하게 표시합니다 — 조용히 성공한 척하지 않습니다.
+
+1. 사전: P1~P8이 적용된 프로젝트인지 확인합니다(앞 단계 2-2b~2-2g).
+2. **마이그레이션 적용**: SQL Editor에서 파일 전체를 1회 실행합니다(`begin; … commit;`).
+3. **Edge Function 배포**(별도 승인): 이 환경에는 Supabase CLI 로그인·프로젝트 링크가 없으므로
+   명령만 적어 둡니다. service_role 키는 명령·저장소에 쓰지 않습니다(호스팅 함수가 기본 주입).
+   ```bash
+   supabase link --project-ref qhfkxytjtckkhchelwjl
+   supabase functions deploy admin-update-password
+   ```
+   필요한 환경변수(자동 주입): `SUPABASE_URL`, `SUPABASE_ANON_KEY`(없으면 `SUPABASE_PUBLISHABLE_KEY`),
+   `SUPABASE_SERVICE_ROLE_KEY`. 별도 시크릿 등록은 필요 없습니다.
+4. 확인(브라우저 역할로는 실행 권한이 없어야 정상):
+   ```sql
+   select proname, prosecdef, proconfig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and proname in ('v1_admin_authorize_password_target','v1_record_entity_password_change');
+   -- 두 행, prosecdef=true, proconfig에 search_path=""
+   select has_function_privilege('authenticated',
+     'public.v1_admin_authorize_password_target(uuid,uuid)', 'execute');  -- false
+   select has_function_privilege('service_role',
+     'public.v1_admin_authorize_password_target(uuid,uuid)', 'execute');  -- true
+   ```
+   배포 뒤에는 관리자 세션의 `/agents` 상세에서 **테스트 계정**(예: `smoke-agent@aurora.local`)의 비밀번호를
+   지정하고 그 계정으로 로그인해 확인한 뒤, 실제 에이전트 계정은 화면에 나온 새 값으로만 쓰도록 당사자에게
+   전달합니다. 실사용 계정 비밀번호는 이 절차에서 바꾸지 않는 것을 기본으로 합니다.
+5. 되돌림: Edge Function은 Dashboard → Edge Functions에서 삭제하고, SQL은
+   `drop function public.v1_record_entity_password_change(uuid,uuid,text);
+    drop function public.v1_admin_authorize_password_target(uuid,uuid);
+    drop function app_private.agent_password_target(uuid,uuid);`로 제거합니다.
+   비밀번호는 이 경로와 별개로 이미 바뀐 상태이므로, 되돌려도 이전 비밀번호로 돌아가지 않습니다.
+
 ## 2-3. 만료 임대 회수 Cron (승인 후)
 
 `v1_reclaim_expired_leases_scheduler`는 **service_role 전용**이며 end-user JWT가 없는 호출만 받습니다.
