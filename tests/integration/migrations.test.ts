@@ -7500,4 +7500,52 @@ describe('A19 write-response masking', () => {
     expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
     expect(claimed.data.task.payload).toEqual({})
   })
+
+  it('does not replay a stored claim response once the task becomes restricted', async () => {
+    const taskId = await insertTaskA19('재생 전에는 공개였던 일감')
+    const requestId = crypto.randomUUID()
+
+    const first = await call<{ task: { id: string; payload: unknown } }>(
+      'agent',
+      'public.v1_claim_next_task',
+      `'${requestId}'::uuid`,
+    )
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.data.task.id).toBe(taskId)
+
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+
+    const replay = await call('agent', 'public.v1_claim_next_task', `'${requestId}'::uuid`)
+    expect(replay.ok).toBe(false)
+    expect(replay.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(replay)).not.toContain('관리자 전용 제약')
+    expect(JSON.stringify(replay)).not.toContain('관리자 전용 목표')
+  })
+
+  it('refuses a restricted claim even with a request id, before the idempotency record', async () => {
+    const taskId = await insertTaskA19('관리자 전용 일감 (request id)', restrictedPayload)
+    const requestId = crypto.randomUUID()
+
+    const denied = await call('agent', 'public.v1_claim_task', `'${taskId}', '${requestId}'::uuid`)
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+
+    const stored = await query<{ n: number }>(
+      `select count(*)::int as n from app_private.idempotency_keys where actor_entity_id = (select id from app_private.entities where auth_user_id = '${AGENT_UID}')`,
+    )
+    expect(stored[0].n).toBe(0)
+  })
+
+  it('keeps an empty fixed search_path on the redefined write RPCs', async () => {
+    const rows = await query<{ fn: string; config: string[] | null }>(
+      `select p.proname as fn, p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname in ('v1_claim_task', 'v1_claim_next_task')
+        order by p.proname`,
+    )
+    expect(rows.length).toBe(2)
+    for (const row of rows) {
+      expect(row.config ?? []).toContain('search_path=""')
+    }
+  })
 })

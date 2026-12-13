@@ -145,7 +145,7 @@ create or replace function public.v1_claim_task(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_entity app_private.entities;
@@ -281,6 +281,17 @@ begin
     elsif v_idem ->> 'outcome' = 'pending' then
       return app_private.json_response(false,'RETRY_LATER','같은 요청 처리 중입니다.');
     elsif v_idem ->> 'outcome' = 'replay' then
+      -- A19: 저장된 응답을 그대로 돌려주기 전에 그 일감이 지금 restrictedToAdmin 인지 다시 본다.
+      --       (일감을 받은 뒤 관리자가 표식을 붙이면 예전 응답의 payload 가 재생될 수 있다.)
+      if app_private.viewer_is_agent()
+         and app_private.restricted_to_admin(coalesce(
+               (select tk.payload
+                  from app_private.tasks tk
+                 where tk.id = nullif((v_idem -> 'response' -> 'data' -> 'task' ->> 'id'), '')::uuid),
+               '{}'::jsonb)) then
+        return app_private.json_response(false, 'NOT_FOUND', '그 업무를 찾을 수 없습니다.',
+          jsonb_build_object('field', 'p_request_id'));
+      end if;
       return (v_idem -> 'response') || jsonb_build_object('replayed',true);
     end if;
   end if;
