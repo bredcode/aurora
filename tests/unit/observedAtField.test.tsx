@@ -58,15 +58,35 @@ describe('ObservedAtField', () => {
     expect(screen.getByTestId('draft-value').textContent).toBe('2026-12-12T22:41')
   })
 
-  it('reverts text it cannot read to the last valid draft value on blur', async () => {
+  it('keeps unreadable text visible with a warning instead of silently restoring the old value', async () => {
     const user = userEvent.setup()
     render(<Harness initial="2026-12-12T22:41" />)
 
     const input = screen.getByLabelText('확인 시각')
-    await user.type(input, ' 점심쯤')
+    await user.clear(input)
+    await user.type(input, '점심쯤')
     await user.tab()
 
-    expect(input).toHaveValue('2026-12-12 22:41')
-    expect(screen.getByTestId('draft-value').textContent).toBe('2026-12-12T22:41')
+    // 친 글자는 그대로 남고, 경고가 보이며, 초안은 예전 시각을 재사용하지 않는다(전송하지 않음).
+    expect(input).toHaveValue('점심쯤')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('확인 시각 형식이 올바르지 않습니다')
+    expect(screen.getByTestId('draft-value').textContent).toBe('')
+  })
+
+  it('clears the warning when the text is corrected', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+
+    const input = screen.getByLabelText('확인 시각')
+    await user.type(input, '점심쯤')
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    await user.clear(input)
+    await user.type(input, '2026-12-13 09:05')
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(screen.getByTestId('draft-value').textContent).toBe('2026-12-13T09:05')
   })
 })
