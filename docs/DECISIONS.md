@@ -678,18 +678,6 @@
 - **R1 리뷰 반영(PR #48, 큐·뮤즈 P1 2건)**: ① **멱등 재생 우회** — `v1_claim_next_task`가 저장된 응답을 restricted 재판정 없이 돌려줘, 일감을 받은 뒤 관리자가 표식을 붙이면 같은 request_id 재시도에서 예전 payload가 재생됐다. 이제 재생 직전에 현재 payload의 `restricted_to_admin`을 다시 보고 agent면 `NOT_FOUND`로 끝낸다(`v1_claim_task`는 게이트가 idempotency 기록보다 앞이라 이미 막힌다). ② **SECURITY DEFINER search_path** — 재정의한 `public.v1_claim_task`의 `search_path=public`을 `''`로 바꾸고 본문 참조를 스키마 한정으로 확인했다(AGENTS.md §4). 테스트 3건 추가(재생 우회·request_id 있는 restricted 수령 거절·idempotency 기록 없음·두 쓰기 RPC의 `search_path=""` 확인) → A19 8건, 전체 36파일 508건(INTEGRATION 246 · UNIT/MOCK 262).
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
-## D-083 로그아웃은 상단 헤더와 `/settings` 카드의 같은 버튼으로 하고, 실패를 숨기지 않는다
-
-- **결정**: 공용 컴포넌트 `src/components/LogoutButton.tsx` 가 ① `useOperator().signOut()` 을 **한 번** 호출하고 ② `/login` 으로 이동한다. 상단 헤더(`AppShell` 의 `topbar-right`, 데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드가 같은 컴포넌트를 쓴다. 진행 중에는 ref 가드로 중복 호출을 막고 버튼을 비활성(`aria-busy`)으로 둔다. `useOperator` 의 `signOut` 은 `client.auth.signOut()` 이 돌려준 `error` 를 더 이상 삼키지 않고 던진다(공개 시그니처 `() => Promise<void>` 는 그대로) — 버튼이 실패를 `role="alert"` 문구로 보여 주고 세션은 그대로 둔다.
-- **이유**: 2026-12-13 일감 4d003607 — 지금은 `/login` 화면으로 직접 이동해야만 로그아웃할 수 있었고, 로그아웃 실패가 화면에 드러나지 않았다.
-- **영향**: `OperatorState.signOut` 을 직접 부르는 기존 호출부는 없다(`LoginPage`·`AgentPage` 는 `client.auth.signOut` 을 직접 쓴다) → 두 화면 동작 변화 없음. `/settings` 의 '로그인 화면' 링크는 유지한다(세션을 유지한 채 화면만 이동하는 링크라 역할이 다르다). 헤더 버튼은 좁은 폭(≤900px)에서 글자를 숨기고 아이콘만 보이며, 접근성 이름은 버튼의 `aria-label` 이 갖는다.
-- **테스트로 확인한 것**: UNIT `tests/unit/logout.test.tsx` 5건 — ① 헤더 버튼이 `signOut` 1회 후 `/login` 이동 ② 좁은 화면에서도 접근성 이름 유지 ③ 실패 시 안내 문구·세션 유지·미이동 ④ 진행 중 비활성·중복 클릭 1회 ⑤ `/settings` 카드 버튼 + 기존 '로그인 화면' 링크 유지. `tests/unit/adminShell.test.tsx` 2건 추가(데스크톱·휴대폰 헤더 버튼 → `signOut` 1회 + `/login`). 셸 테스트는 `useOperator` 를 모킹해 '셸은 RPC 를 부르지 않는다' 성질을 유지한다. 전체 `npx vitest run --no-file-parallelism` **40파일 521건 통과**. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
-- **확인하지 않은 것**: 실제 Android/iOS 기기의 헤더 폭·safe-area·가상 키보드 렌더는 미검증(jsdom + CSS 규칙으로만 확인). REAL-APP 아님.
-- **번호**: 처음 D-080으로 적었으나 main에 머지된 회의실(D-080)·대화 가독성(D-081)·코딩 풀(D-082)이 앞 번호를 사용해 병합 때 D-083으로 옮겼다.
-- **상태**: UNIT_PASS (실기기 미검증)
-
----
-
 ## D-079 /agent 확인 시각은 텍스트 입력 + ‘지금’ 버튼으로 받고 서버 형식으로 정규화한다
 
 - **결정**: `/agent` 결과 제출과 실패/부분 결과 보고의 ‘확인 시각’ 입력을 `input type="datetime-local"`에서 공용 컴포넌트 `ObservedAtField`(`src/features/agent/ObservedAtField.tsx`)로 바꾼다. 텍스트 입력(`YYYY-MM-DD HH:MM`, `2026/12/13 9:05`, `202612130905` 허용)과 `지금` 버튼을 제공하고, 값은 `normalizeObservedAt`(`src/features/agent/observedAt.ts`)이 `YYYY-MM-DDTHH:MM`으로 정규화해 초안·임시 저장·제출 payload에 넘긴다. 서버 필드명(`observedAt`)·형식(문자열/null)·RPC 계약은 바꾸지 않는다.
@@ -699,6 +687,68 @@
 - **번호**: D-074·D-075·D-076은 main에 머지된 A12·A15·A16이 사용해 D-079로 옮겼다(P70 A17 브랜치가 처음 적은 D-076과 번호가 겹쳐 main 병합 때 정정).
 - **확인하지 않은 것**: 실제 Android/iOS 기기 가상 키보드·터치 조작은 미검증(jsdom 컴포넌트 테스트와 CSS의 모바일 `min-height: 44px` 규칙으로만 확인). REAL-APP 아님.
 - **상태**: UNIT_PASS (실기기 미검증)
+
+---
+
+## D-080 회의실은 기존 조회 RPC에서 확인한 업무를 좌석별로 표시한다
+
+- **이유** — 관리자에게 각 에이전트가 가져간 업무, 배정을 받고 기다리는 업무, 최근 활동의 근거를 한 화면에서 제공한다.
+- **계약** — `/meeting-room`은 관리자 화면이다. A11·A14의 `public.v1_list_agents(100)`에서 인력과 최근 활동 기록을 읽고, A15의 `public.v1_list_tasks`에서 `claimed`와 `open`을 상태별로 100건씩 읽는다. 비공개 스키마의 테이블이나 A16 계정 관리 기능을 직접 호출하는 경로는 추가하지 않는다.
+- **판정** — 선점 상태는 `claimedBy`, 준비 상태의 배정은 `assignedTo`로 에이전트 ID에 연결한다. 조회 시각(기기 시계)에 이미 만료됐거나 만료 시각을 모르는 임대는 따로 표시한다. 시간은 KST다. 같은 업무가 두 번 관측되면 최신 `updatedAt`을 사용한다. 업무 조회는 여러 RPC이므로 호출 사이에 상태가 바뀔 수 있다.
+- **영향** — 운영 DB 변경 없이 기존 관리자 권한으로 조회한다. 최초 진입과 새로고침 때 읽으며, 사용자가 ‘1분마다 갱신’을 켜면 보이는 탭에서만 재조회한다. 연결이 실패하면 서버 오류와 재시도 동작을 제공한다.
+- **검증** — UNIT/MOCK에서 동명이인·임대 만료·미확인·중복·페이지네이션·오류·권한·좌석 전환·자동 갱신을 검증한다. 브라우저 스모크에는 회의실 딥링크·새로고침·휴대폰 메뉴를 추가했다.
+- **승인 상태** — 2026-12-13 사용자 요청으로 구현. 운영 반영은 PR 검토 후 승인 대상이다.
+
+---
+
+### D-080 후속 — 좌석에 등록 앱 아이콘을 표시한다
+
+사용자 요청에 따라 좌석과 선택 상세에 같은 앱 아이콘을 표시한다. 관리자용 `public.v1_list_bindings`의 `agentId`와 `appName`으로 인력에 연결한다. 서버 순서에서 인식한 첫 앱을 대표로 쓰고, 상세에는 인식한 앱 이름을 중복 없이 표시한다. 사용자가 비활성화한 바인딩과 종료·비활성 생애주기는 제외한다. 등록이 없거나 조회할 수 없으면 이름 아바타로 업무 현황을 계속 표시한다.
+
+스토어 등록 아이콘은 `public/app-icons/`에 100×100 JPEG로 보관한다. [피클](https://apps.apple.com/kr/app/id6795790129) · [키링](https://apps.apple.com/kr/app/id6829167734) · [부이](https://apps.apple.com/kr/app/id6800661620) · [뮤즈](https://apps.apple.com/kr/app/id6760173601) · [큐](https://apps.apple.com/kr/app/id6808613358)
+
+검증은 바인딩 목록 RPC를 읽는 PGlite INTEGRATION과 좌석·상세 이미지를 확인하는 UNIT/MOCK으로 수행한다. 운영 반영은 사용자 PR 검토 대상이다.
+
+## D-081 대화 읽기와 폼 조작을 좁은 화면에서도 구분한다
+
+- **이유** — 긴 제목 옆의 ‘목록으로’가 320px에서 세 줄로 갈라지고, 휴대폰의 답장 폼이 메시지를 가렸다. 인력 상세와 설정에서는 비밀번호 확인 입력란과 저장 버튼이 맞닿았다.
+- **결정** — 공통 화면의 한글은 어절 단위로 줄을 바꾸고 한 줄보다 긴 URL·식별자는 영역 안에서 나눈다. 대화의 목록 복귀와 업무 상태는 제목 위에 둔다. 연결 업무 제목이 대화 제목과 다르면 전문을 별도로 표시한다. 휴대폰의 답장 폼은 접어서 읽고 펼쳐서 쓰며, 초안은 스레드에 귀속된다.
+- **영향** — 폼의 필드 사이에는 16px, 공통 버튼 그룹에는 12px를 둔다. 두 테마에서 주 동작은 단색 버튼으로 표시한다. 인력 상세의 비밀번호 폼과 관련 화면 이동은 별도 영역으로 두며, 승인·일정·계획 작성도 공통 간격을 사용한다. 데이터 조회·변경 계약은 기존과 같다.
+- **검증 및 승인** — 브라우저 스모크에서 모의 관리자 계정으로 대화의 실제 텍스트 줄 수, 긴 URL의 너비, 입력란·버튼 간 거리와 터치 높이를 측정한다. 초안 접기·복원은 UNIT/MOCK으로 검사한다. 사용자 요청으로 구현했으며 운영 반영은 PR 검토 후 결정한다.
+
+## D-082 머스크·뮤즈 코딩 로드밸런싱과 자기 PR 리뷰 금지(교차검증)
+
+- **결정**: (1) **코딩 역량을 뮤즈에게도 준다.** `entities.meta.capabilities`에서 `js`(잡스)·`kn`(코난)에 `develop`·`code_change`·`pr_create`·`bug_fix`를 더하고, `msk`(머스크)에 `code_review_muse`를 더한다. 같은 값을 각자의 바인딩 `meta.capabilities`에도 맞춘다. 부이(`jhd`·`jjh`)·큐·키링의 역량은 건드리지 않으므로 코딩·뮤즈 리뷰를 가져갈 수 없다. (2) **판정은 한 곳, `app_private.claim_task_eligible`.** 리뷰 역량(`code_review_muse`·`code_review_cue`)을 요구하는 일감은 **리뷰 대상 코드를 쓴 실행자 본인**이 수령할 수 없다(`false`). 작성자는 ① 선행(`depends_on`) 중 코딩 역량 일감 전부의 `claimed_by`/`assigned_to` ② 없으면 `payload.fixTaskId`·`codingTaskId`·`targetTaskId`가 가리키는 코딩 일감 ③ 없으면 부모 일감이 코딩 일감일 때 그 실행자 ④ 없으면 같은 `payload.prNumber`의 가장 최근 코딩 일감 실행자 순으로 찾는다. 관리자(`role='admin'`)는 사람의 최종 판단이라 예외다(기존 규칙과 같다). (3) 새 헬퍼 5개(`coding_capabilities`·`review_capabilities`·`is_coding_task`·`is_cross_review_task`·`review_coding_authors`)와 `payload->>'prNumber'` 인덱스를 같은 마이그레이션에 둔다. 테이블 구조·RLS·공개 RPC 표면은 바꾸지 않는다.
+- **이유**: 2026-12-13 사용자 지시 — "뮤즈들도 코딩하게하자 두개 로드밸런싱걸어서 … 머스크 a 뮤즈 b 뮤즈 c 면 b 가 코딩시 a c 가 리뷰할 수 있게 c 가 코딩시 a b 그리고 a 가 코딩시 b c 가 리뷰하게 교차검증되게 해줘. 그리고 정준하 정형돈 부이야". 코딩 일감을 `assigned_to=msk`로 고정하면 머스크가 병목이 되고, 리뷰 작성자를 막지 않으면 자기 코드를 자기가 통과시키는 자기검증이 된다.
+- **기존 계약과의 경계**: P4의 VERIFY 자기검증 금지는 **제출 시점** 판정(`SELF_VERIFICATION_NOT_INDEPENDENT`)을 그대로 둔다. 이 결정은 PR 리뷰 풀 일감(`code_review_*`)만 **수령 단계**에서 막는다 — 기존에 통과하던 P4 시나리오(자기가 VERIFY를 수령하고 제출에서 거절)의 동작을 바꾸지 않는다. 리뷰 역량을 요구하는 VERIFY 일감은 `verification_target_task_id`의 실행자도 막는다.
+- **영향**: `v1_claim_task`·`v1_claim_next_task`는 `claim_task_eligible`을 그대로 부르므로 본문 변경 없이 같은 판정을 쓴다(A02/A06/A19 본문 유지). 일감 목록(`v1_list_agent_tasks`)은 모양을 바꾸지 않았으므로, 자기가 쓴 PR의 리뷰 일감이 목록에 보일 수 있지만 수령은 거절된다(AGENTS.md §4 — 화면 숨김은 권한이 아니다). 도우미 스크립트(`work/aurora-seed/pr_review_release.py`·`pr_conflict_watch.py`)는 코딩·수정 일감을 `assigned_to=null`로 열어 풀이 나눠 잡게 한다.
+- **검증**: `INTEGRATION` — `tests/integration/migrations.test.ts` `A21 coding pool and cross review` 12건: ① 코딩 풀 일감이 msk·muse에게 `true`, 부이 역량 보유자에게 `false`, 관리자 `true` ② msk가 쓴 코드의 리뷰: msk `false`, 다른 코더 `true` ③ 뮤즈가 쓴 코드의 리뷰: 뮤즈 `false`, msk `true` ④ 자동 해제로 `depends_on`이 비워진 뒤 부모 코딩 일감으로 판정 ⑤ `payload.fixTaskId` 판정 ⑥ 같은 PR의 가장 최근 코딩 일감 판정 ⑦ 코딩 링크 없는 리뷰는 모두 수령 가능 ⑧ 리뷰 역량 VERIFY는 대상 실행자를 거절 ⑨ 리뷰 역량 없는 일반 VERIFY는 예전처럼 수령 가능 ⑩ `v1_claim_task`가 작성자에게 `FORBIDDEN`(`TASK_NOT_ELIGIBLE`)이고 일감은 `open` 유지, 다른 코더는 수령 성공 ⑪ `v1_claim_next_task`가 작성자에게는 건너뛰고 다른 코더에게 준다 ⑫ 코딩 일감이 pick-next로 뮤즈에게 간다. 전체 `npx vitest run --no-file-parallelism` **39파일 534건 통과**(INTEGRATION 258 · UNIT/MOCK 276). `npm run lint` 0오류(기존 경고 2) · `npm run typecheck` · `npm run build` · `npm run scan:dist`(7파일 비밀값 없음) 통과.
+- **확인하지 않은 것**: ① 이 커밋 시점의 CI 실행 기록(PR의 Actions가 원본) ② 뮤즈 계정이 GitHub `bredcode/aurora`에 실제 푸시·PR 생성할 수 있는지는 각 에이전트 환경의 `gh`/git 인증에 달려 있어 이 저장소에서 확인하지 못했다 ③ 실제 운영 에이전트의 수령 왕복(REAL-APP)은 미검증.
+- **상태**: INTEGRATION_PASS · UNIT_PASS
+
+## D-083 restrictedToAdmin 마스킹의 재생·claim 경쟁 잔여 우회를 막는다 (A19 후속)
+
+- **결정**: 새 마이그레이션 `20261213120000_a22_restricted_replay_guard.sql`에서 ① 멱등 재생(idempotency replay) 응답을 돌려주는 유일한 지점인 `app_private.idempotency_begin`이 **현재 시점의 제한 상태를 다시 판정**해, agent 호출자이고 그 일감이 지금 `restrictedToAdmin`이면 응답의 `data.task.payload`·`data.tasks[].payload`만 `null`로 바꾼다(새 헬퍼 `app_private.mask_replayed_task_payload`·`mask_replay_task_json`). 응답의 다른 필드와 `ok/code/data` 구조는 그대로이고, 임대·실패·제출 상태 전이를 다시 실행하지 않아 멱등성도 유지된다. ② `app_private.claim_task_impl`이 `for update`로 최신 행을 잠근 **직후** 제한 여부를 다시 보고, 비관리자면 A19의 `v1_claim_task` 입구 검사와 같은 기준·존재 숨김(`NOT_FOUND`)으로 거절한다. A19의 선행 검사는 그대로 둔다.
+- **이유**: 2026-12-13 일감 6dae8332(A19 후속). A19는 쓰기 응답을 만들 때 `task_json`/`task_brief_json`에서 가렸지만, ① 재생 분기는 저장된 응답을 그대로 돌려주고(v1_claim_next_task만 R1에서 재판정을 넣었음) ② claim은 표식을 잠금 없이 먼저 읽고 잠금 뒤에는 적격성만 다시 봤다. 두 경로 모두 실제로 재현했다(A22 마이그레이션을 제외한 PGlite INTEGRATION): 표식이 없는 일감을 heartbeat(request_id)로 응답받은 뒤 관리자가 표식을 붙이면 같은 request_id 재생이 `constraints:['사전 민감 제약']` payload를 다시 돌려줬고(같은 시점 새 heartbeat 응답은 `null`), `claim_task_impl`을 직접 부르면 restricted open 일감이 `ok:true`로 수령됐다(상태 `claimed`).
+- **왜 idempotency_begin 한 곳인가**: 쓰기 RPC마다 재생 분기를 복제하면 목록이 늘 때마다 빠뜨릴 수 있다. 저장 응답을 돌려주는 지점이 하나이므로 A19가 직렬화 두 곳에서 가린 것과 같은 방식으로 여기서 한 번에 적용한다. 재생 응답의 `data.task.id`는 남겨 두어 `v1_claim_next_task`의 기존 재판정(존재 숨김 `NOT_FOUND`)이 그대로 동작한다.
+- **왜 claim_task_impl 인가**: `v1_claim_task`(직접 수령)와 `v1_claim_next_task`(후보 선택)가 모두 이 함수로 수렴하고, 후보 조회~잠금 사이 경쟁도 여기서 닫힌다. 잠금 뒤 최신 행을 보므로 잠금 없이 읽는 선행 검사와 달리 경쟁이 남지 않는다.
+- **테스트로 확인한 것**: INTEGRATION 7건 신규(`A22 restricted replay guard`) — ① 표식이 붙은 뒤 heartbeat 재생은 payload `null`·`replayed:true`이고 `heartbeatCount`·`leaseExpiresAt` 등 다른 필드는 그대로, DB의 하트비트 횟수도 늘지 않음(상태 전이 미실행) ② 실패 보고 재생도 payload `null`이고 `fromStatus`·`toStatus`·`attemptCount` 유지 ③ 제출 오류 응답(`ALREADY_SUBMITTED`, task brief 포함)의 재생도 agent에게 payload `null` ④ admin 재생은 restricted payload 그대로 ⑤ 잠금 경로(`claim_task_impl` 직접 호출)는 표식이 있으면 agent에게 `NOT_FOUND`·일감 open 유지, admin은 수령 ⑥ 비-restricted 재생 응답은 `data` 전체가 이전과 동일 ⑦ 재정의 함수들의 `search_path=""` 유지. 전체 `npx vitest run --no-file-parallelism` **39파일 541건 통과**(A21 병합 후 · INTEGRATION 265 · UNIT/MOCK 276).
+- **번호**: A20·D-080은 열린 PR #51(로그아웃), A21·D-082는 PR #52(코딩 풀 교차검증, 병합됨)가 사용해 이 후속은 **A22·D-083**으로 적는다. 마이그레이션 타임스탬프도 PR #52의 `20261213110000` 뒤인 `20261213120000`이다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(파일만 올림) → 운영 DB의 실제 재생 응답은 미검증. REAL-APP 아님. 경쟁 시나리오는 동시 트랜잭션 두 개를 실제로 겹쳐 돌린 것이 아니라, 잠금 이후 재검사 경로를 직접 호출해 확인했다.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
+## D-084 로그아웃은 상단 헤더와 `/settings` 카드의 같은 버튼으로 하고, 실패를 숨기지 않는다
+
+- **결정**: 공용 컴포넌트 `src/components/LogoutButton.tsx` 가 ① `useOperator().signOut()` 을 **한 번** 호출하고 ② `/login` 으로 이동한다. 상단 헤더(`AppShell` 의 `topbar-right`, 데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드가 같은 컴포넌트를 쓴다. 진행 중에는 모듈 수준 가드로 화면 전체에서 한 번만 실행하고 버튼을 비활성(`aria-busy`)으로 둔다. `useOperator` 의 `signOut` 은 `client.auth.signOut()` 이 돌려준 `error` 를 더 이상 삼키지 않고 던진다(공개 시그니처 `() => Promise<void>` 는 그대로) — 버튼이 실패를 `role="alert"` 문구로 보여 주고 세션은 그대로 둔다.
+- **이유**: 2026-12-13 일감 4d003607 — 지금은 `/login` 화면으로 직접 이동해야만 로그아웃할 수 있었고, 로그아웃 실패가 화면에 드러나지 않았다.
+- **영향**: `OperatorState.signOut` 을 직접 부르는 기존 호출부는 없다(`LoginPage`·`AgentPage` 는 `client.auth.signOut` 을 직접 쓴다) → 두 화면 동작 변화 없음. `/settings` 의 '로그인 화면' 링크는 유지한다(세션을 유지한 채 화면만 이동하는 링크라 역할이 다르다). 헤더 버튼은 좁은 폭(≤900px)에서 글자를 숨기고 아이콘만 보이며, 접근성 이름은 버튼의 `aria-label` 이 갖는다.
+- **테스트로 확인한 것**: UNIT `tests/unit/logout.test.tsx` 5건 — ① 헤더 버튼이 `signOut` 1회 후 `/login` 이동 ② 좁은 화면에서도 접근성 이름 유지 ③ 실패 시 안내 문구·세션 유지·미이동 ④ 진행 중 비활성·중복 클릭 1회 ⑤ `/settings` 카드 버튼 + 기존 '로그인 화면' 링크 유지. `tests/unit/adminShell.test.tsx` 2건 추가(데스크톱·휴대폰 헤더 버튼 → `signOut` 1회 + `/login`). 셸 테스트는 `useOperator` 를 모킹해 '셸은 RPC 를 부르지 않는다' 성질을 유지한다. 전체 `npx vitest run --no-file-parallelism` **40파일 521건 통과**. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
+- **R1 리뷰 반영(PR #51, 큐 P2 2건)**: ① **로그아웃 성공 시 로컬 초안 정리** — 결과 초안은 `localStorage`의 `aurora:draft:{userId}:{taskId}`에 계정별로 남고, 기존 LoginPage·AgentPage는 로그아웃 뒤 `clearDraftsForUser`를 불렀지만 새 공용 버튼은 부르지 않아 공유 브라우저에 미제출 초안이 남을 수 있었다. 이제 `signOut()` 전에 계정 id를 확보해 두었다가 **성공한 뒤** `clearDraftsForUser(userId)`를 부르고, 실패하면 세션과 초안을 그대로 둔다. ② **교차 버튼 중복 호출** — `/settings`에는 헤더 버튼과 카드 버튼이 함께 렌더되는데 중복 방지 ref가 인스턴스별이라 한쪽 처리 중 다른 쪽이 별도 `signOut`을 시작할 수 있었다. 실행 중 표시를 모듈 수준(`signingOut`)으로 옮겨 화면 전체에서 한 번만 실행한다. 회귀 테스트 3건 추가(`tests/unit/logout.test.tsx`) — 성공 시 그 계정 초안만 삭제·다른 계정 초안 유지, 실패 시 초안 유지, 두 버튼을 연속 클릭해도 `signOut` 1회. (`470a0c0`) ③ **320px 헤더 한 줄 유지** — A21·P6 회의실 병합 뒤 헤더에 로그아웃 버튼이 더해지면서 320×568에서 헤더가 두 줄(45px→101px)로 접혔고, 그러면 고정 작성창이 열릴 때 요약 토글이 헤더에 가려 실제 Chromium 스모크(`opening a docked editor must bring it into view`)가 실패했다. 좁은 화면에서 헤더를 `flex-wrap: nowrap`으로 두고 제목은 말줄임, 상태 배지는 최대 84px로 줄여 한 줄을 유지한다(스모크 9해상도·5라우트 재통과). (`9a63ca2` 뒤 CSS 수정 커밋)
+- **R2 리뷰 반영(PR #51, 뮤즈 P2 1건)**: **세션 로딩 전 클릭 시 초안 잔류** — `useOperator`의 `session`은 초기값 `null`이고 `getSession()`이 비동기로 채우므로, 마운트 직후(또는 세션이 비어 보이는 순간) 로그아웃을 누르면 계정 id가 `null`로 캡처돼 익명 접두사만 지워지고 실제 계정의 `aurora:draft:{userId}:*` 초안이 남을 수 있었다(큐 P2-1의 잔여 경로). 이제 `signOut()` 전에 `session`이 없으면 `client.auth.getSession()`으로 저장된 세션의 계정 id를 한 번 더 확인해 성공 후 그 계정의 초안을 지운다. 회귀 테스트 1건 추가(`logout.test.tsx`) — 첫 `getSession`은 세션 없음, 버튼의 확인 호출은 `user-1`을 돌려주는 경합에서 초안이 지워지고 `signOut`은 1회. 그 밖의 비차단 관찰(두 번째 버튼의 비활성 표시 없음)은 동작 결함이 아니라 클릭이 모듈 가드로 무시되므로 그대로 두었다. 문서 표기(이전 544건·'ref 가드')는 현재 상태(모듈 가드)로 정정했다.
+- **확인하지 않은 것**: 실제 Android/iOS 기기의 헤더 폭·safe-area·가상 키보드 렌더는 미검증(jsdom + CSS 규칙으로만 확인). REAL-APP 아님.
+- **번호**: D-080~D-082는 main에 머지된 A20(회의실)·회의실 앱 아이콘·A21이 사용해, 이 A20(로그아웃) 결정은 **D-084**로 옮긴다(PR #54의 A22가 D-083).
+- **상태**: UNIT_PASS (실기기 미검증)
+
 
 ---
 
