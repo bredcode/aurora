@@ -2097,6 +2097,32 @@ fieldset.form {
 
   .topbar {
     padding: var(--safe-top) calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
+    /* A20 R1: 헤더에 로그아웃 버튼이 더해져도 320px에서 한 줄을 유지한다. 두 줄로 접히면
+       고정 작성창이 열릴 때 그 위 여백이 줄어 작성창 머리(요약 토글)가 헤더에 가린다. */
+    flex-wrap: nowrap;
+    gap: var(--space-2);
+  }
+
+  .topbar-titles {
+    flex: 1 1 auto;
+  }
+
+  .topbar-kicker,
+  .topbar-page {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar-right {
+    flex: 0 0 auto;
+  }
+
+  .topbar .badge {
+    max-width: 84px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .brand--compact, .topbar-bell, .queue-link, .guide-toggle {
