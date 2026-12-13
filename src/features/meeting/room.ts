@@ -1,4 +1,4 @@
-import { auroraApi, type AdminTaskItem, type AgentSummary, type ApiEnvelope, type RpcClient } from '../../lib/auroraApi'
+import { auroraApi, type AdminTaskItem, type AgentSummary, type ApiEnvelope, type BindingSummary, type RpcClient } from '../../lib/auroraApi'
 import { appsByAgent, type RoomApp } from './appIcons'
 
 export type RoomTask = Pick<AdminTaskItem, 'id' | 'title' | 'objective' | 'kind' | 'status' | 'claimedBy' | 'assignedTo' | 'lockedUntil' | 'updatedAt'>
@@ -13,7 +13,11 @@ interface RoomSnapshot {
   seats: Seat[]
   readAt: number
   partial: boolean
+  /** 바인딩을 끝까지 읽지 못했으면(구 배포·조회 실패·도중 변경) 앱 아이콘이 빠질 수 있다. */
+  appsTruncated: boolean
 }
+
+const BINDING_LIMIT = 100
 
 const order: Record<Activity, number> = { '선점 중': 0, '임대 만료': 1, '임대 미확인': 2, '배정 대기': 3 }
 
@@ -61,10 +65,39 @@ async function readQueue(client: RpcClient, status: 'claimed' | 'open'): Promise
   }
 }
 
+// Page through every binding (A24) so seats past the first 100 keep their app
+// icons. Bound pagination to the size of the first read, like readQueue. On a
+// deployment without p_offset/total, fall back to one legacy read and flag a
+// full page as possibly truncated instead of dropping icons silently.
+async function readBindings(client: RpcClient): Promise<{ bindings: BindingSummary[]; truncated: boolean }> {
+  const bindings = new Map<string, BindingSummary>()
+  let initialTotal: number | undefined
+  let offset = 0
+  for (;;) {
+    const page = await auroraApi.listBindings(client, { limit: BINDING_LIMIT, offset })
+    if (!page.ok || !page.data) {
+      if (offset > 0) return { bindings: [...bindings.values()], truncated: true }
+      const legacy = await auroraApi.listBindings(client, { limit: BINDING_LIMIT })
+      if (!legacy.ok || !legacy.data) return { bindings: [], truncated: true }
+      return { bindings: legacy.data.bindings, truncated: legacy.data.bindings.length >= BINDING_LIMIT }
+    }
+    const { total, nextOffset } = page.data
+    if (typeof total !== 'number') {
+      return { bindings: page.data.bindings, truncated: page.data.bindings.length >= BINDING_LIMIT }
+    }
+    initialTotal ??= total
+    for (const binding of page.data.bindings) bindings.set(binding.id, binding)
+    if (typeof nextOffset !== 'number' || !Number.isSafeInteger(nextOffset) || nextOffset <= offset || nextOffset >= initialTotal) {
+      return { bindings: [...bindings.values()], truncated: total !== initialTotal || bindings.size !== total || nextOffset !== null }
+    }
+    offset = nextOffset
+  }
+}
+
 export async function readRoom(client: RpcClient): Promise<ApiEnvelope<RoomSnapshot>> {
   const [roster, claims, assignments, bindings] = await Promise.all([
     auroraApi.listAgents(client, 100), readQueue(client, 'claimed'), readQueue(client, 'open'),
-    auroraApi.listBindings(client, { limit: 100 }),
+    readBindings(client),
   ])
   if (!roster.ok || !roster.data) return { ...roster, data: null }
   if (!claims.ok || !claims.data) return { ...claims, data: null }
@@ -74,9 +107,10 @@ export async function readRoom(client: RpcClient): Promise<ApiEnvelope<RoomSnaps
     ...roster,
     data: {
       seats: seatAgents(roster.data.agents, [...claims.data.tasks, ...assignments.data.tasks], readAt,
-        appsByAgent(bindings.ok ? bindings.data?.bindings ?? [] : [])),
+        appsByAgent(bindings.bindings)),
       readAt,
       partial: claims.data.partial || assignments.data.partial,
+      appsTruncated: bindings.truncated,
     },
   }
 }

@@ -59,8 +59,50 @@ describe('meeting room read contract', () => {
     expect(answer.data?.seats[0].tasks).toHaveLength(101)
     expect(answer.data?.seats[0].apps).toEqual(['pickle'])
     expect(answer.data?.partial).toBe(false)
+    expect(answer.data?.appsTruncated).toBe(false)
     expect(rpc).toHaveBeenCalledTimes(5)
-    expect(rpc).toHaveBeenCalledWith('v1_list_bindings', { p_limit: 100, p_lifecycle: null, p_availability: null })
+    expect(rpc).toHaveBeenCalledWith('v1_list_bindings', { p_limit: 100, p_lifecycle: null, p_availability: null, p_offset: 0 })
+  })
+
+  it('flags a full 100-binding page as possibly truncated instead of dropping icons silently', async () => {
+    const bindings = Array.from({ length: 100 }, (_, i) => ({ agentId: i === 99 ? 'a' : 'b', appName: `앱${i}`, lifecycle: 'active' }))
+    const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
+      if (name === 'v1_list_agents') return ok({ agents: roster })
+      if (name === 'v1_list_bindings') return ok({ bindings, count: bindings.length })
+      expect(args.p_limit).toBe(100)
+      return ok({ tasks: [], total: 0, nextOffset: null })
+    })
+    const answer = await readRoom({ rpc } as unknown as RpcClient)
+    expect(answer.data?.appsTruncated).toBe(true)
+    expect(answer.data?.seats.find(seat => seat.agent.id === 'a')?.apps).toEqual([])
+  })
+
+  it('does not flag truncation for a page under the binding limit', async () => {
+    const bindings = Array.from({ length: 99 }, (_, i) => ({ agentId: 'a', appName: `앱${i}`, lifecycle: 'active' }))
+    const rpc = vi.fn(async (name: string) => {
+      if (name === 'v1_list_agents') return ok({ agents: roster })
+      if (name === 'v1_list_bindings') return ok({ bindings, count: bindings.length })
+      return ok({ tasks: [], total: 0, nextOffset: null })
+    })
+    const answer = await readRoom({ rpc } as unknown as RpcClient)
+    expect(answer.data?.appsTruncated).toBe(false)
+  })
+
+  it('pages past the first 100 bindings so later seats keep their app icons (A24)', async () => {
+    const first = Array.from({ length: 100 }, (_, i) => ({ id: `b${i}`, agentId: 'b', appName: `앱${i}`, lifecycle: 'active' }))
+    const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
+      if (name === 'v1_list_agents') return ok({ agents: roster })
+      if (name === 'v1_list_bindings') {
+        return args.p_offset === 0
+          ? ok({ bindings: first, count: 100, total: 101, nextOffset: 100 })
+          : ok({ bindings: [{ id: 'b100', agentId: 'a', appName: '피클', lifecycle: 'active' }], count: 1, total: 101, nextOffset: null })
+      }
+      return ok({ tasks: [], total: 0, nextOffset: null })
+    })
+    const answer = await readRoom({ rpc } as unknown as RpcClient)
+    expect(answer.data?.appsTruncated).toBe(false)
+    expect(answer.data?.seats.find(seat => seat.agent.id === 'a')?.apps).toEqual(['pickle'])
+    expect(rpc).toHaveBeenCalledWith('v1_list_bindings', { p_limit: 100, p_lifecycle: null, p_availability: null, p_offset: 100 })
   })
 
   it('keeps the room usable when the optional app binding read fails', async () => {
@@ -70,6 +112,7 @@ describe('meeting room read contract', () => {
     })
     const answer = await readRoom({ rpc } as unknown as RpcClient)
     expect(answer.ok).toBe(true)
+    expect(answer.data?.appsTruncated).toBe(true)
     expect(answer.data?.seats.map(seat => seat.apps)).toEqual([[], []])
   })
 

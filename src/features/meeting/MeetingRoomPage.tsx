@@ -147,9 +147,10 @@ function RoomBoard({ client }: { client: SupabaseClient }) {
       {!room.error && !room.data && <Loading label="좌석과 담당 업무를 불러오는 중…" />}
       {!room.error && room.data && (selected ? (
         <>
-          {(room.data.partial || seats.length === 100) && (
+          {(room.data.partial || room.data.appsTruncated || seats.length === 100) && (
             <p className="notice notice--warn">
               {room.data.partial && '조회 도중 대기열이 바뀌었습니다. 최신 목록을 다시 불러올 수 있습니다. '}
+              {room.data.appsTruncated && '앱 연결 목록을 끝까지 읽지 못해 일부 좌석의 아이콘이 빠질 수 있습니다. '}
               {seats.length === 100 && '인력 목록은 최대 100명까지 표시합니다.'}
             </p>
           )}
