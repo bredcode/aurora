@@ -19,6 +19,7 @@ const ADMIN_UID = '11111111-1111-4111-8111-111111111111'
 const AGENT_UID = '22222222-2222-4222-8222-222222222222'
 const AGENT2_UID = '33333333-3333-4333-8333-333333333333'
 const VIEWER_UID = '44444444-4444-4444-8444-444444444444'
+const LMB_UID = '66666666-6666-4666-8666-666666666666'
 const UNLINKED_UID = '55555555-5555-4555-8555-555555555555'
 
 let db: PGlite
@@ -116,13 +117,20 @@ beforeEach(async () => {
       ('${AGENT_UID}', 'agent@example.test'),
       ('${AGENT2_UID}', 'agent2@example.test'),
       ('${VIEWER_UID}', 'viewer@example.test'),
-      ('${UNLINKED_UID}', 'unlinked@example.test');
+      ('${UNLINKED_UID}', 'unlinked@example.test'),
+      ('${LMB_UID}', 'lmb@example.test');
 
     insert into app_private.entities (auth_user_id, role, kind, name, handle) values
       ('${ADMIN_UID}', 'admin', 'human', 'Admin', 'admin'),
       ('${AGENT_UID}', 'agent', 'agent', 'Agent One', 'agent1'),
       ('${AGENT2_UID}', 'agent', 'agent', 'Agent Two', 'agent2'),
-      ('${VIEWER_UID}', 'viewer', 'human', 'Viewer', 'viewer');
+      ('${VIEWER_UID}', 'viewer', 'human', 'Viewer', 'viewer'),
+      -- 기획(PLAN) 담당 총괄. A12 부터 PLAN 업무는 이 에이전트에게만 배정된다.
+      ('${LMB_UID}', 'agent', 'agent', '이명박', 'lmb');
+
+    update app_private.entities
+       set meta = '{"capabilities":["orchestrate"]}'::jsonb
+     where auth_user_id = '${LMB_UID}';
 
     insert into app_private.resource_controls (id) values (true) on conflict (id) do nothing;
   `)
@@ -481,7 +489,7 @@ const REQ_2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const REQ_3 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const REQ_4 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
-type Actor = 'admin' | 'agent' | 'agent2' | 'viewer' | 'anon' | 'unlinked' | 'scheduler'
+type Actor = 'admin' | 'agent' | 'agent2' | 'lmb' | 'viewer' | 'anon' | 'unlinked' | 'scheduler'
 
 async function call<T = Record<string, unknown>>(
   actor: Actor,
@@ -495,6 +503,8 @@ async function call<T = Record<string, unknown>>(
       return asAgent(() => rpc<Envelope<T>>(fn, args))
     case 'agent2':
       return asAgent2(() => rpc<Envelope<T>>(fn, args))
+    case 'lmb':
+      return as('authenticated', LMB_UID, () => rpc<Envelope<T>>(fn, args))
     case 'viewer':
       return as('authenticated', VIEWER_UID, () => rpc<Envelope<T>>(fn, args))
     case 'anon':
@@ -530,6 +540,7 @@ async function claimTask(
       checkpoint?: Record<string, unknown> | null
     }
     leaseExpiresAt: string
+    leaseMaxAt: string
   }>
 > {
   const args = requestId ? `'${taskId}', '${requestId}'::uuid` : `'${taskId}'`
@@ -1994,7 +2005,7 @@ async function newPlanTask(text = '새 주제 조사'): Promise<{ taskId: string
 async function submitPlan(
   taskId: string,
   graph: Record<string, unknown>,
-  actor: Actor = 'agent',
+  actor: Actor = 'lmb',
   requestId?: string,
 ): Promise<Envelope<Record<string, unknown>>> {
   const args =
@@ -2088,10 +2099,10 @@ describe('P4 user input and collaboration', () => {
 
   it('delivers an agent message to the plan thread and keeps the original on correction', async () => {
     const { taskId, threadId } = await newPlanTask('협업 메시지 테스트')
-    await claimTask(taskId, 'agent')
+    await claimTask(taskId, 'lmb')
 
     const sent = await call<{ message: { id: string; text: string }; threadId: string }>(
-      'agent',
+      'lmb',
       'public.v1_send_message',
       `'${threadId}', '업무 분할이 필요합니다. 검증 담당을 지정해 주세요.', '${taskId}'`,
     )
@@ -2099,14 +2110,14 @@ describe('P4 user input and collaboration', () => {
     expect(sent.data.threadId).toBe(threadId)
 
     const original = await call<{ message: { id: string } }>(
-      'agent',
+      'lmb',
       'public.v1_send_message',
       `'${threadId}', '1차 정리입니다.', '${taskId}'`,
     )
     expect(original.ok).toBe(true)
 
     const correction = await call<{ message: { revisionOf: string } }>(
-      'agent',
+      'lmb',
       'public.v1_send_message',
       `'${threadId}', '정정: 2건이 아니라 3건입니다.', '${taskId}', 'correction', '${original.data.message.id}'::uuid`,
     )
@@ -2131,11 +2142,11 @@ describe('P4 user input and collaboration', () => {
   it('refuses a correction without a target and a revision across threads', async () => {
     const a = await newPlanTask('스레드 A')
     const b = await newPlanTask('스레드 B')
-    await claimTask(a.taskId, 'agent')
-    await claimTask(b.taskId, 'agent')
+    await claimTask(a.taskId, 'lmb')
+    await claimTask(b.taskId, 'lmb')
 
     const noTarget = await call(
-      'agent',
+      'lmb',
       'public.v1_send_message',
       `'${a.threadId}', '정정합니다.', '${a.taskId}', 'correction'`,
     )
@@ -2150,7 +2161,7 @@ describe('P4 user input and collaboration', () => {
     expect(foreign.ok).toBe(true)
 
     const cross = await call(
-      'agent',
+      'lmb',
       'public.v1_send_message',
       `'${b.threadId}', '다른 대화 정정', '${b.taskId}', 'correction', '${foreign.data.message.id}'::uuid`,
     )
@@ -2160,13 +2171,13 @@ describe('P4 user input and collaboration', () => {
 
   it('hides a thread whose task the agent cannot see', async () => {
     const { taskId, threadId } = await newPlanTask('비공개 대화')
-    await claimTask(taskId, 'agent')
+    await claimTask(taskId, 'lmb')
 
     const hidden = await call('agent2', 'public.v1_list_thread_messages', `'${threadId}'`)
     expect(hidden.ok).toBe(false)
     expect(hidden.code).toBe('FORBIDDEN')
 
-    const visible = await call('agent', 'public.v1_list_thread_messages', `'${threadId}'`)
+    const visible = await call('lmb', 'public.v1_list_thread_messages', `'${threadId}'`)
     expect(visible.ok).toBe(true)
   })
 })
@@ -2174,7 +2185,7 @@ describe('P4 user input and collaboration', () => {
 describe('P4 PLAN DAG registration', () => {
   it('registers a DAG atomically and releases the next task when dependencies complete', async () => {
     const { taskId: planTaskId } = await newPlanTask('신규 주제 E2E')
-    await claimTask(planTaskId, 'agent')
+    await claimTask(planTaskId, 'lmb')
 
     const plan = await submitPlan(
       planTaskId,
@@ -2193,7 +2204,7 @@ describe('P4 PLAN DAG registration', () => {
           }),
         ],
       },
-      'agent',
+      'lmb',
       REQ_P4_2,
     )
 
@@ -2244,7 +2255,7 @@ describe('P4 PLAN DAG registration', () => {
 
   it('refuses a cycle, an over-deep chain, too many children and a root budget overrun', async () => {
     const { taskId: planTaskId } = await newPlanTask('잘못된 계획')
-    await claimTask(planTaskId, 'agent')
+    await claimTask(planTaskId, 'lmb')
 
     const cycle = await submitPlan(
       planTaskId,
@@ -2254,7 +2265,7 @@ describe('P4 PLAN DAG registration', () => {
           planNode('b', { depends_on: ['a'] }),
         ],
       },
-      'agent',
+      'lmb',
     )
     expect(cycle.ok).toBe(false)
     expect(cycle.code).toBe('VALIDATION_ERROR')
@@ -2270,7 +2281,7 @@ describe('P4 PLAN DAG registration', () => {
           planNode('l4', { depends_on: ['l3'] }),
         ],
       },
-      'agent',
+      'lmb',
     )
     expect(deep.ok).toBe(false)
     expect((deep.data as { reason?: string }).reason).toBe('DEPTH_EXCEEDED')
@@ -2280,7 +2291,7 @@ describe('P4 PLAN DAG registration', () => {
       {
         nodes: Array.from({ length: 13 }, (_, i) => planNode(`n${i}`)),
       },
-      'agent',
+      'lmb',
     )
     expect(tooMany.ok).toBe(false)
     expect((tooMany.data as { reason?: string }).reason).toBe('CHILD_LIMIT')
@@ -2300,24 +2311,24 @@ describe('P4 PLAN DAG registration', () => {
        values ('limit.root_workflow_tasks', 'limit', 'active', 1, '{"max":5}'::jsonb)`,
     )
 
-    const overBudget = await submitPlan(planTaskId, { nodes: Array.from({ length: 5 }, (_, i) => planNode(`b${i}`)) }, 'agent')
+    const overBudget = await submitPlan(planTaskId, { nodes: Array.from({ length: 5 }, (_, i) => planNode(`b${i}`)) }, 'lmb')
     expect(overBudget.ok).toBe(false)
     expect((overBudget.data as { reason?: string }).reason).toBe('ROOT_BUDGET')
   })
 
   it('refuses an unknown dependency, a bad key and a verify target that is not a dependency', async () => {
     const { taskId: planTaskId } = await newPlanTask('그래프 형식 오류')
-    await claimTask(planTaskId, 'agent')
+    await claimTask(planTaskId, 'lmb')
 
     const unknown = await submitPlan(
       planTaskId,
       { nodes: [planNode('a', { depends_on: ['ghost'] })] },
-      'agent',
+      'lmb',
     )
     expect(unknown.ok).toBe(false)
     expect((unknown.data as { reason?: string }).reason).toBe('UNKNOWN_DEPENDENCY')
 
-    const badKey = await submitPlan(planTaskId, { nodes: [{ ...planNode('a'), key: 'BAD KEY' }] }, 'agent')
+    const badKey = await submitPlan(planTaskId, { nodes: [{ ...planNode('a'), key: 'BAD KEY' }] }, 'lmb')
     expect(badKey.ok).toBe(false)
     expect((badKey.data as { reason?: string }).reason).toBe('BAD_NODE')
 
@@ -2329,7 +2340,7 @@ describe('P4 PLAN DAG registration', () => {
           planNode('check', { kind: 'VERIFY', verify_target: 'a' }),
         ],
       },
-      'agent',
+      'lmb',
     )
     expect(badVerify.ok).toBe(false)
     expect((badVerify.data as { reason?: string }).reason).toBe('VERIFY_TARGET')
@@ -2337,7 +2348,7 @@ describe('P4 PLAN DAG registration', () => {
 
   it('lets only the plan owner or an admin register the plan', async () => {
     const { taskId: planTaskId } = await newPlanTask('권한 확인')
-    await claimTask(planTaskId, 'agent')
+    await claimTask(planTaskId, 'lmb')
 
     const other = await submitPlan(planTaskId, { nodes: [planNode('a')] }, 'agent2')
     expect(other.ok).toBe(false)
@@ -2355,7 +2366,7 @@ describe('P4 PLAN DAG registration', () => {
 describe('P4 independent verification', () => {
   async function planWithWork(options: { risk?: string; withVerify?: boolean } = {}) {
     const { taskId: planTaskId, threadId } = await newPlanTask(`검증 계획 ${options.risk ?? 'LOW'}`)
-    await claimTask(planTaskId, 'agent')
+    await claimTask(planTaskId, 'lmb')
 
     const nodes: PlanNodeInput[] = [
       planNode('work', { title: '조사 수행', risk: options.risk ?? 'LOW' }),
@@ -2365,7 +2376,7 @@ describe('P4 independent verification', () => {
       nodes.push(planNode('check', { title: '독립 검증', kind: 'VERIFY', depends_on: ['work'], verify_target: 'work' }))
     }
 
-    const plan = await submitPlan(planTaskId, { nodes }, 'agent')
+    const plan = await submitPlan(planTaskId, { nodes }, 'lmb')
     expect(plan.ok).toBe(true)
     const created = plan.data!.nodes as unknown as GraphNode[]
     const work = created.find((n) => n.title === '조사 수행')!
@@ -2512,7 +2523,7 @@ describe('P4 independent verification', () => {
 describe('P4 approval and emergency stop', () => {
   async function highRiskWaitingApproval() {
     const { taskId: planTaskId, threadId } = await newPlanTask('고위험 계획')
-    await claimTask(planTaskId, 'agent')
+    await claimTask(planTaskId, 'lmb')
     const plan = await submitPlan(
       planTaskId,
       {
@@ -2521,7 +2532,7 @@ describe('P4 approval and emergency stop', () => {
           planNode('check', { title: '독립 검증', kind: 'VERIFY', depends_on: ['work'], verify_target: 'work' }),
         ],
       },
-      'agent',
+      'lmb',
     )
     expect(plan.ok).toBe(true)
     const nodes = plan.data!.nodes as unknown as GraphNode[]
@@ -2656,8 +2667,9 @@ describe('P4 approval and emergency stop', () => {
 describe('P4 effect keys', () => {
   async function claimedWork(actor: Actor = 'agent'): Promise<string> {
     const { taskId: planTaskId } = await newPlanTask('외부 효과 계획')
-    await claimTask(planTaskId, actor)
-    const plan = await submitPlan(planTaskId, { nodes: [planNode('work', { title: '게시 실행' })] }, actor)
+    // PLAN 업무는 총괄(lmb)이 가져와 계획을 등록하고, 하위 실행 업무는 실행자가 가져간다.
+    await claimTask(planTaskId, 'lmb')
+    const plan = await submitPlan(planTaskId, { nodes: [planNode('work', { title: '게시 실행' })] }, 'lmb')
     expect(plan.ok).toBe(true)
     const work = (plan.data!.nodes as unknown as GraphNode[])[0]
     const claimed = await claimTask(work.id, actor)
@@ -3626,8 +3638,8 @@ describe('P5 app registration and lifecycle', () => {
       'public.v1_list_agents',
     )
     expect(listed.ok).toBe(true)
-    expect(listed.data.count).toBe(2)
-    expect(listed.data.agents.map((agent) => agent.name).sort()).toEqual(['Agent One', 'Agent Two'])
+    expect(listed.data.count).toBe(3)
+    expect(listed.data.agents.map((agent) => agent.name).sort()).toEqual(['Agent One', 'Agent Two', '이명박'])
   })
 })
 
@@ -6243,8 +6255,8 @@ describe('P8 security boundary and protect mode', () => {
 describe('A01 typed web planning contract', () => {
   it('preserves optional plan node metadata and refuses generic PLAN submission', async () => {
     const { taskId } = await newPlanTask('typed web plan')
-    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
-    expect((await submitWithRequest(taskId, null, 'agent')).ok).toBe(false)
+    expect((await claimTask(taskId, 'lmb')).ok).toBe(true)
+    expect((await submitWithRequest(taskId, null, 'lmb')).ok).toBe(false)
     const result = await submitPlan(taskId, { goal: 'test', nodes: [
       { ...planNode('a'), priority: 77, difficulty: 'HIGH', due_at: '2099-01-01T00:00:00Z',
         constraints: ['no cost'], acceptance: ['source'], allowed_actions: ['read only'] },
@@ -6257,7 +6269,7 @@ describe('A01 typed web planning contract', () => {
   })
   it('rejects invalid node metadata atomically', async () => {
     const { taskId } = await newPlanTask('invalid metadata')
-    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
+    expect((await claimTask(taskId, 'lmb')).ok).toBe(true)
     const result = await submitPlan(taskId, { nodes: [planNode('a'), { ...planNode('b'), priority: 101 }] })
     expect(result.ok).toBe(false)
     expect(await query(`select id from app_private.tasks where parent_task_id = '${taskId}'`)).toHaveLength(0)
@@ -6268,16 +6280,16 @@ describe('A01 typed web planning contract', () => {
 describe('A03 lease context access', () => {
   it('denies another executor and exposes only bounded current lease context', async () => {
     const { taskId } = await newPlanTask('context test')
-    expect((await claimTask(taskId, 'agent')).ok).toBe(true)
+    expect((await claimTask(taskId, 'lmb')).ok).toBe(true)
     const rows = await query<{ lease_token: string }>(`select lease_token from app_private.tasks where id = '${taskId}'`)
     const token = rows[0].lease_token
     expect(token).toBeTruthy()
     const rejected = await call('agent2', 'public.v1_get_task_context', `'${taskId}', '${token}'`)
     expect(rejected.ok).toBe(false)
-    const allowed = await call('agent', 'public.v1_get_task_context', `'${taskId}', '${token}'`)
+    const allowed = await call('lmb', 'public.v1_get_task_context', `'${taskId}', '${token}'`)
     expect(allowed.ok).toBe(true)
     expect(allowed.data).toMatchObject({ taskId, memory: [], predecessors: [], budgetBytes: 12288 })
-    const missing = await call('agent', 'public.v1_get_task_context', `'${taskId}', null`)
+    const missing = await call('lmb', 'public.v1_get_task_context', `'${taskId}', null`)
     expect(missing.ok).toBe(false)
   })
 })
@@ -6310,6 +6322,223 @@ describe('A02 server-side claim selection', () => {
 })
 
 // ---------------------------------------------------------------------------
+// A12 — 웹 자유 입력(PLAN) 업무의 총괄(lmb) 고정 배정 (EXECUTE 2ae4ea71)
+//   assigned_to = lmb, required_capabilities = {orchestrate}.
+//   다른 에이전트의 v1_list_agent_tasks 에는 나오지 않고, lmb·관리자는 수령 가능.
+// ---------------------------------------------------------------------------
+describe('A12 plan owner routing', () => {
+  async function lmbId(): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where kind = 'agent' and handle = 'lmb'`,
+    )
+    return rows[0].id
+  }
+
+  it('assigns a new PLAN task to lmb with the orchestrate capability', async () => {
+    const plannerId = await lmbId()
+
+    const created = await call<{
+      thread: { id: string; title: string }
+      message: { id: string; kind: string; summary: string }
+      task: { id: string; kind: string; status: string }
+      classification: string
+      workspaceCandidate: unknown
+      planOwner: { agentId: string; handle: string; name: string }
+    }>('admin', 'public.v1_submit_user_input', `'새 프로젝트 계획을 세워 줘'`)
+
+    expect(created.ok).toBe(true)
+    // 기존 응답 키는 그대로 있고 planOwner 만 추가된다.
+    expect(Object.keys(created.data).sort()).toEqual(
+      ['classification', 'message', 'planOwner', 'task', 'thread', 'workspaceCandidate'].sort(),
+    )
+    expect(created.data.thread.id).toBeTruthy()
+    expect(created.data.message.kind).toBe('message')
+    expect(created.data.task.kind).toBe('PLAN')
+    expect(created.data.planOwner).toMatchObject({ agentId: plannerId, handle: 'lmb', name: '이명박' })
+
+    const rows = await query<{
+      assigned_to: string
+      required_capabilities: string[]
+      kind: string
+      status: string
+      root_task_id: string
+      id: string
+      thread_id: string
+      payload: Record<string, unknown>
+    }>(`select id, kind, status, assigned_to, required_capabilities, root_task_id, thread_id, payload
+          from app_private.tasks where id = '${created.data.task.id}'`)
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].assigned_to).toBe(plannerId)
+    expect(rows[0].required_capabilities).toEqual(['orchestrate'])
+    expect(rows[0].kind).toBe('PLAN')
+    expect(rows[0].status).toBe('open')
+    expect(rows[0].root_task_id).toBe(rows[0].id)
+    expect(rows[0].thread_id).toBe(created.data.thread.id)
+    expect(rows[0].payload.planOwnerHandle).toBe('lmb')
+  })
+
+  it('refuses to create an unassigned PLAN task when lmb is missing', async () => {
+    // 총괄이 등록되지 않은 상태를 명시적으로 만든다.
+    await query(`delete from app_private.entities where kind = 'agent' and handle = 'lmb'`)
+
+    const created = await call('admin', 'public.v1_submit_user_input', `'총괄이 없는 상태의 요청'`)
+
+    expect(created.ok).toBe(false)
+    expect(created.code).toBe('PLAN_OWNER_MISSING')
+    expect((created.data as { agentHandle?: string }).agentHandle).toBe('lmb')
+
+    const tasks = await query<{ count: string }>(`select count(*)::text as count from app_private.tasks`)
+    const threads = await query<{ count: string }>(
+      `select count(*)::text as count from app_private.entities where kind = 'thread'`,
+    )
+    const reports = await query<{ count: string }>(`select count(*)::text as count from app_private.reports`)
+    expect(tasks[0].count).toBe('0')
+    expect(threads[0].count).toBe('0')
+    expect(reports[0].count).toBe('0')
+  })
+
+  it('keeps the PLAN task out of other agents lists and lets lmb and the admin claim it', async () => {
+    const plannerId = await lmbId()
+
+    const first = await call<{ task: { id: string } }>(
+      'admin',
+      'public.v1_submit_user_input',
+      `'시장 조사 계획을 세워 줘'`,
+    )
+    expect(first.ok).toBe(true)
+    const taskId = first.data.task.id
+
+    // msk(agent1)·jhd 대역(agent2)의 목록에는 보이지 않는다.
+    for (const actor of ['agent', 'agent2'] as const) {
+      const listed = await call<{ tasks: { id: string }[] }>(actor, 'public.v1_list_agent_tasks')
+      expect(listed.ok).toBe(true)
+      expect(listed.data.tasks.map((task) => task.id)).not.toContain(taskId)
+    }
+
+    // 관리자 목록에는 보인다.
+    const adminList = await call<{ tasks: { id: string }[] }>('admin', 'public.v1_list_agent_tasks')
+    expect(adminList.data.tasks.map((task) => task.id)).toContain(taskId)
+
+    // lmb 계정은 수령할 수 있다(능력·배정 모두 충족).
+    const lmbClaim = await call<{ task: { id: string; status: string } }>(
+      'lmb',
+      'public.v1_claim_task',
+      `'${taskId}'`,
+    )
+    expect(lmbClaim.ok).toBe(true)
+    expect(lmbClaim.data.task).toMatchObject({ id: taskId, status: 'claimed' })
+
+    // 관리자 예외는 그대로다: 관리자는 다른 PLAN 업무도 가져올 수 있다.
+    const second = await call<{ task: { id: string } }>(
+      'admin',
+      'public.v1_submit_user_input',
+      `'두 번째 계획 요청'`,
+    )
+    const adminClaim = await call('admin', 'public.v1_claim_task', `'${second.data.task.id}'`)
+    expect(adminClaim.ok).toBe(true)
+    expect(plannerId).toBeTruthy()
+  })
+
+  it('restores the total owner when an expired lease is reclaimed (Codex P1)', async () => {
+    const plannerId = await lmbId()
+
+    const created = await call<{ task: { id: string } }>(
+      'admin',
+      'public.v1_submit_user_input',
+      `'임대가 만료되어도 총괄이 다시 맡아야 하는 계획'`,
+    )
+    expect(created.ok).toBe(true)
+    const taskId = created.data.task.id
+
+    const claimed = await call<{ task: { id: string; status: string } }>(
+      'lmb',
+      'public.v1_claim_task',
+      `'${taskId}'`,
+    )
+    expect(claimed.ok).toBe(true)
+
+    await expireLease(taskId)
+    const reclaimed = await call<{ reclaimed: number; taskIds: string[] }>(
+      'admin',
+      'public.v1_reclaim_expired_leases',
+      '50',
+    )
+    expect(reclaimed.ok).toBe(true)
+    expect(reclaimed.data.taskIds).toContain(taskId)
+
+    // 회수 뒤에도 배정은 총괄에게 남는다(다른 에이전트에게 열리지 않는다).
+    const rows = await query<{ status: string; assigned_to: string | null; claimed_by: string | null }>(
+      `select status, assigned_to, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].status).toBe('open')
+    expect(rows[0].claimed_by).toBeNull()
+    expect(rows[0].assigned_to).toBe(plannerId)
+
+    for (const actor of ['agent', 'agent2'] as const) {
+      const listed = await call<{ tasks: { id: string }[] }>(actor, 'public.v1_list_agent_tasks')
+      expect(listed.data.tasks.map((task) => task.id)).not.toContain(taskId)
+    }
+
+    const again = await call('lmb', 'public.v1_claim_task', `'${taskId}'`)
+    expect(again.ok).toBe(true)
+  })
+
+  it('keeps the total owner when a retryable failure reopens the PLAN task (Codex P1)', async () => {
+    const plannerId = await lmbId()
+
+    const created = await call<{ task: { id: string } }>(
+      'admin',
+      'public.v1_submit_user_input',
+      `'자료가 없어 일시 실패한 계획'`,
+    )
+    const taskId = created.data.task.id
+
+    const claimed = await call<{ task: { leaseToken: string } }>(
+      'lmb',
+      'public.v1_claim_task',
+      `'${taskId}'`,
+    )
+    expect(claimed.ok).toBe(true)
+
+    const failed = await reportFailure(
+      'lmb',
+      taskId,
+      claimed.data.task.leaseToken,
+      'MISSING_INPUT',
+      '입력 자료가 아직 없다',
+    )
+    expect(failed.ok).toBe(true)
+    expect(failed.data.toStatus).toBe('open')
+
+    const rows = await query<{ status: string; assigned_to: string | null; claimed_by: string | null }>(
+      `select status, assigned_to, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].status).toBe('open')
+    expect(rows[0].claimed_by).toBeNull()
+    expect(rows[0].assigned_to).toBe(plannerId)
+
+    const listed = await call<{ tasks: { id: string }[] }>('agent', 'public.v1_list_agent_tasks')
+    expect(listed.data.tasks.map((task) => task.id)).not.toContain(taskId)
+  })
+
+  it('leaves non-A12 tasks unassigned after a reclaim', async () => {
+    // A12 배정(payload.planOwnerHandle)이 없는 PLAN 업무는 기존 동작(null)을 유지한다.
+    const taskId = await createTask('A12 밖에서 만든 계획 업무')
+    const claimed = await claimTask(taskId)
+    expect(claimed.ok).toBe(true)
+    await query(`update app_private.tasks set kind = 'PLAN' where id = '${taskId}'`)
+
+    await expireLease(taskId)
+    await call('admin', 'public.v1_reclaim_expired_leases', '50')
+
+    const rows = await query<{ assigned_to: string | null }>(
+      `select assigned_to from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].assigned_to).toBeNull()
+  })
+})
+
 // A11 — /agents 최근 접속 시간 (EXECUTE 34f943fc)
 //   정의: 하트비트·실행자 감사 이벤트·바인딩 마지막 접촉 중 가장 최근 기록.
 //   기록이 없으면 null, 에이전트 계정에는 값 대신 제한 표시.
@@ -6550,7 +6779,7 @@ describe('A11 agent last seen', () => {
 
 // ---------------------------------------------------------------------------
 // A13 — 기본 임대 간격 60분 (EXECUTE 222bb013)
-//   claim 직후 leaseExpiresAt ≈ +60분, 연장도 60분씩, 임대 시작 +120분 상한은 그대로.
+//   claim 직후 leaseExpiresAt ≈ +60분, 연장도 60분씩, 임대 시작 +상한(기본 설정 실효 100분 — policy_limit clamp)은 그대로.
 // ---------------------------------------------------------------------------
 describe('A13 default lease interval', () => {
   it('claims with a 60-minute lease', async () => {
@@ -6563,7 +6792,7 @@ describe('A13 default lease interval', () => {
     expect(minutes).toBeGreaterThan(58)
     expect(minutes).toBeLessThan(62)
 
-    // 저장값도 60분이고, 최대 시간(기본 120분)은 바뀌지 않았다.
+    // 저장값도 60분이고, 최대 시간(선언 120분·clamp 실효 100분)은 바뀌지 않았다.
     const stored = await query<{ lease_started_at: string; locked_until: string }>(
       `select lease_started_at, locked_until from app_private.tasks where id = '${taskId}'`,
     )
@@ -6634,5 +6863,46 @@ describe('A13 default lease interval', () => {
       (new Date(claimed.data.leaseExpiresAt).getTime() - Date.now()) / 60000
     expect(minutes).toBeGreaterThan(28)
     expect(minutes).toBeLessThan(32)
+  })
+
+  it('never leases past lease_max_minutes when the interval default exceeds the cap', async () => {
+    // 큐 풀(황우석) 지적 재현: 상한 30분 · 간격 override 없음(기본 60분).
+    await query(
+      `delete from app_private.policies where policy_key = 'limit.lease_interval_minutes'`,
+    )
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data)
+       values ('limit.lease_max_minutes', 'limit', 'active', 1, '{"max":30}'::jsonb)`,
+    )
+
+    const taskId = await createTask('임대 상한 30분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+
+    // 최초 선점이 상한을 넘지 않고, 응답의 두 시각이 같은 상한을 가리킨다.
+    const expiresAt = new Date(claimed.data.leaseExpiresAt).getTime()
+    const maxAt = new Date(claimed.data.leaseMaxAt).getTime()
+    expect(expiresAt).toBeLessThanOrEqual(maxAt)
+    expect((maxAt - expiresAt) / 60000).toBeLessThan(1)
+
+    const stored = await query<{ lease_started_at: string; locked_until: string }>(
+      `select lease_started_at, locked_until from app_private.tasks where id = '${taskId}'`,
+    )
+    const span =
+      (new Date(stored[0].locked_until).getTime() -
+        new Date(stored[0].lease_started_at).getTime()) /
+      60000
+    expect(Math.round(span)).toBe(30)
+
+    // 연장도 상한을 넘지 않는다.
+    const beat = await call<{ leaseExpiresAt: string; leaseMaxAt: string }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(beat.ok, JSON.stringify(beat)).toBe(true)
+    expect(new Date(beat.data.leaseExpiresAt).getTime()).toBeLessThanOrEqual(
+      new Date(beat.data.leaseMaxAt).getTime(),
+    )
   })
 })
