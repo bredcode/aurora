@@ -771,6 +771,7 @@
 - **이유**: 2026-12-13 PR #49 자동 수정 R2(큐 리뷰). R1은 100건 잘림을 고지만 했고, 바인딩이 100건을 넘으면 101번째 이후 좌석의 앱 아이콘이 여전히 빠졌다. 리뷰 요구는 페이지네이션 또는 대상 기준 조회였다.
 - **테스트로 확인한 것**: UNIT 1건 신규(`meetingRoom.test.ts` 100+1건 페이지 이어 읽기, 101번째 바인딩의 아이콘 표시·`appsTruncated=false`), INTEGRATION 1건 신규(`migrations.test.ts` `total`/`nextOffset`·페이지 간 중복 없음·음수 `p_offset` 거절). 전체 `npx vitest run --no-file-parallelism` **41파일 574건 통과**(INTEGRATION 274 · UNIT/MOCK 300 — 세부 `migrations` 260 + `passwordAdmin` 9 + `backupRestore` 3 + `a05Scheduler` 1 + `a06Reliability` 1 = 274로 합계와 일치).
 - **문서 수치 지적에 대해**: 리뷰가 지적한 TRACEABILITY `INTEGRATION 258 + UNIT/MOCK 276 = 534` vs 세부 248 불일치는 이후 병합(A20~A23)으로 이미 해소됐고, 이 PR에서 실측 574건으로 다시 맞췄다.
+- **PR #56 자동 수정 R1**: 리뷰 P1 지적대로 A24 `v1_list_bindings`(4인자) `SECURITY DEFINER` RPC의 `search_path = public`을 AGENTS.md §4의 빈 `search_path = ''`로 고쳤다(본문 객체는 모두 `app_private.*` 자격 또는 pg_catalog 내장이라 동작 동일). `pg_proc.proconfig`에 `search_path=""`가 있고 관리자 호출이 여전히 응답함을 INTEGRATION 1건으로 고정했다(전체 41파일 575건, INTEGRATION 275 · UNIT/MOCK 300). TRACEABILITY D30 행 수치도 현재 합계로 맞췄다.
 - **확인하지 않은 것**: 호스팅 Supabase 미적용(파일만 올림). 운영 바인딩이 실제로 100건을 넘는지는 미확인. REAL-APP 아님.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 

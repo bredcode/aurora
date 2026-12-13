@@ -1723,6 +1723,21 @@ describe('P3 bindings', () => {
     expect(badOffset.code).toBe('VALIDATION_ERROR')
   })
 
+  it('keeps a fixed empty search_path on the A24 v1_list_bindings RPC and still answers', async () => {
+    const rows = await query<{ prosecdef: boolean; config: string[] | null }>(
+      `select p.prosecdef, p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_list_bindings'
+          and pg_get_function_identity_arguments(p.oid) = 'p_lifecycle text, p_availability text, p_limit integer, p_offset integer'`,
+    )
+    expect(rows.length).toBe(1)
+    expect(rows[0].prosecdef).toBe(true)
+    expect(rows[0].config ?? []).toContain('search_path=""')
+
+    const answer = await call<{ count: number }>('admin', 'public.v1_list_bindings', `null, null, 1, 0`)
+    expect(answer.ok).toBe(true)
+  })
+
   it('lets only an admin change binding state and protects a user-disabled binding', async () => {
     const { bindingId } = await createBinding({ agentUid: AGENT_UID })
     const taskId = await createTask('비활성 바인딩 업무')
