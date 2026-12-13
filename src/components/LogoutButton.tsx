@@ -36,7 +36,7 @@ let signingOut = false
  * 접근성 이름은 남는다.
  */
 export function LogoutButton({ className = 'btn btn--ghost', label = '로그아웃' }: { className?: string; label?: string }) {
-  const { signOut, session } = useOperator()
+  const { signOut, session, client } = useOperator()
   const navigate = useNavigate()
   const busy = useRef(false)
   const [pending, setPending] = useState(false)
@@ -48,9 +48,19 @@ export function LogoutButton({ className = 'btn btn--ghost', label = '로그아�
     signingOut = true
     setPending(true)
     setError(null)
-    // signOut 이 세션을 비우기 전에 계정 id 를 확보한다(초안 키 접두사에 쓴다).
-    const userId = session?.user.id ?? null
     try {
+      // signOut 이 세션을 비우기 전에 계정 id 를 확보한다(초안 키 접두사에 쓴다).
+      // useOperator 의 session 은 마운트 직후 null 이고 getSession() 이 비동기로 채우므로,
+      // 그 사이에 눌러도 실제 저장된 세션의 계정을 찾아 초안 키 접두사를 얻는다.
+      let userId = session?.user.id ?? null
+      if (!userId && client) {
+        try {
+          const { data } = await client.auth.getSession()
+          userId = data.session?.user.id ?? null
+        } catch {
+          // 세션을 읽지 못하면 null 로 두고, 성공한 로그아웃 뒤 익명 키만 정리한다.
+        }
+      }
       await signOut()
       clearOwnDrafts(userId)
       navigate('/login', { replace: true })

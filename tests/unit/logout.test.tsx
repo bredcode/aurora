@@ -241,6 +241,25 @@ describe('A20 R1 로그아웃 초안 정리와 교차 버튼 중복', () => {
     expect(window.localStorage.getItem(draftKey('user-1', 'task-a'))).not.toBeNull()
   })
 
+  it('세션이 아직 채워지지 않은 상태에서 눌러도 저장된 세션의 초안을 지운다', async () => {
+    const client = setupClient(async () => ({ error: null }))
+    // useOperator 의 첫 getSession 은 아직 세션이 없는 것처럼 두고, 버튼의 확인 호출은
+    // 브라우저에 저장된 세션(user-1)을 돌려준다 — 마운트 직후 클릭하는 경합을 재현한다.
+    client.auth.getSession = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { session: null }, error: null })
+      .mockResolvedValue({ data: { session: makeSession() }, error: null })
+    window.localStorage.setItem(draftKey('user-1', 'task-a'), '{"title":"미제출 초안"}')
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole('button', { name: '로그아웃' }))
+
+    expect(await screen.findByText('로그인 본문')).toBeInTheDocument()
+    expect(client.auth.signOut).toHaveBeenCalledTimes(1)
+    expect(window.localStorage.getItem(draftKey('user-1', 'task-a'))).toBeNull()
+  })
+
   it('헤더와 설정 카드의 버튼이 함께 있어도 signOut 을 한 번만 부른다', async () => {
     let finish: (value: { error: null }) => void = () => {}
     const pending = new Promise<{ error: null }>((resolve) => {
