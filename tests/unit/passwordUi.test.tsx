@@ -64,6 +64,8 @@ function operatorWith(overrides: Partial<OperatorState> & { client: SupabaseClie
     session: makeSession(),
     entity: { id: 'entity-agent', role: 'agent', kind: 'agent', name: '머스크', handle: 'msk', status: 'active' },
     isAdmin: false,
+    // A15 병합: agent 도 운영 화면을 읽기 전용으로 볼 수 있다(쓰기는 admin 전용).
+    canReadOperations: true,
     loading: false,
     identityError: null,
     signOut: async () => undefined,

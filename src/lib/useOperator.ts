@@ -19,6 +19,11 @@ export interface OperatorState {
   session: Session | null
   entity: EntitySummary | null
   isAdmin: boolean
+  /**
+   * A15: 읽기 전용 운영 조회(/tasks·/reports·/chat)를 할 수 있는 역할.
+   * agent 는 목록·원본을 읽지만 검수·취소·설정 같은 쓰기는 admin 전용이다.
+   */
+  canReadOperations: boolean
   loading: boolean
   identityError: string | null
   signOut: () => Promise<void>
@@ -114,6 +119,7 @@ export function useOperator(): OperatorState {
     session,
     entity,
     isAdmin: entity?.role === 'admin',
+    canReadOperations: entity?.role === 'admin' || entity?.role === 'agent',
     loading,
     identityError: client ? identityError : ENV_ISSUE_MESSAGE[env.issue ?? 'missing'],
     signOut,

@@ -11,7 +11,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@supabase/supabase-js'
 
 const supabaseMock = vi.hoisted(() => ({ getSupabaseClient: vi.fn() }))
@@ -79,9 +79,17 @@ function setup(handlers: Record<string, Handler>) {
   return client
 }
 
-function renderPage(ui: React.ReactElement) {
-  return render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{ui}</MemoryRouter>)
+function renderPage(ui: React.ReactElement, path = '/') {
+  return render(<MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{ui}</MemoryRouter>)
 }
+
+function phoneViewport() {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 900px)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }))
+}
+
+afterEach(() => vi.unstubAllGlobals())
 
 const BRIEFING = {
   forDate: '2026-12-11',
@@ -164,6 +172,40 @@ beforeEach(() => {
 })
 
 describe('UI-Pages /home priority', () => {
+  it('shows actionable counts on mobile and opens the original widget details on demand', async () => {
+    phoneViewport()
+    setup({
+      v1_briefing: () => envelope(BRIEFING),
+      v1_get_ops_summary: () => envelope(OPS),
+      v1_list_agents: () => envelope({ agents: [], count: 0 }),
+      v1_list_bindings: () => envelope({ bindings: [], count: 0 }),
+    })
+    const user = userEvent.setup()
+    renderPage(<HomePage />)
+    const urgent = await screen.findByRole('region', { name: '지금 처리할 4건' })
+    expect(within(urgent).getByRole('link', { name: '승인 대기 1' })).toHaveAttribute('href', '/approvals')
+    expect(screen.getByRole('link', { name: '새 업무 요청' })).toHaveAttribute('href', '/chat?compose=new')
+    expect(screen.getByText('어제 실패')).not.toBeVisible()
+    await user.click(screen.getByText('실패·차단', { selector: 'summary strong' }))
+    await user.click(screen.getByRole('button', { name: /어제 실패/ }))
+    expect(screen.getByRole('dialog', { name: /어제 실패/ })).toBeInTheDocument()
+  })
+
+  it('keeps failed mobile aggregates distinct from measured zeroes', async () => {
+    phoneViewport()
+    setup({
+      v1_briefing: () => envelope(null, { ok: false, code: 'FORBIDDEN', message: '집계 오류' }),
+      v1_get_ops_summary: () => envelope(null, { ok: false, code: 'FORBIDDEN', message: '집계 오류' }),
+      v1_list_agents: () => envelope({ agents: [], count: 0 }),
+      v1_list_bindings: () => envelope({ bindings: [], count: 0 }),
+    })
+    renderPage(<HomePage />)
+    const urgent = await screen.findByRole('region', { name: '긴급 항목 집계 불가' })
+    expect(within(urgent).getAllByText('—')).toHaveLength(3)
+    const queue = screen.getByRole('region', { name: '업무 상태 요약' })
+    expect(within(queue).getAllByText('—')).toHaveLength(4)
+  })
+
   it('keeps the urgent banner when the failure and approval widgets are hidden', async () => {
     setup({
       v1_briefing: () => envelope(BRIEFING),
@@ -330,6 +372,17 @@ describe('UI-Pages /chat', () => {
 
     await user.click(screen.getByRole('button', { name: /A 대화/ }))
     await waitFor(() => expect(screen.getByLabelText(/답장/)).toHaveValue('A에만 남을 초안'))
+  })
+
+  it('opens the mobile intake from home and keeps the guide link reachable', async () => {
+    phoneViewport()
+    setup(chatHandlers())
+    const user = userEvent.setup()
+    renderPage(<ChatPage />, '/chat?compose=new')
+    expect(await screen.findByLabelText(/^요청/)).toBeVisible()
+    expect(screen.getByText('협업 타임라인')).not.toBeVisible()
+    await user.click(screen.getByRole('button', { name: '화면 안내' }))
+    expect(screen.getByRole('link', { name: '협업 타임라인' })).toHaveAttribute('href', '/collaboration')
   })
 
   it('switches one pane at a time for a phone and comes back to the list', async () => {

@@ -61,7 +61,7 @@ function envelope<T>(data: T, overrides: Record<string, unknown> = {}) {
 
 type Handler = (args: Record<string, unknown>) => Record<string, unknown>
 
-function setup(handlers: Record<string, Handler>) {
+function setup(handlers: Record<string, Handler>, role: 'admin' | 'agent' = 'admin') {
   const client = {
     auth: {
       getSession: vi.fn().mockResolvedValue({ data: { session: makeSession() }, error: null }),
@@ -73,11 +73,11 @@ function setup(handlers: Record<string, Handler>) {
         return {
           data: envelope({
             entity: {
-              id: 'entity-admin',
-              role: 'admin',
-              kind: 'human',
-              name: '이명박',
-              handle: 'admin',
+              id: `entity-${role}`,
+              role,
+              kind: role === 'admin' ? 'human' : 'agent',
+              name: role === 'admin' ? '이명박' : '머스크',
+              handle: role,
               status: 'active',
             },
           }),
@@ -1028,3 +1028,212 @@ describe('P7 /development release gates', () => {
     )
   })
 })
+
+// ---------------------------------------------------------------------------
+// A15 — agent 역할의 읽기 전용 화면 (/tasks · /reports · /chat)
+//   목록·원본은 보이고, 검수·취소·답장 같은 쓰기 조작은 화면에 내지 않는다.
+//   관리자 전용 화면(/approvals 등)은 agent 에게 계속 닫혀 있다.
+// ---------------------------------------------------------------------------
+describe('A15 agent read-only screens', () => {
+  const TASK = {
+    id: 'task-a15',
+    title: '인계 업무',
+    kind: 'EXECUTE',
+    status: 'open',
+    priority: 70,
+    objective: '인계 내역 확인',
+    risk: 'LOW',
+    verificationLevel: 1,
+    verificationRound: 0,
+    claimedBy: null,
+    assignedTo: null,
+    assignedAgentName: null,
+    claimedAgentName: null,
+    lockedUntil: null,
+    lastHeartbeatAt: null,
+    attemptCount: 0,
+    dueAt: null,
+    finishedAt: null,
+    parentTaskId: null,
+    rootTaskId: null,
+    threadId: null,
+    goalId: null,
+    goalTitle: null,
+    failureCode: null,
+    failureReportedAt: null,
+    approvalRequestedAt: null,
+    approvalExpiresAt: null,
+    approvalDecision: null,
+    payloadPreview: '{"a":1}',
+    hasCheckpoint: false,
+    dependsOn: [],
+    waitingOn: 0,
+    claimable: true,
+    version: 1,
+    createdAt: '2026-12-11T09:00:00Z',
+    updatedAt: '2026-12-11T09:00:00Z',
+  }
+
+  it('lets an agent read /tasks and hides review and cancel', async () => {
+    setup(
+      {
+        v1_list_tasks: () => envelope({ tasks: [TASK], count: 1, total: 1, offset: 0, limit: 25, nextOffset: null }),
+      },
+      'agent',
+    )
+    const user = userEvent.setup()
+    renderPage(<TasksPage />)
+
+    expect(await screen.findByText('인계 업무')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /인계 업무/ }))
+    const sheet = await screen.findByRole('dialog')
+    expect(within(sheet).queryByRole('button', { name: '검수 적용' })).toBeNull()
+    expect(within(sheet).queryByRole('button', { name: '취소' })).toBeNull()
+    expect(within(sheet).getByText(/읽기 전용으로 보고 있습니다/)).toBeInTheDocument()
+  })
+
+  it('lets an agent read /reports', async () => {
+    setup(
+      {
+        v1_list_reports: () =>
+          envelope({
+            reports: [
+              {
+                id: 'r-a15',
+                kind: 'result',
+                status: 'submitted',
+                summary: '인계 결과 보고서',
+                authorEntityId: 'entity-agent',
+                authorName: 'Agent One',
+                taskId: null,
+                threadId: null,
+                revisionOf: null,
+                createdAt: '2026-12-11T09:00:00Z',
+                updatedAt: '2026-12-11T09:00:00Z',
+                task: null,
+                evidenceCount: 0,
+                sources: [],
+                bodyPreview: '본문 앞부분',
+                metadata: {},
+              },
+            ],
+            count: 1,
+            total: 1,
+            offset: 0,
+            limit: 20,
+            nextOffset: null,
+            filters: {},
+          }),
+      },
+      'agent',
+    )
+    renderPage(<ReportsPage />)
+
+    expect(await screen.findByRole('button', { name: /인계 결과 보고서/ })).toBeInTheDocument()
+  })
+
+  it('lets an agent read /chat but not the composer', async () => {
+    setup(
+      {
+        v1_list_threads: () =>
+          envelope({
+            threads: [
+              {
+                id: 'th-a15',
+                title: '인계 스레드',
+                status: 'active',
+                workspaceId: null,
+                createdAt: '2026-12-11T09:00:00Z',
+                messageCount: 1,
+                lastMessageAt: '2026-12-11T09:00:00Z',
+                lastMessage: '인계 내역',
+                openTasks: 1,
+                rootTask: null,
+              },
+            ],
+            count: 1,
+            total: 1,
+            offset: 0,
+            limit: 20,
+            nextOffset: null,
+          }),
+        v1_list_thread_messages: () =>
+          envelope({
+            thread: { id: 'th-a15', title: '인계 스레드', status: 'active', workspaceId: null, createdBy: null, createdAt: '2026-12-11T09:00:00Z' },
+            messages: [
+              {
+                id: 'm-a15',
+                threadId: 'th-a15',
+                taskId: null,
+                kind: 'message',
+                status: 'submitted',
+                summary: '인계',
+                text: '인계 내역입니다.',
+                revisionOf: null,
+                authorEntityId: 'entity-agent',
+                authorName: 'Agent One',
+                createdAt: '2026-12-11T09:00:00Z',
+              },
+            ],
+            count: 1,
+          }),
+      },
+      'agent',
+    )
+    renderPage(<ChatPage />)
+
+    expect((await screen.findAllByText('인계 스레드')).length).toBeGreaterThan(0)
+    expect(screen.queryByLabelText(/답장/)).toBeNull()
+    expect(screen.getByText(/답장·새 업무 요청은 관리자만/)).toBeInTheDocument()
+  })
+
+  it('shows a read-only notice instead of a FORBIDDEN error when an agent opens a thread it cannot read', async () => {
+    setup(
+      {
+        v1_list_threads: () =>
+          envelope({
+            threads: [
+              {
+                id: 'th-locked',
+                title: '관계 없는 스레드',
+                status: 'active',
+                workspaceId: null,
+                createdAt: '2026-12-11T09:00:00Z',
+                messageCount: 1,
+                lastMessageAt: '2026-12-11T09:00:00Z',
+                lastMessage: '목록에 남은 요약',
+                openTasks: 0,
+                rootTask: null,
+              },
+            ],
+            count: 1,
+            total: 1,
+            offset: 0,
+            limit: 20,
+            nextOffset: null,
+          }),
+        v1_list_thread_messages: () => ({
+          ok: false,
+          code: 'FORBIDDEN',
+          message: '이 대화를 읽을 권한이 없습니다.',
+          data: null,
+          requestId: 'req-2',
+        }),
+      },
+      'agent',
+    )
+    renderPage(<ChatPage />)
+
+    expect(await screen.findByText(/본문은 대화 관계자와 관리자만/)).toBeInTheDocument()
+    expect(screen.queryByText('FORBIDDEN')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps an admin-only screen closed to an agent', async () => {
+    setup({}, 'agent')
+    renderPage(<ApprovalsPage />)
+
+    expect(await screen.findByText(/이 화면은 관리자\(owner\)만 조회합니다/)).toBeInTheDocument()
+  })
+})
+

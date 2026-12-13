@@ -562,6 +562,22 @@
 - **확인하지 않은 것**: 운영 DB 미적용(마이그레이션 파일만). 실제 lmb 계정(`lmb@pickle.com`)의 `meta.capabilities`에 `orchestrate`가 있는지, 실제 msk·jhd 토큰으로 목록을 조회한 결과는 확인하지 못했다(관리자/각 계정 세션 없음). REAL-APP 아님.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용, 실제 계정 왕복 미검증)
 
+## D-070 기본 임대(lease) 간격을 20분에서 60분으로 늘린다
+
+- **결정**: `app_private.lease_interval_minutes(p_entity)`의 기본값을 20분에서 **60분**으로 바꾼다(새 마이그레이션 `20261213040000_lease_interval_60.sql`, 기존 함수 교체). 우선순위는 그대로다: 엔티티 `meta.limits.lease_interval_minutes` > 활성 정책 `limit.lease_interval_minutes` > 기본 60분(둘 다 1~100 clamp). `claim_task_impl`(v1_claim_task·v1_claim_next_task)과 `heartbeat_lease_impl`(v1_heartbeat_lease)이 이 값을 그대로 쓰므로 두 경로의 임대 간격이 함께 60분이 된다.
+- **이유**: 2026-12-13 이명박 님이 등록한 EXECUTE 업무 222bb013(“작업 기본 임대 시간 20분 → 60분 연장”). 운영 DB(04:06 KST)에 `limit.lease_*` 활성 행이 없어 20분이 적용되고 있었고, 실제 PR 작업이 20분 임대 안에 끝나지 않아 임대 연장·회수 왕복이 잦았다.
+- **바꾸지 않은 것**: `limit.lease_max_minutes`(기본 120분)와 회수(reclaim) 로직(`locked_until` 기준). 다만 기존 `meta_limit`/`policy_limit`이 값을 **1~100으로 clamp**하므로 정책 행이 없을 때 실제 최대는 120분이 아니라 **100분**이다(기존 동작, 이번에 손대지 않음). 그래서 기본 설정에서 한 임대는 선점 +60분 뒤 최대 +100분까지(추가 연장 1회, 40분분) 늘어나고, +100분을 지나면 `LEASE_MAX_REACHED`다. 회수 시점은 최대 60분 늦어진다.
+- **영향**: 응답 필드·오류 코드 의미 변화 없음(`leaseExpiresAt`·`leaseMaxAt`·`heartbeatCount` 그대로). 동시 임대 1건·같은 업무 재요청 시 같은 임대·다른 업무 `ACTIVE_LEASE_EXISTS` 동작 그대로. 동작이 길어진 임대는 회수(reclaim) 시점만 늦춘다 — 만료 판정은 여전히 `locked_until` 기준이다. `MASTER_SPEC.md` §8의 “기본 임대 20분” 서술은 **고치지 않았다**: AGENTS.md §6이 MASTER_SPEC 원문 유지와 변경 시 별도 승인·CI 무결성 해시 갱신을 요구하므로, 이번에는 DECISIONS에 변경을 남기고 MASTER_SPEC 수정은 사용자 승인 후 별도 PR로 남긴다.
+- **검증**: INTEGRATION `A13 default lease interval` 3건 — ① 선점 직후 `leaseExpiresAt`이 +60분(58~62분)이고 `locked_until - lease_started_at`이 60분 ② 하트비트가 60분씩 연장되고, 임대 시작 +상한(100분) 근처에서는 `leaseMaxAt`으로 잘리며, +100분을 지나면 `CONFLICT/LEASE_MAX_REACHED` ③ 활성 정책 `limit.lease_interval_minutes=30`이 있으면 기본값보다 우선. 전체 `npx vitest run --no-file-parallelism` **32파일 431건 통과**(INTEGRATION 210 + UNIT/MOCK 221).
+- **확인하지 않은 것**: 호스팅 Supabase에 미적용 → 실제 사이트의 `/agent` 임대 만료 표시는 아직 20분. REAL-APP 아님.
+## D-071 '최근 접속'의 하트비트는 행 인증된 실행자 이벤트만 센다
+
+- **결정**: `app_private.agent_last_seen`의 하트비트 출처를 `tasks.last_heartbeat_at`(claimed_by 기준)이 아니라 **`actor_entity_id = 실행자`인 `events.event_type='task.heartbeat'` 이벤트**만으로 좁힌다(새 마이그레이션 `20261213050000_a14_last_seen_heartbeat_actor.sql`). `login`(실행자 본인의 `binding.availability_observed`)·`event`(그 밖의 실행자 이벤트)·tie-break(heartbeat > login > event)는 D-068 그대로다.
+- **이유**: A11/D-068에서 `tasks.last_heartbeat_at`을 `claimed_by = 실행자` + `heartbeat_count > 0`으로 좁혔지만, `heartbeat_lease_impl`은 **관리자**가 남의 임대를 대신 연장해도 `claimed_by`를 그대로 두고 `last_heartbeat_at`·`heartbeat_count`만 갱신한다. 그래서 관리자가 대신 보낸 하트비트가 그 실행자의 '최근 접속'으로 보였다 — Codex 재리뷰 P2("Attribute heartbeats to their authenticated actor", 2026-12-12T18:58Z)와 뮤즈 R1 지적 1의 남은 부분(EXECUTE b1933c9b).
+- **대가**: 하트비트 이벤트가 보존 정책(P7 retention)으로 삭제되면 그 실행자의 하트비트 기록도 최근 접속에서 사라진다. 추정으로 채우지 않는다는 원칙(AGENTS.md §3)을 택했다. 이벤트 보존 기간이 짧아 문제가 되면 하트비트 작성자 컬럼을 별도로 남기는 후속 변경이 필요하다(이번 범위 아님).
+- **영향**: 응답 필드·이름·타입 변화 없음. 관리자 전용 경로만. 쿼리는 events(actor, event_type) 인덱스를 그대로 쓴다. 비용·권한·RLS 변화 없음.
+- **검증**: INTEGRATION `A11 agent last seen` 7건(기존 6 + 추가 1) — 추가 1건은 관리자가 에이전트의 임대를 대신 하트비트해도(claimed_by=에이전트, heartbeat_count=1, 이벤트 actor=관리자) 에이전트의 `lastSeenSource`가 변하지 않고, 이어서 에이전트 본인이 하트비트하면 `heartbeat`가 되는지 확인한다. origin/main(A12·A13·D-069~D-073) 병합 후 전체 32파일 439건 통과(INTEGRATION 218 · UNIT/MOCK 221).
+- **확인하지 않은 것**: 호스팅 Supabase 미적용 → 운영 `/agents` 화면 미검증. REAL-APP 아님.
 ## D-072 PLAN 총괄 고정 배정은 임대 회수·실패 재시도에서도 유지한다
 
 - **결정**: (1) A12 마이그레이션(`20261213020000_a12_plan_owner_routing.sql`, 아직 어느 환경에도 적용되지 않은 이 PR의 파일)에 `BEFORE UPDATE` 트리거 `app_private.tasks_keep_plan_owner`를 추가한다. `kind='PLAN'`·`payload.planOwnerHandle` 존재(A12가 배정한 업무)이고, 상태가 `open`으로 돌아가면서 `assigned_to = claimed_by`인 '수령자 복사' 배정이 null로 지워지는 순간 `app_private.plan_owner_agent()`로 배정을 되돌린다. 총괄이 없으면(`null`) 기존처럼 배정 없이 둔다. (2) `app_private.submit_user_input_impl`의 `search_path`를 `public`→`''`로 고정한다(AGENTS.md §4). 본문 객체 참조는 모두 `app_private.*`로 한정되어 있고 남는 것은 `pg_catalog`뿐이다.
@@ -572,7 +588,58 @@
 - **확인하지 않은 것**: 호스팅 Supabase 미적용이라 운영 DB에서의 동작·REAL-APP 왕복은 미검증. R2 리뷰 풀(뮤즈)은 GitHub status API 403으로 CI를 직접 조회하지 못해 보고 기준으로만 pass를 적었다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
-## D-075 관리자 비밀번호 지정은 Edge Function + service_role 전용 RPC로만 한다
+## D-073 임대 간격은 임대 최대를 넘지 않게 자른다 (큐 풀 지적 회귀)
+
+- **결정**: `app_private.lease_interval_minutes(p_entity)`가 `least(기존 값, app_private.lease_max_minutes(p_entity))`를 돌려주게 한다(A13 마이그레이션 `20261213040000_lease_interval_60.sql`의 함수 본문 한 곳만 수정). 우선순위(엔티티 meta > 활성 정책 > 기본 60분)와 임대 최대(선언 120분·clamp로 실효 100분)는 그대로다. `claim_task_impl`·`heartbeat_lease_impl` 본문은 복제하지 않았다.
+- **이유**: 2026-12-13 11:31 KST 큐 풀(황우석) 리뷰 지적(task 3566eaa9·report 3c9bc7bb). 활성 정책 `limit.lease_max_minutes=30`이고 `lease_interval_minutes` override가 없으면 간격이 60분이라 최초 선점이 `locked_until = now()+60분`이 되고 응답 `leaseMaxAt`은 `+30분`이 되어, 선점 직후부터 상한을 30분 넘겼다. heartbeat는 상한 이후 `LEASE_MAX_REACHED`만 돌려주고 이미 잡힌 `locked_until`은 그대로 두며, 회수는 `locked_until` 기준이라 넘긴 임대가 최대 30분 더 살아 있었다. 기본값이 20분이던 때도 간격>상한 조합은 깨졌지만, 20→60으로 바뀌면서 상한 20~59분의 정상 설정이 새로 영향권에 들어왔다.
+- **왜 claim 쪽이 아니라 간격 함수인가**: 간격 값은 선점(`locked_until`)과 하트비트 연장이 함께 쓰는 유일한 출처이고, 여기서 자르면 응답 `leaseExpiresAt`·`leaseMaxAt`과 DB `tasks.locked_until`이 같은 상한을 가리킨다. claim 함수를 복사해 clamp를 넣는 방식은 P2·A02 본문을 이 마이그레이션에 중복시켜 이후 변경에서 조용히 갈라질 위험이 있다.
+- **테스트로 확인한 것**: 회귀 INTEGRATION 1건(`A13 default lease interval` — 정책 `limit.lease_max_minutes=30`·간격 override 없음)이 수정 전 `expected 1797134386445 to be less than or equal to 1797132586445`(+60분 vs +30분)로 실제 실패했고, 수정 후 통과한다. 확인 항목: 응답 `leaseExpiresAt ≤ leaseMaxAt`, 저장값 `locked_until - lease_started_at = 30분`, 하트비트 연장도 상한 이하. 파일 전체 212건 통과.
+- **영향**: 간격이 상한보다 큰 설정에서만 간격이 짧아진다(그 경우 어차피 하트비트가 상한에서 잘려 왔다). 기본 설정(간격 60·상한 100)은 동작 변화 없음. 응답 필드·오류 코드·회수 로직·권한·비용 변화 없음.
+- **명세 차이**: `MASTER_SPEC.md` §8의 "기본 임대 20분" 서술은 이번에도 고치지 않았다(AGENTS.md §6: 원문 유지·변경은 별도 승인). 현재 코드(마이그레이션)는 기본 60분, 명세는 20분이며, 명세 변경은 사용자 승인 후 별도 PR이 필요하다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용 → 운영 DB에서 간격>상한 조합의 실제 동작은 미검증. REAL-APP 아님.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+## D-074 모바일 홈의 첫 화면에 긴급 건수와 업무 상태를 함께 표시
+
+- **이유** — 390×844 Chromium에서 실패 1건·승인 1건·긴급 알림 2건을 담은 동일한 관리자 fixture로 측정했다. 기존 홈의 첫 업무 상태 숫자는 위에서 805 CSS px 지점에 있어 하단 탭에 가렸다.
+- **결정** — 기존 900px 분기 안에서 홈 제목 옆에 새 업무 요청을 놓고, 긴급 항목 세 종류와 업무 상태 네 가지를 바로 표시한다. 집계 상세에는 관측 시각과 산출 근거를 둔다. 기존 위젯은 설정에 저장된 순서대로 요약 행을 제공하며, 행을 열면 본문·출처·원본 링크를 볼 수 있다. 공통 관리자 헤더의 긴 설명은 ‘화면 안내’로 열고, 홈에서 새 업무 요청을 누르면 대화의 작성 양식이 펼쳐진다.
+- **영향** — 관리자 화면의 탐색과 배치가 바뀐다. 서버 집계, 업무 접수 및 승인 절차는 기존 RPC를 사용한다. 집계를 읽지 못한 경우 수치 칸에는 ‘—’를 표시한다.
+- **검증** — 변경 후 같은 fixture의 첫 업무 상태 숫자는 357 CSS px에 표시된다. Chromium·WebKit에서 320·390·430·768·900px로 집계 상세, 실패 위젯, 개별 업무 열기·닫기, 새 요청 작성까지 확인했다. 정적 빌드의 9개 해상도 Chromium 스모크와 모바일 전용 UNIT/MOCK 회귀를 함께 실행한다.
+- **승인 상태** — 2026-12-13 사용자 요청으로 구현. 운영 반영은 PR 검토 후 승인 대상이다.
+
+## D-075 agent 역할의 읽기 전용 조회 — 보고서·스레드·일감 현황
+
+- **결정**: `agent` 역할이 보고서 목록·원본, 통합 채팅 스레드 목록, 전체 일감 현황을 읽을 수 있게 읽기 4종만 넓힌다(새 마이그레이션 `20261213060000_a15_agent_readonly_reads.sql`, P6 정의를 그대로 옮기고 역할 판정과 필터만 바꾼 `CREATE OR REPLACE`). `role <> 'admin'` → `role not in ('admin','agent')`.
+- **이유**: 2026-12-13 이명박 님이 승인한 EXECUTE 업무 `1500ccb0`(총괄 `lmb` 경유 지시). 지금은 부이→키링→장도연 인계 내역과 누가 어떤 일감을 점유 중인지 AI 실행자가 확인할 수 없어, 앞 단계 결과를 읽지 못한 채 같은 일을 다시 조사하거나 남의 임대를 건드릴 위험이 있었다. AGENTS.md §1의 “에이전트는 자신의 권한을 스스로 바꾸지 않는다”는 사용자 승인 범위 안이므로 예외가 아니다 — 다만 요청 범위(읽기) 밖으로 넓히지 않는다.
+- **민감 표식**: 보고서 `body`·일감 `payload`에 `restrictedToAdmin: true`가 있으면 agent 응답에서 제외한다. v1_list_reports·v1_list_tasks 는 count 와 목록 모두에서 빼고, v1_get_report 는 agent 에게 `NOT_FOUND`로 존재도 숨긴다. v1_list_threads 의 `messageCount`·`lastMessageAt`·`lastMessage` 미리보기도 같은 기준으로 거른다. 표식이 없는 기존 보고서·일감은 팀 공개로 본다(지금까지 관리자만 읽었으므로 새 노출이 생기지만, 그것이 이번 요청의 목적이다). 직접 항목뿐 아니라 중첩된 경로(수정본·답변·연결 일감·선행 일감·메시지 본문·agent 업무 피드)도 함께 거른다 — 아래 R1.
+- **허용(agent 읽기)**: `v1_list_reports` · `v1_get_report` · `v1_list_threads` · `v1_list_tasks` — 4종만. 채팅 메시지 본문 `v1_list_thread_messages` 의 **판정은 넓히지 않았다**: 대화 목록은 보이지만 본문은 기존 `thread_visible`(관리자, 그 스레드의 보고서 작성자, 열린 업무·본인 수령·본인 배정·원 개설 실행자)만 읽는다(R1에서 바뀐 것은 판정이 아니라 본문의 `restrictedToAdmin` 표식 필터다).
+- **계속 관리자 전용(금지)**: 설정 조회·변경(`v1_get_settings`, `v1_set_notification_preferences`), 승인·검수(`v1_decide_approval`, `v1_review_task`), 취소(`v1_cancel_task`), 바인딩·앱(`v1_register_app_binding`, `v1_observe_binding_availability`, `v1_list_bindings`), 스모크·레거시 생성(`v1_create_smoke_task`, `v1_import_legacy_batch`), 운영·백업·보존·비상정지(`v1_get_ops_summary`, `v1_list_backup_manifests`, `v1_record_backup_manifest`, `v1_apply_retention_policy`, `v1_emergency_stop`, `v1_clear_emergency_stop`), 학습 제안 평가·승격·롤백, 이관 컷오버 승인·롤백. `v1_list_agent_tasks`(자기 일감)·claim·heartbeat·submit·report_task_failure·풀 라우팅도 그대로다.
+- **화면**: `/tasks`·`/reports`·`/chat` 만 agent 에게 열었다(`AdminGate allowAgent`). agent 화면에서는 검수·취소·답장·새 업무 요청 같은 쓰기 조작을 내지 않고 “읽기 전용” 안내를 보여 준다. `/approvals`·`/settings`·`/apps` 등은 지금처럼 관리자 전용 게이트에서 거절한다. 화면 숨김은 권한이 아니며 서버 RPC가 최종 판정한다(AGENTS.md §4).
+- **영향**: 응답 필드·타입·페이지 계산 변화 없음. agent 의 읽기 범위만 넓어지고, restrictedToAdmin 표식이 있는 항목은 새로 노출되지 않는다. 비용·RLS·grant 변화 없음(app_private 직접 접근은 계속 거절).
+- **검증**: `INTEGRATION` `A15 agent read-only reads` 4건 — ① agent 가 4종을 ok:true 로 읽고 admin 응답과 같은 항목을 본다(잘못된 필터는 VALIDATION_ERROR) ② `v1_get_settings`·`v1_cancel_task`·`v1_list_bindings`·`v1_get_ops_summary`·`v1_decide_approval` 5종이 agent 에게 FORBIDDEN ③ restrictedToAdmin 보고서는 agent 목록·원본에서 빠지고 admin 에게는 보인다 ④ restrictedToAdmin 일감·스레드 미리보기가 agent 응답에서 빠진다. `UNIT/MOCK` `A15 agent read-only screens` 4건 — /tasks 목록·상세에서 검수·취소 버튼 없음, /reports 목록, /chat 목록·작성창 없음, /approvals 는 agent 에게 계속 거절. 기존 P6 테스트의 “agent FORBIDDEN” 기대 3곳은 새 계약에 맞춰 viewer 거절 + agent 읽기 허용으로 바꿨다(기대값 완화 아님 — 요구사항이 바뀐 부분만 교체).
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(마이그레이션 파일만) → 운영 DB의 실제 agent 세션 왕복은 미검증, REAL-APP 아님. 브라우저 스모크는 공개 라우트만 검사하므로 로그인한 agent 화면의 시각 확인은 별도다.
+- **상태**: INTEGRATION_PASS · UNIT_PASS (호스팅 DB 미적용)
+
+### D-075 R1 — restrictedToAdmin 의 중첩 경로를 막는다 (2026-12-13)
+
+- **리뷰 지적**: 큐 풀(P1)·뮤즈 풀이 같은 문제를 두 방향에서 지적했다 — 위 표식이 **직접 항목**만 거르고 ① `v1_get_report` 의 revisions(restricted 수정본 summary·작성자·시각)·answers(restricted 원본의 summary)·taskDetail(연결 일감 제목·목표) ② `v1_list_thread_messages` 의 메시지 본문(기존 A04 는 `thread_visible` 만 확인) ③ `v1_list_tasks` 의 dependsOn·`v1_list_threads` 의 rootTask·openTasks·정렬 시각 ④ 기존 `v1_list_agent_tasks` 피드로 새어 나간다. 황우석 님은 고정 head `e5b133b`에서 로컬 PGlite 의 agent RPC로 재현했다.
+- **판단**: 네 경로 모두 타당한 결함이다. 표식이 붙은 항목은 “관리자 전용”이므로 agent 에게 제목·요약·시각·집계만 보이는 것도 노출이다. 직접 경로와 같은 원칙(존재도 숨김)을 중첩 경로에도 적용한다.
+- **수정**: `app_private.restricted_to_admin(jsonb)` 한 곳으로 판정을 모으고, `v1_get_report`(수정본·답변·taskDetail·report.task) · `v1_list_reports`(report.task) · `v1_list_tasks`(dependsOn·waitingOn) · `v1_list_threads`(rootTask·openTasks·정렬 시각) · `v1_list_thread_messages`(메시지 본문) · `v1_list_agent_tasks`(restricted 일감 제외)에서 같은 기준으로 거른다. 응답 필드·타입·페이지 계산·정렬 규칙은 그대로 두고 값만 비운다(agent 에게는 `null`/`[]`/`0`).
+- **화면**: agent 가 관계 없는 스레드를 열면 서버가 `FORBIDDEN`(THREAD_NOT_VISIBLE)을 돌려주는데, 이를 오류 배너로 띄우면 고장처럼 보인다. `/chat` 은 읽기 전용 역할에게 “본문은 대화 관계자와 관리자만 볼 수 있습니다” 안내로 보여 주고 오류 배너를 내지 않는다(권한은 서버가 계속 판정).
+- **검증**: `INTEGRATION` `A15 agent read-only reads` 를 4건 → **9건**으로 늘렸다. 추가 5건: ① restricted 수정본·답변·연결 일감 제목·taskDetail 이 agent 응답에서 빠지고 admin 에게는 보인다 ② 대화를 볼 수 있는 agent 도 restricted 메시지 본문은 못 읽는다 ③ 스레드 요약의 openTasks·rootTask·lastMessageAt 이 restricted 를 빼고 계산된다 ④ 일감 목록의 dependsOn·waitingOn 이 restricted 선행을 빼고 계산된다 ⑤ restricted 일감은 agent 업무 피드에 오르지 않는다. `UNIT/MOCK` `A15 agent read-only screens` 는 4건 → **5건**(agent 가 관계 없는 스레드를 열 때 오류 배너 대신 읽기 전용 안내).
+- **확인하지 않은 것**: 호스팅 Supabase 미적용은 그대로다(REAL-APP 아님). `v1_claim_task` 는 이번에 바꾸지 않았다 — restricted 일감의 id 는 위 필터로 어떤 agent 응답에도 나오지 않으므로 추측으로만 도달할 수 있고, claim 판정 변경은 이번 리뷰 범위(읽기 노출) 밖이라 후속 결정으로 남긴다.
+- **상태**: INTEGRATION_PASS · UNIT_PASS (호스팅 DB 미적용)
+
+### D-075 R2 — 임대 문맥의 restricted 선행 결과를 막는다 (2026-12-13)
+
+- **리뷰 지적**: 자동 수정 R2 일감(`20853b60`)의 큐 풀 리뷰는 **고정 head `e5b133b`** 기준으로 ① `v1_get_report` 의 revisions·answers ② `v1_list_thread_messages` 의 메시지 본문 누출을 다시 지적했다. 같은 일감의 뮤즈 풀 리뷰는 `9e6ba6e` 재검토 결과 `pass`(네 경로 해결, 새 회귀 없음)였다.
+- **판단**: 큐 지적 2건은 **R1에서 이미 반영된 내용**이라 현재 head `9e6ba6e` 에서는 재현되지 않는다(인용한 줄 번호 `:199-203`·`:231-246` 은 `e5b133b` 판본의 위치와 일치 — 리뷰가 R1 이전 head를 고정해 본 것). 다만 같은 종류의 **남은 간접 경로**가 하나 있어 함께 막았다: `v1_get_task_context`(A03)가 임대한 업무의 `depends_on` 선행 결과를 제목·요약·본문·시각까지 붙여 주므로, 그 선행이 restrictedToAdmin 이면 agent 가 관리자 전용 결과를 읽을 수 있었다(로컬 PGlite agent RPC로 재현 → 수정 후 회귀 테스트로 고정).
+- **수정**: A15 마이그레이션 끝에 `v1_get_task_context` 를 `CREATE OR REPLACE` 로 다시 정의하고, 선행 결과 조회에 `(v_actor.role = 'admin' or not app_private.restricted_to_admin(t.payload))` 한 줄을 더했다. 판정·예산(12288B)·필드·정렬·limit 은 A03 그대로다.
+- **검증**: `INTEGRATION` `A15 agent read-only reads` 를 9건 → **10건**. 추가: restricted 선행 일감의 결과(보고서 id·제목·요약·시각)가 agent 임대 문맥의 `predecessors` 에서 빠지고 admin 에게는 그대로 보인다. R1 지적 재현 테스트(revisions·answers·메시지 본문)도 현재 head에서 통과함을 확인했다.
+- **R2 재검토 반영(코난, `bef9e1e` 지적 · 커밋 `fix(access): 임대 문맥의 제한 보고서 본문도 가린다`)**: R2 수정이 `v1_get_task_context` 선행 조회에서 **일감 payload만** 검사하고 보고서 `r.body`는 검사하지 않아, 제한 표식 없는 일감에 달린 `restrictedToAdmin: true` 보고서(요약·본문)가 agent 에게 노출되는 경로가 남아 있었다(P1). 같은 `where` 절에 `and (v_actor.role = 'admin' or not app_private.restricted_to_admin(r.body))` 한 줄을 더하고, 일감은 공개·보고서만 제한인 경우를 고정하는 INTEGRATION 1건(`A15 agent read-only reads` R2b)을 추가했다. 수정 전에는 agent 응답 `predecessors` 가 1건으로 채워져 실패하고, 수정 후 통과함을 확인했다(admin 에게는 그대로 보인다). A15 INTEGRATION은 **11건**이 되었다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(REAL-APP 아님). R2 리뷰 원문은 `/agent` 패킷에서 길이 상한으로 잘려(`payload.reviews` 가 `"고정 head e5b133b78be545a` 에서 절단) 후반부 항목은 확인하지 못했다.
+- **상태**: INTEGRATION_PASS · UNIT_PASS (호스팅 DB 미적용)
+
+## D-076 관리자 비밀번호 지정은 Edge Function + service_role 전용 RPC로만 한다
 
 - **결정**: (1) **본인 비밀번호 변경**은 `/settings` 맨 위의 '내 비밀번호 변경' 카드에서 `supabase.auth.updateUser({ password })`로 처리한다. 이 카드는 `AdminGate` **밖에** 두어 admin·agent·viewer 모두 자기 계정의 비밀번호를 바꿀 수 있게 하고, 대상 계정을 고르는 입력은 두지 않는다(본인 세션에만 적용되는 API다). (2) **관리자에 의한 에이전트 비밀번호 지정**은 새 Edge Function `supabase/functions/admin-update-password`가 수행한다. 함수는 Authorization 헤더의 JWT를 GoTrue로 검증해 호출자 uid를 얻고, service_role로 새 RPC `public.v1_admin_authorize_password_target(p_caller_auth_user_id, p_target_entity_id)`를 호출해 ① 호출자 `role='admin'·status='active'` ② 대상 `kind='agent'`(admin/viewer 불가) ③ 대상 `auth_user_id` 연결 여부를 서버에서 다시 판정한 뒤, `auth.admin.updateUserById`로 비밀번호를 바꾸고 `public.v1_record_entity_password_change(...)`로 감사 이벤트(`entity.password_change`)를 남긴다. (3) 두 공개 RPC는 `public`/`anon`/`authenticated`에서 execute를 회수하고 **service_role에만** 준다. 새 마이그레이션 `20261213070000_a16_admin_password_provisioning.sql`은 함수 3개(`app_private.agent_password_target` 헬퍼 + 공개 2개)만 추가하며 테이블·RLS·기존 RPC·`v1_whoami`·`entities.role` 구조를 바꾸지 않는다. (4) 화면은 `/agents` 상세(관리자 전용)의 '계정 비밀번호' 폼이 Edge Function을 호출하고, 401/403/404/422/502를 성공으로 표시하지 않는다.
 - **이유**: 2026-12-13 사용자 직접 지시(`a5378ce5`, “admin@aurora.com 하고픈데 슈퍼관리자계정 프론트0베이스말고 비번도 좀 변경가능한 화면도 만들고파”). 에이전트 계정 이메일은 내부용 주소(`@pickle.com`·`@cue.com`·`@muse.com`·`@keyring.com`·`@vooy.com`·`@aurora.local`)라 비밀번호 재설정 메일이 닿지 않아, 관리자가 직접 지정하는 경로가 실질적인 복구 수단이다. 동시에 제약대로 클라이언트가 `auth.users`를 직접 수정하지 않고(브라우저 `updateUser`는 본인만), service_role 키를 저장소·브라우저·PR에 두지 않으며, 요청 본문의 임의 user id를 신뢰하지 않는다(대상은 entity id로만 받고 `auth_user_id`는 서버가 찾는다).

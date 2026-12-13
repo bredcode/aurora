@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { AuroraMark } from '../components/AuroraMark'
 import {
+  IconBell,
   IconChat,
   IconChecklist,
   IconClose,
@@ -226,18 +227,18 @@ export function AppShell() {
           <div className="topbar-left">
             {isPhone ? (
               <Link to="/home" className="brand brand--compact" aria-label="AURORA 홈">
-                <AuroraMark size={30} />
+                <AuroraMark size={26} />
+                <span className="brand-word">AURORA</span>
               </Link>
-            ) : null}
-            <div className="topbar-titles">
-              <span className="topbar-kicker">Personal AI Workspace</span>
-              <span className="topbar-page">{pageTitle}</span>
-            </div>
+            ) : (
+              <div className="topbar-titles">
+                <span className="topbar-kicker">Personal AI Workspace</span>
+                <span className="topbar-page">{pageTitle}</span>
+              </div>
+            )}
           </div>
           <div className="topbar-right">
-            <Link className="btn btn--ghost topbar-link" to="/notifications">
-              알림 센터
-            </Link>
+            {!isPhone ? <Link className="btn btn--ghost topbar-link" to="/notifications">알림 센터</Link> : null}
             <span
               className={`badge ${env.configured ? 'badge--ok' : 'badge--muted'}`}
               aria-label={`서비스 설정 상태: ${env.configured ? '공개 설정 입력됨, 연결 검증 전' : '초기 설정 필요'}`}
@@ -245,6 +246,9 @@ export function AppShell() {
             >
               {env.configured ? '서비스 설정 완료' : '초기 설정 필요'}
             </span>
+            {isPhone ? (
+              <Link className="topbar-bell" to="/notifications" aria-label="알림 센터"><IconBell size={20} /></Link>
+            ) : null}
           </div>
         </header>
 

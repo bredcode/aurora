@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { auroraApi, type MessageKind, type ThreadMessage } from '../../lib/auroraApi'
 import { newRequestId, requestIdFor, stablePayload, type PendingRequest } from '../../lib/requestId'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
+import { useMediaQuery } from '../../lib/useMediaQuery'
 import { formatTime } from '../agent/agentLabels'
 import { messageKindLabel, taskStatusLabel } from '../admin/labels'
 import {
@@ -49,6 +50,8 @@ type ComposerMode = 'reply' | 'request'
  */
 export function ChatPage() {
   const operator = useOperator()
+  const phone = useMediaQuery('(max-width: 900px)')
+  const [params] = useSearchParams()
   const [selected, setSelected] = useState<string | null>(null)
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list')
   const [page, setPage] = useState(0)
@@ -69,7 +72,7 @@ export function ChatPage() {
     operator.client,
     `chat-threads:${query}:${page}`,
     () => auroraApi.listThreads(operator.client!, query || null, 20, page * 20),
-    { enabled: operator.isAdmin },
+    { enabled: operator.canReadOperations },
   )
 
   const activeThread = useMemo(() => {
@@ -85,8 +88,13 @@ export function ChatPage() {
     operator.client,
     `chat-messages:${activeThread?.id ?? 'none'}`,
     () => auroraApi.listThreadMessages(operator.client!, activeThread!.id, 100),
-    { enabled: operator.isAdmin && Boolean(activeThread) },
+    { enabled: operator.canReadOperations && Boolean(activeThread) },
   )
+
+  // A15 R1: agent 는 대화 목록은 읽지만 본문은 그 대화 관계자만 읽는다. 관계 없는 대화를 열면
+  // 서버가 FORBIDDEN 을 돌려주는데, 이를 오류 배너로 띄우면 화면이 고장 난 것처럼 보인다.
+  // 읽기 전용 역할에게는 “본문 열람 권한 없음” 안내로 보여 준다.
+  const messagesBlocked = messages.error?.code === 'FORBIDDEN'
 
   const run = async (label: string, action: () => Promise<{ ok: boolean; message: string }>) => {
     setBusy(label)
@@ -196,6 +204,55 @@ export function ChatPage() {
     )
   }
 
+  const intakeForm = (
+    <div className="form">
+      {!phone ? (
+        <div className="section-head">
+          <h3 className="card-title">새 스레드로 요청</h3>
+          <Badge tone="badge--muted">새 업무 요청</Badge>
+        </div>
+      ) : null}
+      <p className="subtle-note">
+        요청을 보내면 새 대화와 기획 업무가 생깁니다. 기존 대화에 추가하려면 해당 대화에서 ‘새 업무 요청’을 선택하세요.
+      </p>
+      <div className="field">
+        <label className="label" htmlFor="intake-title-input">
+          제목 (선택)
+        </label>
+        <input
+          id="intake-title-input"
+          className="input"
+          value={intake.title}
+          onChange={(event) => setIntake({ ...intake, title: event.target.value })}
+          placeholder="예: 12월 무료 혜택 조사"
+        />
+      </div>
+      <div className="field">
+        <label className="label" htmlFor="intake-text">
+          요청 <span className="req">*</span>
+        </label>
+        <textarea
+          id="intake-text"
+          className="textarea"
+          value={intake.text}
+          onChange={(event) => setIntake({ ...intake, text: event.target.value })}
+          placeholder="하고 싶은 일을 그대로 적으세요."
+        />
+      </div>
+      <button
+        type="button"
+        className="btn btn--primary"
+        onClick={() => void submitIntake()}
+        disabled={!operator.isAdmin || busy !== null || !intake.text.trim()}
+      >
+        {busy === 'intake' ? '접수 중…' : '요청 보내기'}
+      </button>
+      <p className="subtle-note">
+        계획과 검증 결과는 업무 화면에서 확인할 수 있습니다.
+      </p>
+    </div>
+  )
+
   return (
     <>
       <PageHeader
@@ -208,8 +265,8 @@ export function ChatPage() {
           </>
         }
       />
-      <AdminGate operator={operator}>
-        <ApiFailure error={threads.error ?? messages.error} />
+      <AdminGate operator={operator} allowAgent>
+        <ApiFailure error={threads.error ?? (messagesBlocked ? null : messages.error)} />
         {message ? (
           <div className="notice notice--ok" role="status">
             {message}
@@ -229,6 +286,12 @@ export function ChatPage() {
               </h2>
               <Badge tone="badge--muted">{threads.data?.total ?? 0}건</Badge>
             </div>
+            {phone ? (
+              <details className="chat-intake mobile-disclosure" open={params.get('compose') === 'new'}>
+                <summary>새 스레드로 요청</summary>
+                {intakeForm}
+              </details>
+            ) : null}
             <div className="field">
               <label className="label" htmlFor="thread-search">
                 스레드 검색
@@ -280,52 +343,7 @@ export function ChatPage() {
               onOffset={(next) => setPage(Math.floor(next / 20))}
             />
 
-            <div className="form">
-              <div className="section-head">
-                <h3 className="card-title">새 스레드로 요청</h3>
-                <Badge tone="badge--muted">새 업무 요청</Badge>
-              </div>
-              <p className="subtle-note">
-                새 스레드를 열고 그 안에 PLAN 업무를 만듭니다. 이미 있는 대화에 요청하려면 그 스레드를 연 뒤 작성
-                화면에서 “새 업무 요청”을 고르세요.
-              </p>
-              <div className="field">
-                <label className="label" htmlFor="intake-title-input">
-                  제목 (선택)
-                </label>
-                <input
-                  id="intake-title-input"
-                  className="input"
-                  value={intake.title}
-                  onChange={(event) => setIntake({ ...intake, title: event.target.value })}
-                  placeholder="예: 12월 무료 혜택 조사"
-                />
-              </div>
-              <div className="field">
-                <label className="label" htmlFor="intake-text">
-                  요청 <span className="req">*</span>
-                </label>
-                <textarea
-                  id="intake-text"
-                  className="textarea"
-                  value={intake.text}
-                  onChange={(event) => setIntake({ ...intake, text: event.target.value })}
-                  placeholder="하고 싶은 일을 그대로 적으세요."
-                />
-              </div>
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => void submitIntake()}
-                disabled={busy !== null || !intake.text.trim()}
-              >
-                {busy === 'intake' ? '접수 중…' : '요청 보내기'}
-              </button>
-              <p className="subtle-note">
-                서버가 자유 텍스트를 분류해 PLAN 업무를 만듭니다. 여기서 계획을 직접 승인하지 않고 결과는 업무·검증
-                화면에서 확인합니다.
-              </p>
-            </div>
+            {!phone ? intakeForm : null}
           </section>
 
           <section className="card chat-pane chat-pane--detail" aria-labelledby="thread-view-title">
@@ -352,6 +370,11 @@ export function ChatPage() {
 
             {!activeThread ? (
               <Empty>목록에서 스레드를 고르면 메시지가 표시됩니다.</Empty>
+            ) : messagesBlocked ? (
+              <Empty>
+                이 대화의 본문은 대화 관계자와 관리자만 볼 수 있습니다. 읽기 전용 역할에서는 목록의 요약만
+                보입니다.
+              </Empty>
             ) : messages.loading && !messages.data ? (
               <Loading label="메시지를 불러오는 중…" />
             ) : messages.data && messages.data.messages.length === 0 ? (
@@ -384,7 +407,13 @@ export function ChatPage() {
               </p>
             ) : null}
 
-            {activeThread ? (
+            {activeThread && !operator.isAdmin ? (
+              <p className="subtle-note">
+                읽기 전용으로 보고 있습니다(AI 실행자 역할). 답장·새 업무 요청은 관리자만 할 수 있습니다.
+              </p>
+            ) : null}
+
+            {activeThread && operator.isAdmin ? (
               <div className="composer composer-bar">
                 <div className="composer-mode" role="group" aria-label="보내기 방식">
                   <button

@@ -9,7 +9,7 @@ import {
   formatPercent,
   taskStatusLabel,
 } from '../admin/labels'
-import { ApiFailure, Avatar, Badge, CompactList, CompactRow, DetailSheet, Empty, Loading, Stat } from '../admin/ui'
+import { ApiFailure, Avatar, Badge, CompactList, CompactRow, DetailList, DetailSheet, Empty, Loading, Stat } from '../admin/ui'
 import { useDetailSelection } from '../admin/useDetailSelection'
 import {
   loadPreferences,
@@ -19,6 +19,8 @@ import {
   toggleWidget,
 } from '../../lib/preferences'
 import { resolvePublicEnv } from '../../lib/env'
+import { useMediaQuery } from '../../lib/useMediaQuery'
+import { IconBell, IconChecklist, IconPulse, IconReport, IconShield, IconTarget } from '../../components/icons'
 
 const WIDGET_TITLES: Record<string, string> = {
   briefing: '브리핑',
@@ -27,6 +29,43 @@ const WIDGET_TITLES: Record<string, string> = {
   approvals: '승인 대기',
   free: '무료 자원',
   today: '오늘 계획',
+}
+
+const WIDGET_ICONS = {
+  briefing: IconReport, changes: IconPulse, failures: IconBell,
+  approvals: IconShield, free: IconTarget, today: IconChecklist,
+}
+
+function HomeWidget({ phone, id, title = WIDGET_TITLES[id], badge, preview, children }: {
+  phone: boolean
+  id: keyof typeof WIDGET_ICONS
+  title?: string
+  badge: ReactNode
+  preview: string
+  children: ReactNode
+}) {
+  if (phone) {
+    const Icon = WIDGET_ICONS[id]
+    return (
+      <details className="widget-row">
+        <summary>
+          <Icon size={19} />
+          <strong>{WIDGET_TITLES[id]}</strong>
+          <span className="widget-preview">{preview}</span>
+        </summary>
+        <div className="widget-body">
+          <div className="card-head"><h3 className="card-title">{title}</h3>{badge}</div>
+          {children}
+        </div>
+      </details>
+    )
+  }
+  return (
+    <article className="card">
+      <div className="card-head"><h2 className="card-title">{title}</h2>{badge}</div>
+      {children}
+    </article>
+  )
 }
 
 /**
@@ -48,6 +87,7 @@ const WIDGET_TITLES: Record<string, string> = {
  */
 export function HomePage() {
   const env = resolvePublicEnv()
+  const phone = useMediaQuery('(max-width: 900px)')
   const operator = useOperator()
   const [prefs, setPrefs] = useState(() => loadPreferences())
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -101,6 +141,36 @@ export function HomePage() {
   const unreadCritical = facts?.counts.unreadCritical ?? 0
   const urgentCount = failureCount + approvalsWaiting + unreadCritical
   const urgentKnown = Boolean(facts)
+  const urgentTitle = !urgentKnown
+    ? (briefing.error ? '긴급 항목 집계 불가' : '긴급 항목 집계 중')
+    : urgentCount === 0 ? '지금 처리할 실패·승인이 없습니다' : `지금 처리할 ${urgentCount}건`
+  const missing = '관제 집계를 불러오지 못했습니다'
+  const metrics = [
+    {
+      label: '진행 중',
+      value: queue ? queue.claimed + queue.submitted : '—',
+      hint: queue ? `실행 중 ${queue.claimed} · 제출됨 ${queue.submitted}` : missing,
+      tone: 'stat--accent',
+    },
+    {
+      label: '대기',
+      value: queue ? queue.open + queue.waitingDependency + queue.waitingApproval : '—',
+      hint: queue ? `준비 ${queue.open} · 선행 ${queue.waitingDependency} · 승인 ${queue.waitingApproval}` : missing,
+    },
+    { label: '완료 (7일)', value: ops.data?.completion.done7d ?? '—', hint: ops.data?.completion.note ?? missing },
+    {
+      label: '실패 (7일)',
+      value: ops.data?.completion.failed7d ?? '—',
+      hint: ops.data ? `재시도 ${ops.data.retries.retryCount7d}회` : missing,
+    },
+  ]
+  const queueLinks = (
+    <div className="btn-row">
+      <Link className="btn" to="/tasks?status=claimed">진행 중 업무</Link>
+      <Link className="btn btn--ghost" to="/tasks?ready=1">지금 가져갈 수 있는 업무</Link>
+      <Link className="btn btn--ghost" to="/ops">관제 지표</Link>
+    </div>
+  )
 
   const lastContactFor = (agentId: string) => {
     const rows = (bindings.data?.bindings ?? []).filter((binding) => binding.agentId === agentId)
@@ -133,11 +203,14 @@ export function HomePage() {
 
   const cards: Record<string, ReactNode> = {
     briefing: facts ? (
-      <article className="card" key="briefing">
-        <div className="card-head">
-          <h2 className="card-title">브리핑 · {briefing.data?.forDate}</h2>
-          <Badge tone="badge--wait">SQL 집계 · AI 요약 아님</Badge>
-        </div>
+      <HomeWidget
+        phone={phone}
+        key="briefing"
+        id="briefing"
+        title={`브리핑 · ${briefing.data?.forDate}`}
+        preview={`전일 완료 ${facts.counts.completed}건`}
+        badge={<Badge tone="badge--wait">SQL 집계 · AI 요약 아님</Badge>}
+      >
         <p className="card-text">{observation?.note}</p>
         <div className="stat-row">
           <Stat label="완료" value={facts.counts.completed} hint="전일 00:00–24:00 KST" />
@@ -151,17 +224,17 @@ export function HomePage() {
             ? '알 수 없음'
             : `${observation.observationDelaySeconds}초`}
         </p>
-      </article>
+      </HomeWidget>
     ) : null,
 
     approvals: facts ? (
-      <article className="card" key="approvals">
-        <div className="card-head">
-          <h2 className="card-title">승인 대기</h2>
-          <Badge tone={facts.counts.approvalsWaiting > 0 ? 'badge--warn' : 'badge--ok'}>
-            {facts.counts.approvalsWaiting}건
-          </Badge>
-        </div>
+      <HomeWidget
+        phone={phone}
+        key="approvals"
+        id="approvals"
+        preview={`${facts.counts.approvalsWaiting}건`}
+        badge={<Badge tone={facts.counts.approvalsWaiting > 0 ? 'badge--warn' : 'badge--ok'}>{facts.counts.approvalsWaiting}건</Badge>}
+      >
         <p className="card-text">
           긴급 알림 {facts.counts.unreadCritical}건 · 중요 알림 {facts.counts.unreadImportant}건이 미확인입니다.
         </p>
@@ -173,15 +246,17 @@ export function HomePage() {
             알림 확인
           </Link>
         </div>
-      </article>
+      </HomeWidget>
     ) : null,
 
     changes: facts ? (
-      <article className="card" key="changes">
-        <div className="card-head">
-          <h2 className="card-title">중요한 변화</h2>
-          <Badge tone="badge--muted">전일</Badge>
-        </div>
+      <HomeWidget
+        phone={phone}
+        key="changes"
+        id="changes"
+        preview={`새 보고서 ${facts.counts.newReports}건`}
+        badge={<Badge>전일</Badge>}
+      >
         <p className="card-text">
           검증된 보고서 {facts.counts.verifiedReports}건 · 새 보고서 {facts.counts.newReports}건 · 기억 활성화{' '}
           {facts.counts.knowledgeActivated}건.
@@ -190,15 +265,17 @@ export function HomePage() {
         <Link className="btn btn--ghost" to="/reports">
           보고서 열기
         </Link>
-      </article>
+      </HomeWidget>
     ) : null,
 
     free: ops.data ? (
-      <article className="card" key="free">
-        <div className="card-head">
-          <h2 className="card-title">무료 자원</h2>
-          <Badge tone={bandBadge(ops.data.freeResources.db.band)}>{bandLabel(ops.data.freeResources.db.band)}</Badge>
-        </div>
+      <HomeWidget
+        phone={phone}
+        key="free"
+        id="free"
+        preview={`DB ${formatPercent(ops.data.freeResources.db.percent)}`}
+        badge={<Badge tone={bandBadge(ops.data.freeResources.db.band)}>{bandLabel(ops.data.freeResources.db.band)}</Badge>}
+      >
         <p className="card-text">
           DB {formatPercent(ops.data.freeResources.db.percent)} · 한도{' '}
           {ops.data.freeResources.db.limitBytes.toLocaleString('ko-KR')} bytes
@@ -210,17 +287,17 @@ export function HomePage() {
         <Link className="btn btn--ghost" to="/ops">
           관제 열기
         </Link>
-      </article>
+      </HomeWidget>
     ) : null,
 
     failures: facts ? (
-      <article className="card" key="failures">
-        <div className="card-head">
-          <h2 className="card-title">실패·차단</h2>
-          <Badge tone={facts.counts.failures > 0 ? 'badge--warn' : 'badge--ok'}>
-            전일 {facts.counts.failures}건
-          </Badge>
-        </div>
+      <HomeWidget
+        phone={phone}
+        key="failures"
+        id="failures"
+        preview={`전일 ${facts.counts.failures}건`}
+        badge={<Badge tone={facts.counts.failures > 0 ? 'badge--warn' : 'badge--ok'}>전일 {facts.counts.failures}건</Badge>}
+      >
         {facts.counts.failures === 0 ? (
           <Empty>전일 실패·차단으로 기록된 업무가 없습니다.</Empty>
         ) : (
@@ -242,15 +319,17 @@ export function HomePage() {
             앞부분 {facts.failures.length}건만 표시합니다. 전체 {facts.counts.failures}건은 업무 화면에서 확인하세요.
           </p>
         ) : null}
-      </article>
+      </HomeWidget>
     ) : null,
 
     today: facts ? (
-      <article className="card" key="today">
-        <div className="card-head">
-          <h2 className="card-title">오늘 계획</h2>
-          <Badge tone="badge--muted">{facts.todayPlan.length}건</Badge>
-        </div>
+      <HomeWidget
+        phone={phone}
+        key="today"
+        id="today"
+        preview={`마감 ${facts.todayPlan.length}건`}
+        badge={<Badge>{facts.todayPlan.length}건</Badge>}
+      >
         {facts.todayPlan.length === 0 ? (
           <Empty>오늘 마감으로 잡힌 업무가 없습니다.</Empty>
         ) : (
@@ -267,34 +346,40 @@ export function HomePage() {
             ))}
           </CompactList>
         )}
-      </article>
+      </HomeWidget>
     ) : null,
   }
 
   return (
     <>
-      <section className="page-head" aria-labelledby="home-title">
+      <section className="page-head home-head" aria-labelledby="home-title">
         <h1 id="home-title" className="page-title">
           오늘의 운영 상태
         </h1>
-        <p className="page-lead">
-          지금 처리할 일, 오늘의 숫자, 인력과 마지막 관측, 무료 한도를 순서대로 봅니다. 숫자는 서버가 실제 행으로
-          계산한 집계이며, 요약 AI가 없으므로 AI가 쓴 요약으로 표시하지 않습니다.
-        </p>
-        <div className="btn-row">
-          <Link className="btn btn--primary" to="/chat">
-            새 업무 요청
-          </Link>
-          <Link className="btn" to="/tasks">
-            업무 대기열 열기
-          </Link>
-          <Link className="btn btn--ghost" to="/notifications">
-            알림 센터
-          </Link>
-          <Link className="btn btn--ghost" to="/agent">
-            AI 워커 화면 열기
-          </Link>
-        </div>
+        {phone ? (
+          <Link className="btn btn--primary" to="/chat?compose=new">새 업무 요청</Link>
+        ) : (
+          <>
+            <p className="page-lead">
+              지금 처리할 일, 오늘의 숫자, 인력과 마지막 관측, 무료 한도를 순서대로 봅니다. 숫자는 서버가 실제 행으로
+              계산한 집계이며, 요약 AI가 없으므로 AI가 쓴 요약으로 표시하지 않습니다.
+            </p>
+            <div className="btn-row">
+              <Link className="btn btn--primary" to="/chat">
+                새 업무 요청
+              </Link>
+              <Link className="btn" to="/tasks">
+                업무 대기열 열기
+              </Link>
+              <Link className="btn btn--ghost" to="/notifications">
+                알림 센터
+              </Link>
+              <Link className="btn btn--ghost" to="/agent">
+                AI 워커 화면 열기
+              </Link>
+            </div>
+          </>
+        )}
       </section>
 
       {!operator.env.configured ? (
@@ -319,120 +404,111 @@ export function HomePage() {
           <ApiFailure error={briefing.error ?? ops.error} />
           {briefing.loading && !facts ? <Loading label="브리핑 집계를 불러오는 중…" /> : null}
 
-          <section
-            className={`alert-banner${urgentCount === 0 && urgentKnown ? ' alert-banner--clear' : ''}`}
-            aria-labelledby="home-urgent-title"
-          >
-            <div className="alert-banner-head">
-              <div>
-                <p className="page-eyebrow">지금 확인할 것</p>
-                <h2 id="home-urgent-title" className="alert-banner-title">
-                  {!urgentKnown
-                    ? '브리핑을 불러오지 못해 긴급 항목을 셀 수 없습니다'
-                    : urgentCount === 0
-                      ? '지금 처리할 실패·승인이 없습니다'
-                      : `지금 처리할 ${urgentCount}건`}
-                </h2>
+          {phone ? (
+            <section className={`urgent-overview${urgentKnown && urgentCount > 0 ? ' urgent-overview--active' : ''}`} aria-labelledby="home-urgent-title">
+              <h2 id="home-urgent-title"><IconBell size={18} />{urgentTitle}</h2>
+              <div className="urgent-counts">
+                <Link to="/tasks"><span>전일 실패·차단</span><strong>{urgentKnown ? failureCount : '—'}</strong></Link>
+                <Link to="/approvals"><span>승인 대기</span><strong>{urgentKnown ? approvalsWaiting : '—'}</strong></Link>
+                <Link to="/notifications"><span>미확인 긴급 알림</span><strong>{urgentKnown ? unreadCritical : '—'}</strong></Link>
               </div>
-              <div className="btn-row">
-                <Link className="btn" to="/approvals">
-                  승인 {approvalsKnownText(facts)}
-                </Link>
-                <Link className="btn btn--ghost" to="/tasks?status=failed">
-                  실패 업무
-                </Link>
-                <Link className="btn btn--ghost" to="/notifications">
-                  긴급 알림
-                </Link>
+              {failureCount > 0 ? (
+                <details className="mobile-disclosure">
+                  <summary>실패·차단 내역</summary>
+                  <p className="card-text">{failureCodeSummary(failures)}{failures.length < failureCount ? ` · 표본 ${failures.length}건` : ''}</p>
+                  <div className="btn-row">
+                    <Link className="btn" to="/tasks?status=failed">실패 업무</Link>
+                    <Link className="btn" to="/tasks?status=blocked">차단 업무</Link>
+                  </div>
+                </details>
+              ) : null}
+            </section>
+          ) : (
+            <section
+              className={`alert-banner${urgentCount === 0 && urgentKnown ? ' alert-banner--clear' : ''}`}
+              aria-labelledby="home-urgent-title"
+            >
+              <div className="alert-banner-head">
+                <div>
+                  <p className="page-eyebrow">지금 확인할 것</p>
+                  <h2 id="home-urgent-title" className="alert-banner-title">
+                    {urgentTitle}
+                  </h2>
+                </div>
+                <div className="btn-row">
+                  <Link className="btn" to="/approvals">
+                    승인 {approvalsKnownText(facts)}
+                  </Link>
+                  <Link className="btn btn--ghost" to="/tasks?status=failed">
+                    실패 업무
+                  </Link>
+                  <Link className="btn btn--ghost" to="/notifications">
+                    긴급 알림
+                  </Link>
+                </div>
               </div>
-            </div>
-            {urgentKnown ? (
-              urgentCount === 0 ? (
-                <p className="card-text">
-                  전일 실패·차단 0건 · 승인 대기 0건 · 미확인 긴급 알림 0건입니다. 이 배너는 위젯 설정으로 숨길 수
-                  없습니다.
-                </p>
+              {urgentKnown ? (
+                urgentCount === 0 ? (
+                  <p className="card-text">
+                    전일 실패·차단 0건 · 승인 대기 0건 · 미확인 긴급 알림 0건입니다. 이 배너는 위젯 설정으로 숨길 수
+                    없습니다.
+                  </p>
+                ) : (
+                  <ul className="alert-list">
+                    {failureCount > 0 ? (
+                      <li className="alert-item">
+                        <strong>전일 실패·차단 {failureCount}건</strong>
+                        <span>
+                          {failureCodeSummary(failures)}
+                          {failures.length < failureCount ? ` · 표본 ${failures.length}건` : ''}
+                        </span>
+                      </li>
+                    ) : null}
+                    {approvalsWaiting > 0 ? (
+                      <li className="alert-item">
+                        <strong>승인 대기 {approvalsWaiting}건</strong>
+                        <span>payload 해시·만료·대상을 확인한 뒤 승인하거나 반려합니다.</span>
+                      </li>
+                    ) : null}
+                    {unreadCritical > 0 ? (
+                      <li className="alert-item">
+                        <strong>미확인 긴급 알림 {unreadCritical}건</strong>
+                        <span>방해 금지 시간에도 긴급 알림은 숨기지 않습니다.</span>
+                      </li>
+                    ) : null}
+                  </ul>
+                )
               ) : (
-                <ul className="alert-list">
-                  {failureCount > 0 ? (
-                    <li className="alert-item">
-                      <strong>전일 실패·차단 {failureCount}건</strong>
-                      <span>
-                        {failureCodeSummary(failures)}
-                        {failures.length < failureCount ? ` · 표본 ${failures.length}건` : ''}
-                      </span>
-                    </li>
-                  ) : null}
-                  {approvalsWaiting > 0 ? (
-                    <li className="alert-item">
-                      <strong>승인 대기 {approvalsWaiting}건</strong>
-                      <span>payload 해시·만료·대상을 확인한 뒤 승인하거나 반려합니다.</span>
-                    </li>
-                  ) : null}
-                  {unreadCritical > 0 ? (
-                    <li className="alert-item">
-                      <strong>미확인 긴급 알림 {unreadCritical}건</strong>
-                      <span>방해 금지 시간에도 긴급 알림은 숨기지 않습니다.</span>
-                    </li>
-                  ) : null}
-                </ul>
-              )
-            ) : (
-              <p className="card-text">브리핑 RPC가 답하지 않아 0건이라고 말하지 않습니다. 위 오류 코드를 확인하세요.</p>
-            )}
-            <p className="subtle-note">
-              실패·승인·긴급 알림은 위젯 숨김과 무관하게 항상 표시됩니다. 숨길 수 있는 것은 아래 숫자 카드뿐입니다.
-            </p>
-          </section>
+                <p className="card-text">브리핑 RPC가 답하지 않아 0건이라고 말하지 않습니다. 위 오류 코드를 확인하세요.</p>
+              )}
+              <p className="subtle-note">
+                실패·승인·긴급 알림은 위젯 숨김과 무관하게 항상 표시됩니다. 숨길 수 있는 것은 아래 숫자 카드뿐입니다.
+              </p>
+            </section>
+          )}
 
-          <section className="card" aria-labelledby="home-status-title">
+          <section className="card queue-overview" aria-labelledby="home-status-title">
             <div className="card-head">
               <h2 id="home-status-title" className="card-title">
                 업무 상태 요약
               </h2>
-              <Badge tone="badge--muted">관제 집계 {ops.data ? formatTime(ops.data.observedAt) : '미관측'}</Badge>
+              {phone ? <Link to="/tasks" className="queue-link">업무 대기열 <span aria-hidden="true">›</span></Link>
+                : <Badge tone="badge--muted">관제 집계 {ops.data ? formatTime(ops.data.observedAt) : '미관측'}</Badge>}
             </div>
             <div className="stat-row">
-              <Stat
-                label="진행 중"
-                value={queue ? queue.claimed + queue.submitted : '—'}
-                hint={queue ? `실행 중 ${queue.claimed} · 제출됨 ${queue.submitted}` : '관제 집계를 불러오지 못했습니다'}
-                tone="stat--accent"
-              />
-              <Stat
-                label="대기"
-                value={queue ? queue.open + queue.waitingDependency + queue.waitingApproval : '—'}
-                hint={
-                  queue
-                    ? `준비 ${queue.open} · 선행 ${queue.waitingDependency} · 승인 ${queue.waitingApproval}`
-                    : '관제 집계를 불러오지 못했습니다'
-                }
-              />
-              <Stat
-                label="완료 (7일)"
-                value={ops.data ? ops.data.completion.done7d : '—'}
-                hint={ops.data ? ops.data.completion.note : '관제 집계를 불러오지 못했습니다'}
-              />
-              <Stat
-                label="실패 (7일)"
-                value={ops.data ? ops.data.completion.failed7d : '—'}
-                hint={ops.data ? `재시도 ${ops.data.retries.retryCount7d}회` : '관제 집계를 불러오지 못했습니다'}
-              />
+              {metrics.map((metric) => <Stat key={metric.label} {...metric} hint={phone ? undefined : metric.hint} />)}
             </div>
-            <div className="btn-row">
-              <Link className="btn" to="/tasks?status=claimed">
-                진행 중 업무
-              </Link>
-              <Link className="btn btn--ghost" to="/tasks?ready=1">
-                지금 가져갈 수 있는 업무
-              </Link>
-              <Link className="btn btn--ghost" to="/ops">
-                관제 지표
-              </Link>
-            </div>
+            {phone ? (
+              <details className="mobile-disclosure">
+                <summary>집계 상세</summary>
+                <p className="card-meta">관제 집계 {ops.data ? formatTime(ops.data.observedAt) : '미관측'}</p>
+                <DetailList items={metrics.map(({ label, hint }) => ({ label, value: hint }))} />
+                {queueLinks}
+              </details>
+            ) : queueLinks}
           </section>
 
-          <div className="grid">
+          <div className="grid home-widgets">
             {visible.map((id) => cards[id] ?? null)}
           </div>
 
@@ -441,7 +517,7 @@ export function HomePage() {
               <h2 id="home-agents-title" className="card-title">
                 AI 인력 · 최근 관측 활동
               </h2>
-              <Badge tone="badge--muted">{agents.data?.count ?? 0}명</Badge>
+              <Badge tone="badge--muted">{agents.data ? `${agents.data.count}명` : '미확인'}</Badge>
             </div>
             {agents.error ? (
               <p className="card-meta">
@@ -725,6 +801,7 @@ export function HomePage() {
             </article>
           </div>
         </details>
+        {phone ? <Link className="btn" to="/agent">AI 워커 화면 열기</Link> : null}
       </section>
 
       <section className="card" aria-labelledby="home-honesty-title">

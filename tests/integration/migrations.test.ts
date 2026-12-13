@@ -540,6 +540,7 @@ async function claimTask(
       checkpoint?: Record<string, unknown> | null
     }
     leaseExpiresAt: string
+    leaseMaxAt: string
   }>
 > {
   const args = requestId ? `'${taskId}', '${requestId}'::uuid` : `'${taskId}'`
@@ -3879,8 +3880,11 @@ describe('P6 reports', () => {
   })
 
   it('refuses a non-admin and invalid filters', async () => {
+    // A15: agent 역할은 이제 읽을 수 있다. 읽기를 허용하지 않는 역할(viewer)이 거절된다.
+    const viewer = await call('viewer', 'public.v1_list_reports')
+    expect(viewer.code).toBe('FORBIDDEN')
     const agent = await call('agent', 'public.v1_list_reports')
-    expect(agent.code).toBe('FORBIDDEN')
+    expect(agent.ok, JSON.stringify(agent)).toBe(true)
 
     const badKind = await call('admin', 'public.v1_list_reports', `'unknown'`)
     expect(badKind.code).toBe('VALIDATION_ERROR')
@@ -4556,8 +4560,12 @@ describe('P6 admin lists', () => {
     const bad = await call('admin', 'public.v1_list_tasks', `'unknown'`)
     expect(bad.code).toBe('VALIDATION_ERROR')
 
-    const agent = await call('agent', 'public.v1_list_tasks')
-    expect(agent.code).toBe('FORBIDDEN')
+    // A15: agent 역할은 이제 대기열 현황을 읽을 수 있다. viewer 는 계속 거절된다.
+    const viewer = await call('viewer', 'public.v1_list_tasks')
+    expect(viewer.code).toBe('FORBIDDEN')
+    const agent = await call<{ total: number }>('agent', 'public.v1_list_tasks')
+    expect(agent.ok, JSON.stringify(agent)).toBe(true)
+    expect(agent.data.total).toBe(5)
   })
 
   it('lists chat threads with their last message, open task count and root task', async () => {
@@ -4590,8 +4598,16 @@ describe('P6 admin lists', () => {
     const filtered = await call<{ total: number }>('admin', 'public.v1_list_threads', `'없는 검색어'`)
     expect(filtered.data.total).toBe(0)
 
-    const agent = await call('agent', 'public.v1_list_threads')
-    expect(agent.code).toBe('FORBIDDEN')
+    // A15: agent 역할은 이제 대화 목록을 읽을 수 있다. viewer 는 계속 거절된다.
+    const viewer = await call('viewer', 'public.v1_list_threads')
+    expect(viewer.code).toBe('FORBIDDEN')
+    const agent = await call<{ total: number; threads: { messageCount: number }[] }>(
+      'agent',
+      'public.v1_list_threads',
+    )
+    expect(agent.ok, JSON.stringify(agent)).toBe(true)
+    expect(agent.data.total).toBe(1)
+    expect(agent.data.threads[0].messageCount).toBe(1)
   })
 
   it('returns an agent detail with capabilities, bindings, tasks and memory counts', async () => {
@@ -6647,6 +6663,50 @@ describe('A11 agent last seen', () => {
     )
   })
 
+  it('does not credit a heartbeat an administrator sent on the agent lease', async () => {
+    const one = await agentId('agent1')
+
+    const taskId = await createTask('최근 접속 관리자 대리 하트비트')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+
+    // The agent's own claim is its last record (event).
+    let listed = await call<{
+      agents: { name: string; lastSeenAt: string | null; lastSeenSource: string | null }[]
+    }>('admin', 'public.v1_list_agents')
+    let row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('event')
+    const claimedAt = row?.lastSeenAt
+
+    // An administrator extends the agent's lease. claimed_by stays the agent, but the
+    // heartbeat event's actor is the administrator, so it is not the agent's access.
+    const proxyBeat = await call('admin', 'public.v1_heartbeat_lease', `'${taskId}', '대신 연장'`)
+    expect(proxyBeat.ok).toBe(true)
+    const stored = await query<{ claimed_by: string; heartbeat_count: number }>(
+      `select claimed_by, heartbeat_count from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(stored[0].claimed_by).toBe(one)
+    expect(stored[0].heartbeat_count).toBe(1)
+    const beatActors = await query<{ actor_entity_id: string }>(
+      `select actor_entity_id from app_private.events
+        where event_type = 'task.heartbeat' and target_id = '${taskId}'`,
+    )
+    expect(beatActors).toHaveLength(1)
+    expect(beatActors[0].actor_entity_id).not.toBe(one)
+
+    listed = await call('admin', 'public.v1_list_agents')
+    row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('event')
+    expect(row?.lastSeenAt).toBe(claimedAt)
+
+    // The agent's own heartbeat is its own record.
+    const ownBeat = await call('agent', 'public.v1_heartbeat_lease', `'${taskId}', '내가 연장'`)
+    expect(ownBeat.ok).toBe(true)
+    listed = await call('admin', 'public.v1_list_agents')
+    row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('heartbeat')
+  })
+
   it("takes only the executor's own binding contact as login, not an administrator observation", async () => {
     const one = await agentId('agent1')
 
@@ -6773,5 +6833,567 @@ describe('A11 agent last seen', () => {
     await expect(
       asAgent(() => query(`select app_private.agent_last_seen('${one}')`)),
     ).rejects.toMatchObject({ code: '42501' })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A15 — agent 역할의 읽기 전용 조회 (EXECUTE 1500ccb0)
+//   보고서·스레드·일감 현황은 agent 도 읽는다. 관리자 전용 쓰기·설정은 그대로 막힌다.
+//   restrictedToAdmin 표식이 있는 보고서·일감은 agent 응답에서 빠진다.
+// ---------------------------------------------------------------------------
+describe('A15 agent read-only reads', () => {
+  async function insertReportA15(options: {
+    summary: string
+    restricted?: boolean
+    taskId?: string | null
+    threadId?: string | null
+    kind?: string
+    revisionOf?: string | null
+  }): Promise<string> {
+    const body = options.restricted
+      ? `'{"text":"관리자 전용 본문","restrictedToAdmin":true}'::jsonb`
+      : `'{"text":"근거 본문 전체"}'::jsonb`
+    const rows = await query<{ id: string }>(
+      `insert into app_private.reports
+         (task_id, thread_id, author_entity_id, kind, status, summary, body, evidence, metadata, revision_of)
+       values (
+         ${options.taskId ? `'${options.taskId}'` : 'null'},
+         ${options.threadId ? `'${options.threadId}'` : 'null'},
+         (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+         '${options.kind ?? 'result'}',
+         'submitted',
+         '${options.summary}',
+         ${body},
+         '[]'::jsonb,
+         '{}'::jsonb,
+         ${options.revisionOf ? `'${options.revisionOf}'` : 'null'}
+       )
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  async function insertTaskA15(options: {
+    title: string
+    payload?: string
+    threadId?: string | null
+    dependsOn?: string[]
+  }): Promise<string> {
+    const depends = options.dependsOn?.length
+      ? `array[${options.dependsOn.map((id) => `'${id}'::uuid`).join(', ')}]::uuid[]`
+      : `'{}'::uuid[]`
+    const rows = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, payload, thread_id, depends_on, created_at, updated_at)
+       values (
+         '${options.title}',
+         'EXECUTE',
+         'open',
+         50,
+         ${options.payload ?? `'{}'::jsonb`},
+         ${options.threadId ? `'${options.threadId}'` : 'null'},
+         ${depends},
+         now(),
+         now()
+       )
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  it('lets an agent read reports, tasks and threads with the same shape as the admin', async () => {
+    const taskId = await insertTaskA15({ title: '읽기 업무' })
+    const reportId = await insertReportA15({ summary: '팀 공개 결과', taskId })
+
+    const agentReports = await call<{ reports: { id: string }[]; total: number; count: number }>(
+      'agent',
+      'public.v1_list_reports',
+    )
+    expect(agentReports.ok, JSON.stringify(agentReports)).toBe(true)
+    expect(agentReports.data.total).toBe(1)
+    expect(agentReports.data.reports[0].id).toBe(reportId)
+
+    const agentDetail = await call<{ report: { id: string; body: { text: string } }; taskDetail: { id: string } | null }>(
+      'agent',
+      'public.v1_get_report',
+      `'${reportId}'`,
+    )
+    expect(agentDetail.ok, JSON.stringify(agentDetail)).toBe(true)
+    expect(agentDetail.data.report.body.text).toBe('근거 본문 전체')
+    expect(agentDetail.data.taskDetail?.id).toBe(taskId)
+
+    const agentTasks = await call<{ tasks: { id: string; title: string }[]; total: number }>(
+      'agent',
+      'public.v1_list_tasks',
+    )
+    expect(agentTasks.ok, JSON.stringify(agentTasks)).toBe(true)
+    expect(agentTasks.data.total).toBe(1)
+    expect(agentTasks.data.tasks[0].title).toBe('읽기 업무')
+
+    const adminTasks = await call<{ tasks: { id: string; title: string }[]; total: number }>(
+      'admin',
+      'public.v1_list_tasks',
+    )
+    expect(adminTasks.ok).toBe(true)
+    expect(adminTasks.data.total).toBe(1)
+
+    const badFilter = await call('agent', 'public.v1_list_reports', `'unknown'`)
+    expect(badFilter.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('keeps the admin-only write, settings and binding RPCs closed to an agent', async () => {
+    const denied = [
+      ['public.v1_get_settings', ''],
+      ['public.v1_cancel_task', `gen_random_uuid(), 'agent tries'`],
+      ['public.v1_list_bindings', ''],
+      ['public.v1_get_ops_summary', ''],
+      ['public.v1_decide_approval', `gen_random_uuid(), 'approved', null`],
+    ] as const
+
+    for (const [fn, args] of denied) {
+      const answer = await call('agent', fn, args)
+      expect(answer.ok, `${fn}: ${JSON.stringify(answer)}`).toBe(false)
+      expect(answer.code, fn).toBe('FORBIDDEN')
+    }
+  })
+
+  it('hides restrictedToAdmin reports from an agent but not from the admin', async () => {
+    const openId = await insertReportA15({ summary: '팀 공개 보고서' })
+    const secretId = await insertReportA15({ summary: '관리자 전용 보고서', restricted: true })
+
+    const agentList = await call<{ reports: { id: string; summary: string }[]; total: number }>(
+      'agent',
+      'public.v1_list_reports',
+    )
+    expect(agentList.ok).toBe(true)
+    expect(agentList.data.total).toBe(1)
+    expect(agentList.data.reports.map((r) => r.id)).toEqual([openId])
+
+    const adminList = await call<{ reports: { id: string }[]; total: number }>('admin', 'public.v1_list_reports')
+    expect(adminList.data.total).toBe(2)
+    expect(adminList.data.reports.map((r) => r.id).sort()).toEqual([openId, secretId].sort())
+
+    const agentDetail = await call('agent', 'public.v1_get_report', `'${secretId}'`)
+    expect(agentDetail.ok).toBe(false)
+    expect(agentDetail.code).toBe('NOT_FOUND')
+
+    const adminDetail = await call<{ report: { body: { text: string } } }>(
+      'admin',
+      'public.v1_get_report',
+      `'${secretId}'`,
+    )
+    expect(adminDetail.ok, JSON.stringify(adminDetail)).toBe(true)
+    expect(adminDetail.data.report.body.text).toBe('관리자 전용 본문')
+  })
+
+  it('hides restrictedToAdmin tasks and their thread previews from an agent', async () => {
+    const thread = await query<{ id: string }>(
+      `insert into app_private.entities (kind, role, status, name)
+       values ('thread', 'agent', 'active', '인계 스레드')
+       returning id`,
+    )
+    const threadId = thread[0].id
+    await insertTaskA15({ title: '공개 업무', threadId })
+    await insertTaskA15({ title: '관리자 전용 업무', payload: `'{"restrictedToAdmin":true}'::jsonb`, threadId })
+    await insertReportA15({ summary: '공개 스레드 메시지', threadId, kind: 'message' })
+    await insertReportA15({ summary: '관리자 전용 메시지', threadId, kind: 'message', restricted: true })
+
+    const agentTasks = await call<{ tasks: { title: string }[]; total: number }>('agent', 'public.v1_list_tasks')
+    expect(agentTasks.ok).toBe(true)
+    expect(agentTasks.data.total).toBe(1)
+    expect(agentTasks.data.tasks.map((t) => t.title)).toEqual(['공개 업무'])
+
+    const adminTasks = await call<{ total: number }>('admin', 'public.v1_list_tasks')
+    expect(adminTasks.data.total).toBe(2)
+
+    const agentThreads = await call<{ threads: { messageCount: number; lastMessage: string | null }[] }>(
+      'agent',
+      'public.v1_list_threads',
+    )
+    expect(agentThreads.ok).toBe(true)
+    expect(agentThreads.data.threads[0].messageCount).toBe(1)
+    expect(agentThreads.data.threads[0].lastMessage).toBe('공개 스레드 메시지')
+
+    const adminThreads = await call<{ threads: { messageCount: number }[] }>('admin', 'public.v1_list_threads')
+    expect(adminThreads.data.threads[0].messageCount).toBe(2)
+  })
+
+  // R1 리뷰 지적 — restrictedToAdmin 의 **중첩 노출**. 직접 항목만 거르면 연결된
+  // restricted 수정본·원본·일감이 제목·요약·시각으로 다시 보인다(큐 P1·뮤즈).
+  it('R1: keeps restricted revisions, answers and linked tasks out of an agent report detail', async () => {
+    const restrictedTask = await insertTaskA15({
+      title: '관리자 전용 연결 업무',
+      payload: `'{"restrictedToAdmin":true}'::jsonb`,
+    })
+    const openTask = await insertTaskA15({ title: '공개 연결 업무' })
+    const baseId = await insertReportA15({ summary: '공개 보고서', taskId: openTask })
+    const restrictedRevision = await insertReportA15({
+      summary: '관리자 전용 수정본',
+      restricted: true,
+      revisionOf: baseId,
+    })
+    const restrictedParent = await insertReportA15({ summary: '관리자 전용 원본', restricted: true })
+    const answerId = await insertReportA15({ summary: '공개 반론', revisionOf: restrictedParent })
+    const publicOnRestrictedTask = await insertReportA15({
+      summary: '공개 보고서(제한 일감 연결)',
+      taskId: restrictedTask,
+    })
+
+    type Detail = {
+      revisions: { id: string; summary: string }[]
+      answers: { id: string; summary: string } | null
+      taskDetail: { id: string; title: string } | null
+      report: { task: { title: string } | null }
+    }
+
+    const agentBase = await call<Detail>('agent', 'public.v1_get_report', `'${baseId}'`)
+    expect(agentBase.ok, JSON.stringify(agentBase)).toBe(true)
+    expect(agentBase.data.revisions).toEqual([])
+    expect(agentBase.data.taskDetail?.id).toBe(openTask)
+    expect(agentBase.data.report.task?.title).toBe('공개 연결 업무')
+
+    const adminBase = await call<Detail>('admin', 'public.v1_get_report', `'${baseId}'`)
+    expect(adminBase.data.revisions.map((r) => r.id)).toEqual([restrictedRevision])
+
+    const agentAnswer = await call<Detail>('agent', 'public.v1_get_report', `'${answerId}'`)
+    expect(agentAnswer.ok, JSON.stringify(agentAnswer)).toBe(true)
+    expect(agentAnswer.data.answers).toBeNull()
+
+    const adminAnswer = await call<Detail>('admin', 'public.v1_get_report', `'${answerId}'`)
+    expect(adminAnswer.data.answers?.summary).toBe('관리자 전용 원본')
+
+    const agentRelated = await call<Detail>('agent', 'public.v1_get_report', `'${publicOnRestrictedTask}'`)
+    expect(agentRelated.ok, JSON.stringify(agentRelated)).toBe(true)
+    expect(agentRelated.data.taskDetail).toBeNull()
+    expect(agentRelated.data.report.task).toBeNull()
+
+    const adminRelated = await call<Detail>('admin', 'public.v1_get_report', `'${publicOnRestrictedTask}'`)
+    expect(adminRelated.data.taskDetail?.id).toBe(restrictedTask)
+
+    const agentList = await call<{ reports: { id: string; task: { title: string } | null }[] }>(
+      'agent',
+      'public.v1_list_reports',
+    )
+    expect(agentList.ok, JSON.stringify(agentList)).toBe(true)
+    expect(agentList.data.reports.find((r) => r.id === publicOnRestrictedTask)?.task).toBeNull()
+  })
+
+  it('R1: hides restricted message bodies in a thread the agent may read', async () => {
+    const thread = await query<{ id: string }>(
+      `insert into app_private.entities (kind, role, status, name)
+       values ('thread', 'agent', 'active', '메시지 스레드')
+       returning id`,
+    )
+    const threadId = thread[0].id
+    const openMessage = await insertReportA15({ summary: '공개 메시지', threadId, kind: 'message' })
+    const secretMessage = await insertReportA15({
+      summary: '관리자 전용 메시지',
+      threadId,
+      kind: 'message',
+      restricted: true,
+    })
+
+    const agentMessages = await call<{ messages: { id: string; text: string }[] }>(
+      'agent',
+      'public.v1_list_thread_messages',
+      `'${threadId}'`,
+    )
+    expect(agentMessages.ok, JSON.stringify(agentMessages)).toBe(true)
+    expect(agentMessages.data.messages.map((m) => m.id)).toEqual([openMessage])
+
+    const adminMessages = await call<{ messages: { id: string }[] }>(
+      'admin',
+      'public.v1_list_thread_messages',
+      `'${threadId}'`,
+    )
+    expect(adminMessages.data.messages.map((m) => m.id).sort()).toEqual([openMessage, secretMessage].sort())
+  })
+
+  it('R1: hides restricted tasks and their timestamps in thread summaries for an agent', async () => {
+    const thread = await query<{ id: string }>(
+      `insert into app_private.entities (kind, role, status, name)
+       values ('thread', 'agent', 'active', '요약 스레드')
+       returning id`,
+    )
+    const threadId = thread[0].id
+    await insertTaskA15({
+      title: '관리자 전용 업무',
+      payload: `'{"restrictedToAdmin":true}'::jsonb`,
+      threadId,
+    })
+    await insertReportA15({ summary: '공개 메시지', threadId, kind: 'message' })
+    const secretMessage = await insertReportA15({
+      summary: '나중에 쓴 관리자 전용 메시지',
+      threadId,
+      kind: 'message',
+      restricted: true,
+    })
+    await query(`update app_private.reports set created_at = now() + interval '1 hour' where id = '${secretMessage}'`)
+
+    type Threads = { threads: { openTasks: number; rootTask: unknown; lastMessageAt: string | null }[] }
+    const agentThreads = await call<Threads>('agent', 'public.v1_list_threads')
+    expect(agentThreads.ok, JSON.stringify(agentThreads)).toBe(true)
+    expect(agentThreads.data.threads[0].openTasks).toBe(0)
+    expect(agentThreads.data.threads[0].rootTask).toBeNull()
+
+    const adminThreads = await call<Threads>('admin', 'public.v1_list_threads')
+    expect(adminThreads.data.threads[0].openTasks).toBe(1)
+    expect(adminThreads.data.threads[0].rootTask).not.toBeNull()
+    expect(new Date(agentThreads.data.threads[0].lastMessageAt!).getTime()).toBeLessThan(
+      new Date(adminThreads.data.threads[0].lastMessageAt!).getTime(),
+    )
+  })
+
+  it('R1: hides restricted dependencies from an agent task list', async () => {
+    const secretDep = await insertTaskA15({
+      title: '관리자 전용 선행',
+      payload: `'{"restrictedToAdmin":true}'::jsonb`,
+    })
+    const openDep = await insertTaskA15({ title: '공개 선행' })
+    const followUp = await insertTaskA15({ title: '후속 업무', dependsOn: [secretDep, openDep] })
+
+    type Tasks = { tasks: { id: string; dependsOn: { id: string }[]; waitingOn: number }[] }
+    const agentTasks = await call<Tasks>('agent', 'public.v1_list_tasks')
+    expect(agentTasks.ok, JSON.stringify(agentTasks)).toBe(true)
+    const agentFollowUp = agentTasks.data.tasks.find((t) => t.id === followUp)
+    expect(agentFollowUp?.dependsOn.map((d) => d.id)).toEqual([openDep])
+    expect(agentFollowUp?.waitingOn).toBe(1)
+
+    const adminTasks = await call<Tasks>('admin', 'public.v1_list_tasks')
+    const adminFollowUp = adminTasks.data.tasks.find((t) => t.id === followUp)
+    expect(adminFollowUp?.dependsOn.map((d) => d.id).sort()).toEqual([secretDep, openDep].sort())
+    expect(adminFollowUp?.waitingOn).toBe(2)
+  })
+
+  it('R1: keeps a restricted task out of the agent task feed', async () => {
+    const secret = await insertTaskA15({
+      title: '관리자 전용 피드 업무',
+      payload: `'{"restrictedToAdmin":true}'::jsonb`,
+    })
+    const open = await insertTaskA15({ title: '공개 피드 업무' })
+
+    const agentFeed = await call<{ tasks: { id: string }[] }>('agent', 'public.v1_list_agent_tasks')
+    expect(agentFeed.ok, JSON.stringify(agentFeed)).toBe(true)
+    expect(agentFeed.data.tasks.map((t) => t.id)).toEqual([open])
+
+    const adminFeed = await call<{ tasks: { id: string }[] }>('admin', 'public.v1_list_agent_tasks')
+    expect(adminFeed.data.tasks.map((t) => t.id).sort()).toEqual([secret, open].sort())
+  })
+
+  it('R2: keeps a restricted predecessor result out of the agent lease context', async () => {
+    const thread = await query<{ id: string }>(
+      `insert into app_private.entities (kind, role, status, name)
+       values ('thread', 'agent', 'active', '문맥 스레드')
+       returning id`,
+    )
+    const threadId = thread[0].id
+    const restricted = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, payload, thread_id, depends_on, created_at, updated_at)
+       values ('관리자 전용 선행', 'EXECUTE', 'done', 50, '{"restrictedToAdmin":true}'::jsonb,
+               '${threadId}', '{}'::uuid[], now(), now())
+       returning id`,
+    )
+    const restrictedTaskId = restricted[0].id
+    await query(`update app_private.tasks set root_task_id = '${restrictedTaskId}' where id = '${restrictedTaskId}'`)
+    const secretResult = await insertReportA15({
+      summary: '관리자 전용 선행 결과',
+      restricted: true,
+      taskId: restrictedTaskId,
+    })
+    const follow = await query<{ id: string; lease_token: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, payload, thread_id, root_task_id, depends_on,
+          claimed_by, lease_token, locked_until, created_at, updated_at)
+       values ('후속 업무', 'EXECUTE', 'claimed', 50, '{}'::jsonb, '${threadId}', '${restrictedTaskId}',
+               array['${restrictedTaskId}'::uuid],
+               (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+               gen_random_uuid(), now() + interval '10 minutes', now(), now())
+       returning id, lease_token`,
+    )
+    const followUpId = follow[0].id
+    const leaseToken = follow[0].lease_token
+
+    type Ctx = { predecessors: { sourceReportId: string; text: string }[] }
+    const agentCtx = await call<Ctx>('agent', 'public.v1_get_task_context', `'${followUpId}', '${leaseToken}'`)
+    expect(agentCtx.ok, JSON.stringify(agentCtx)).toBe(true)
+    expect(agentCtx.data.predecessors).toEqual([])
+
+    const adminCtx = await call<Ctx>('admin', 'public.v1_get_task_context', `'${followUpId}', '${leaseToken}'`)
+    expect(adminCtx.ok, JSON.stringify(adminCtx)).toBe(true)
+    expect(adminCtx.data.predecessors.map((p) => p.sourceReportId)).toContain(secretResult)
+  })
+  it('R2b: keeps a restricted report body out of the agent lease context for an open task', async () => {
+    const thread = await query<{ id: string }>(
+      `insert into app_private.entities (kind, role, status, name)
+       values ('thread', 'agent', 'active', '본문 제한 스레드')
+       returning id`,
+    )
+    const threadId = thread[0].id
+    const openTask = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, payload, thread_id, depends_on, created_at, updated_at)
+       values ('제한 없는 선행', 'EXECUTE', 'done', 50, '{}'::jsonb,
+               '${threadId}', '{}'::uuid[], now(), now())
+       returning id`,
+    )
+    const openTaskId = openTask[0].id
+    await query(`update app_private.tasks set root_task_id = '${openTaskId}' where id = '${openTaskId}'`)
+    const secretBody = await insertReportA15({
+      summary: '일감은 공개지만 보고서 본문은 관리자 전용',
+      restricted: true,
+      taskId: openTaskId,
+    })
+    const follow = await query<{ id: string; lease_token: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, payload, thread_id, root_task_id, depends_on,
+          claimed_by, lease_token, locked_until, created_at, updated_at)
+       values ('후속 업무', 'EXECUTE', 'claimed', 50, '{}'::jsonb, '${threadId}', '${openTaskId}',
+               array['${openTaskId}'::uuid],
+               (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+               gen_random_uuid(), now() + interval '10 minutes', now(), now())
+       returning id, lease_token`,
+    )
+    const followUpId = follow[0].id
+    const leaseToken = follow[0].lease_token
+
+    type Ctx = { predecessors: { sourceReportId: string; text: string }[] }
+    const agentCtx = await call<Ctx>('agent', 'public.v1_get_task_context', `'${followUpId}', '${leaseToken}'`)
+    expect(agentCtx.ok, JSON.stringify(agentCtx)).toBe(true)
+    expect(agentCtx.data.predecessors).toEqual([])
+
+    const adminCtx = await call<Ctx>('admin', 'public.v1_get_task_context', `'${followUpId}', '${leaseToken}'`)
+    expect(adminCtx.ok, JSON.stringify(adminCtx)).toBe(true)
+    expect(adminCtx.data.predecessors.map((p) => p.sourceReportId)).toContain(secretBody)
+    expect(adminCtx.data.predecessors.map((p) => p.text).join('\n')).toContain('보고서 본문은 관리자 전용')
+  })
+})
+
+// A13 — 기본 임대 간격 60분 (EXECUTE 222bb013)
+//   claim 직후 leaseExpiresAt ≈ +60분, 연장도 60분씩, 임대 시작 +상한(기본 설정 실효 100분 — policy_limit clamp)은 그대로.
+// ---------------------------------------------------------------------------
+describe('A13 default lease interval', () => {
+  it('claims with a 60-minute lease', async () => {
+    const taskId = await createTask('임대 60분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+
+    const minutes =
+      (new Date(claimed.data.leaseExpiresAt).getTime() - Date.now()) / 60000
+    expect(minutes).toBeGreaterThan(58)
+    expect(minutes).toBeLessThan(62)
+
+    // 저장값도 60분이고, 최대 시간(선언 120분·clamp 실효 100분)은 바뀌지 않았다.
+    const stored = await query<{ lease_started_at: string; locked_until: string }>(
+      `select lease_started_at, locked_until from app_private.tasks where id = '${taskId}'`,
+    )
+    const span =
+      (new Date(stored[0].locked_until).getTime() -
+        new Date(stored[0].lease_started_at).getTime()) /
+      60000
+    expect(Math.round(span)).toBe(60)
+  })
+
+  it('extends by 60 minutes per heartbeat and clamps at the stored 100-minute maximum', async () => {
+    const taskId = await createTask('임대 연장 60분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+
+    const beat = await call<{
+      leaseExpiresAt: string
+      leaseMaxAt: string
+      heartbeatCount: number
+    }>('agent', 'public.v1_heartbeat_lease', `'${taskId}'`)
+    expect(beat.ok).toBe(true)
+    expect(beat.data.heartbeatCount).toBe(1)
+    const extended =
+      (new Date(beat.data.leaseExpiresAt).getTime() - Date.now()) / 60000
+    expect(extended).toBeGreaterThan(58)
+    expect(extended).toBeLessThan(62)
+
+    // 상한 근처: 연장은 임대 시작 + 최대 상한(기본 100분 — policy_limit clamp)으로 잘린다.
+    await query(
+      `update app_private.tasks
+          set lease_started_at = now() - interval '95 minutes',
+              locked_until = now() + interval '5 minutes'
+        where id = '${taskId}'`,
+    )
+    const nearMax = await call<{ leaseExpiresAt: string; leaseMaxAt: string }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(nearMax.ok, JSON.stringify(nearMax)).toBe(true)
+    expect(new Date(nearMax.data.leaseExpiresAt).getTime()).toBe(
+      new Date(nearMax.data.leaseMaxAt).getTime(),
+    )
+
+    // 상한을 넘긴 뒤에는 더 연장하지 않는다.
+    await query(
+      `update app_private.tasks set lease_started_at = now() - interval '101 minutes' where id = '${taskId}'`,
+    )
+    const tooLate = await call<{ reason?: string }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(tooLate.ok).toBe(false)
+    expect(tooLate.code).toBe('CONFLICT')
+    expect(tooLate.data.reason).toBe('LEASE_MAX_REACHED')
+  })
+
+  it('still lets an active policy row override the default', async () => {
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data)
+       values ('limit.lease_interval_minutes', 'limit', 'active', 1, '{"max":30}'::jsonb)`,
+    )
+    const taskId = await createTask('임대 정책 30분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+    const minutes =
+      (new Date(claimed.data.leaseExpiresAt).getTime() - Date.now()) / 60000
+    expect(minutes).toBeGreaterThan(28)
+    expect(minutes).toBeLessThan(32)
+  })
+
+  it('never leases past lease_max_minutes when the interval default exceeds the cap', async () => {
+    // 큐 풀(황우석) 지적 재현: 상한 30분 · 간격 override 없음(기본 60분).
+    await query(
+      `delete from app_private.policies where policy_key = 'limit.lease_interval_minutes'`,
+    )
+    await query(
+      `insert into app_private.policies (policy_key, kind, state, version, data)
+       values ('limit.lease_max_minutes', 'limit', 'active', 1, '{"max":30}'::jsonb)`,
+    )
+
+    const taskId = await createTask('임대 상한 30분')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+
+    // 최초 선점이 상한을 넘지 않고, 응답의 두 시각이 같은 상한을 가리킨다.
+    const expiresAt = new Date(claimed.data.leaseExpiresAt).getTime()
+    const maxAt = new Date(claimed.data.leaseMaxAt).getTime()
+    expect(expiresAt).toBeLessThanOrEqual(maxAt)
+    expect((maxAt - expiresAt) / 60000).toBeLessThan(1)
+
+    const stored = await query<{ lease_started_at: string; locked_until: string }>(
+      `select lease_started_at, locked_until from app_private.tasks where id = '${taskId}'`,
+    )
+    const span =
+      (new Date(stored[0].locked_until).getTime() -
+        new Date(stored[0].lease_started_at).getTime()) /
+      60000
+    expect(Math.round(span)).toBe(30)
+
+    // 연장도 상한을 넘지 않는다.
+    const beat = await call<{ leaseExpiresAt: string; leaseMaxAt: string }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(beat.ok, JSON.stringify(beat)).toBe(true)
+    expect(new Date(beat.data.leaseExpiresAt).getTime()).toBeLessThanOrEqual(
+      new Date(beat.data.leaseMaxAt).getTime(),
+    )
   })
 })
