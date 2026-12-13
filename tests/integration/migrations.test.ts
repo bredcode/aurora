@@ -589,7 +589,14 @@ async function heartbeat(
   } = {},
 ): Promise<
   Envelope<{
-    task: { id: string; status: string; heartbeatCount: number; hasCheckpoint: boolean; checkpoint: unknown }
+    task: {
+      id: string
+      status: string
+      heartbeatCount: number
+      hasCheckpoint: boolean
+      checkpoint: unknown
+      payload?: Record<string, unknown> | null
+    }
     leaseExpiresAt: string
     leaseMaxAt: string
     heartbeatCount: number
@@ -7575,7 +7582,6 @@ describe('A19 write-response masking', () => {
   })
 })
 
-
 // ---------------------------------------------------------------------------
 // A21 — 코딩 로드밸런싱(머스크 + 뮤즈)과 교차검증(자기 코드 자기 리뷰 금지)
 // ---------------------------------------------------------------------------
@@ -7861,5 +7867,176 @@ describe('A21 coding pool and cross review', () => {
     await insertTask({ title: '코딩 풀 일감 #2', caps: ['develop', 'code_change'] })
     const picked = await call<{ task: { id: string } }>('agent2', 'public.v1_claim_next_task')
     expect(picked.ok, JSON.stringify(picked)).toBe(true)
+  })
+})
+
+describe('A22 restricted replay guard', () => {
+  const restrictedPayload = `'{"objective":"관리자 전용 목표","constraints":["관리자 전용 제약"],"acceptance":["관리자 전용 제출 조건"],"restrictedToAdmin":true}'::jsonb`
+
+  async function insertTaskA22(title: string, payload = `'{}'::jsonb`): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload, created_at, updated_at)
+       values ('${title}', 'EXECUTE', 'open', 50, ${payload}, now(), now())
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  async function markRestricted(taskId: string): Promise<void> {
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+  }
+
+  /** 관리자 세션 없이 claim_task_impl 만 직접 호출해 잠금 이후 재검사 경로를 본다. */
+  async function callClaimImpl(taskId: string, sub: string): Promise<Envelope> {
+    await db.exec(`set request.jwt.claim.sub = '${sub}';`)
+    try {
+      const rows = await query<{ r: Envelope }>(
+        `select app_private.claim_task_impl(app_private.current_entity(), '${taskId}') as r`,
+      )
+      return rows[0].r
+    } finally {
+      await db.exec(`set request.jwt.claim.sub = '';`)
+    }
+  }
+
+  it('masks a heartbeat replay after the task becomes restricted and does not repeat the transition', async () => {
+    const { taskId } = await claimedTaskWithToken('재생 마스킹 heartbeat')
+    const requestId = crypto.randomUUID()
+
+    const first = await heartbeat(taskId, 'agent', { note: '진행 중', requestId })
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.data.replayed).toBeUndefined()
+    expect(first.data.task.payload).toEqual({})
+    const countAfterFirst = first.data.task.heartbeatCount
+
+    await markRestricted(taskId)
+
+    const replay = await heartbeat(taskId, 'agent', { note: '진행 중', requestId })
+    expect(replay.ok, JSON.stringify(replay)).toBe(true)
+    expect(replay.replayed).toBe(true)
+    expect(replay.data.task.payload).toBeNull()
+    expect(JSON.stringify(replay)).not.toContain('관리자 전용')
+    // 저장 응답의 다른 필드는 그대로이고, 하트비트 상태 전이가 다시 실행되지 않는다.
+    expect(replay.data.task.heartbeatCount).toBe(countAfterFirst)
+    expect(replay.data.leaseExpiresAt).toBe(first.data.leaseExpiresAt)
+    expect(replay.data.checkpointSaved).toBe(first.data.checkpointSaved)
+
+    const stored = await query<{ heartbeat_count: number }>(
+      `select heartbeat_count from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(stored[0].heartbeat_count).toBe(countAfterFirst)
+  })
+
+  it('masks a failure-report replay after the task becomes restricted and keeps from/to status', async () => {
+    const { taskId, token } = await claimedTaskWithToken('재생 마스킹 실패 보고')
+    const requestId = crypto.randomUUID()
+
+    const first = await reportFailure('agent', taskId, token, 'TRANSIENT_NETWORK', '일시적 네트워크 오류', {
+      requestId,
+    })
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.data.task.payload).toEqual({})
+    expect(first.data.toStatus).toBe('open')
+
+    await markRestricted(taskId)
+
+    const replay = await reportFailure('agent', taskId, token, 'TRANSIENT_NETWORK', '일시적 네트워크 오류', {
+      requestId,
+    })
+    expect(replay.ok, JSON.stringify(replay)).toBe(true)
+    expect(replay.replayed).toBe(true)
+    expect(replay.data.task.payload).toBeNull()
+    expect(JSON.stringify(replay)).not.toContain('관리자 전용')
+    expect(replay.data.fromStatus).toBe(first.data.fromStatus)
+    expect(replay.data.toStatus).toBe('open')
+    expect(replay.data.attemptCount).toBe(first.data.attemptCount)
+  })
+
+  it('masks a stored error response replayed by an agent after the task becomes restricted', async () => {
+    const taskId = await createTask('재생 마스킹 제출 오류')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    await submitWithRequest(taskId, null)
+
+    const requestId = crypto.randomUUID()
+    const duplicate = await submitWithRequest(taskId, requestId)
+    expect(duplicate.ok).toBe(false)
+    expect(duplicate.code).toBe('CONFLICT')
+    expect(JSON.stringify(duplicate)).toContain('payload')
+    expect((duplicate as unknown as Envelope<{ task: { payload: unknown } }>).data.task.payload).toEqual({})
+
+    await markRestricted(taskId)
+
+    const replay = await submitWithRequest(taskId, requestId)
+    expect(replay.replayed).toBe(true)
+    expect((replay as unknown as Envelope<{ task: { payload: unknown } }>).data.task.payload).toBeNull()
+    expect(JSON.stringify(replay)).not.toContain('관리자 전용 제약')
+  })
+
+  it('leaves an admin replay unchanged', async () => {
+    const taskId = await insertTaskA22('관리자 재생', restrictedPayload)
+    const claimed = await claimTask(taskId, 'admin')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+
+    const requestId = crypto.randomUUID()
+    const first = await heartbeat(taskId, 'admin', { note: '관리자 진행', requestId })
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.data.task.payload).toMatchObject({ restrictedToAdmin: true })
+
+    const replay = await heartbeat(taskId, 'admin', { note: '관리자 진행', requestId })
+    expect(replay.ok, JSON.stringify(replay)).toBe(true)
+    expect(replay.replayed).toBe(true)
+    expect(replay.data.task.payload).toMatchObject({
+      restrictedToAdmin: true,
+      constraints: ['관리자 전용 제약'],
+    })
+  })
+
+  it('re-checks the restriction after the row lock so a racing marker still blocks the claim', async () => {
+    const taskId = await insertTaskA22('잠금 이후 재검사')
+    await markRestricted(taskId)
+
+    // v1_claim_task 입구의 선행 검사를 거치지 않는 경로로도 잠금 이후 재검사가 거절한다.
+    const denied = await callClaimImpl(taskId, AGENT_UID)
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(denied)).not.toContain('관리자 전용')
+
+    const stored = await query<{ status: string; claimed_by: string | null }>(
+      `select status, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(stored[0].status).toBe('open')
+    expect(stored[0].claimed_by).toBeNull()
+
+    const adminClaim = await callClaimImpl(taskId, ADMIN_UID)
+    expect(adminClaim.ok, JSON.stringify(adminClaim)).toBe(true)
+  })
+
+  it('leaves non-restricted replays unchanged', async () => {
+    const { taskId } = await claimedTaskWithToken('공개 재생')
+    const requestId = crypto.randomUUID()
+
+    const first = await heartbeat(taskId, 'agent', { note: '공개 진행', requestId })
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.data.task.payload).toEqual({})
+
+    const replay = await heartbeat(taskId, 'agent', { note: '공개 진행', requestId })
+    expect(replay.ok, JSON.stringify(replay)).toBe(true)
+    expect(replay.replayed).toBe(true)
+    expect(replay.data).toEqual(first.data)
+  })
+
+  it('keeps a fixed empty search_path on the redefined functions', async () => {
+    const rows = await query<{ fn: string; config: string[] | null }>(
+      `select p.proname as fn, p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private'
+          and p.proname in ('idempotency_begin', 'claim_task_impl', 'mask_replayed_task_payload')
+        order by p.proname`,
+    )
+    expect(rows.length).toBe(3)
+    for (const row of rows) {
+      expect(row.config ?? []).toContain('search_path=""')
+    }
   })
 })
