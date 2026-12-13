@@ -36,6 +36,7 @@ export const NAV_ITEMS: NavItem[] = [
 
 /** Pages that exist and stay reachable without being one of the 15 menus. */
 export const TOOL_ITEMS: NavItem[] = [
+  { path: '/meeting-room', label: '에이전트 회의실', hint: '좌석·선점·담당 업무', group: '도구', adminMenu: false },
   { path: '/agent', label: 'AI 워커', hint: 'Pull · Claim · Submit', group: '도구', adminMenu: false },
   { path: '/planning', label: '기획·검증', hint: 'PLAN DAG·검증', group: '도구', adminMenu: false },
   { path: '/learning', label: '학습·평가', hint: '제안·원복·성과', group: '도구', adminMenu: false },

@@ -144,10 +144,14 @@ export function PlanSubmitCard({ client, task, identity, enabled, onSubmitted }:
       <p className="help">업무 키를 사용해 선행 관계를 설정합니다. 허용 행동은 제안일 뿐이며 서버 승인 정책이 우선합니다.</p>
       <form className="form" onSubmit={(e) => void submit(e)}>
         <fieldset disabled={disabled} className="form">
-          <label className="label" htmlFor="plan-goal">상위 목표</label>
-          <textarea id="plan-goal" className="textarea" maxLength={2000} required value={draft.goal} onChange={(e) => change({ ...draft, goal: e.target.value })} />
-          <label className="label" htmlFor="plan-output">최종 보고서 조건</label>
-          <textarea id="plan-output" className="textarea" maxLength={2000} value={draft.output} onChange={(e) => change({ ...draft, output: e.target.value })} />
+          <div className="field">
+            <label className="label" htmlFor="plan-goal">상위 목표</label>
+            <textarea id="plan-goal" className="textarea" maxLength={2000} required value={draft.goal} onChange={(e) => change({ ...draft, goal: e.target.value })} />
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="plan-output">최종 보고서 조건</label>
+            <textarea id="plan-output" className="textarea" maxLength={2000} value={draft.output} onChange={(e) => change({ ...draft, output: e.target.value })} />
+          </div>
           {draft.nodes.map((n, index) => {
             const prefix = 'plan-node-' + index
             const fields: { key: keyof NodeDraft; label: string; max: number }[] = [
@@ -159,11 +163,18 @@ export function PlanSubmitCard({ client, task, identity, enabled, onSubmitted }:
               <fieldset key={index} className="card form">
                 <legend>하위 업무 {index + 1}</legend>
                 {fields.map((f) => <div className="field" key={f.key}><label className="label" htmlFor={prefix + '-' + f.key}>{f.label}</label><input className="input" id={prefix + '-' + f.key} value={n[f.key]} maxLength={f.max} required={f.key === 'key' || f.key === 'title'} onChange={(e) => update(index, f.key, e.target.value)} /></div>)}
-                <label className="label" htmlFor={prefix + '-kind'}>업무 유형</label>
-                <select className="select" id={prefix + '-kind'} value={n.kind} onChange={(e) => update(index, 'kind', e.target.value)}>
-                  <option value="EXECUTE">실행</option><option value="VERIFY">독립 검증</option><option value="SYNTHESIZE">종합보고</option>
-                </select>
-                {n.kind === 'VERIFY' ? <><label className="label" htmlFor={prefix + '-target'}>검증 대상 업무 키</label><input className="input" id={prefix + '-target'} required maxLength={32} value={n.target} onChange={(e) => update(index, 'target', e.target.value)} /></> : null}
+                <div className="field">
+                  <label className="label" htmlFor={prefix + '-kind'}>업무 유형</label>
+                  <select className="select" id={prefix + '-kind'} value={n.kind} onChange={(e) => update(index, 'kind', e.target.value)}>
+                    <option value="EXECUTE">실행</option><option value="VERIFY">독립 검증</option><option value="SYNTHESIZE">종합보고</option>
+                  </select>
+                </div>
+                {n.kind === 'VERIFY' && (
+                  <div className="field">
+                    <label className="label" htmlFor={prefix + '-target'}>검증 대상 업무 키</label>
+                    <input className="input" id={prefix + '-target'} required maxLength={32} value={n.target} onChange={(e) => update(index, 'target', e.target.value)} />
+                  </div>
+                )}
                 {([{ key: 'objective', label: '구체적인 업무 지시', max: 2000 }, { key: 'constraints', label: '제약 (줄마다 하나)', max: 2000 }, { key: 'acceptance', label: '제출 조건 (줄마다 하나)', max: 2000 }, { key: 'actions', label: '허용 행동 제안 (줄마다 하나)', max: 2000 }] as const).map((f) => <div className="field" key={f.key}><label className="label" htmlFor={prefix + '-' + f.key}>{f.label}</label><textarea className="textarea" id={prefix + '-' + f.key} value={n[f.key]} maxLength={f.max} required={f.key === 'objective'} onChange={(e) => update(index, f.key, e.target.value)} /></div>)}
                 <div className="grid grid-2">
                   <div className="field"><label className="label" htmlFor={prefix + '-risk'}>위험도</label><select className="select" id={prefix + '-risk'} value={n.risk} onChange={(e) => update(index, 'risk', e.target.value)}>{['LOW','MEDIUM','HIGH','BLOCKED'].map((v) => <option key={v}>{v}</option>)}</select></div>

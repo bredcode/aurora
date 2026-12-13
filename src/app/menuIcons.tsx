@@ -39,6 +39,7 @@ const MENU_ICONS: Record<string, ComponentType<IconProps>> = {
   '/reports': IconReport,
   '/memory': IconMemory,
   '/agents': IconAgents,
+  '/meeting-room': IconAgents,
   '/apps': IconPlug,
   '/collaboration': IconMessages,
   '/notifications': IconBell,

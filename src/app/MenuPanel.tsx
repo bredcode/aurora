@@ -17,7 +17,7 @@ interface MenuPanelProps {
 }
 
 /**
- * Search, favourites and the 15 admin menus + 4 tools (§12.1). The desktop
+ * Search, favourites and the 15 admin menus plus tools (§12.1). The desktop
  * sidebar and the fullscreen phone menu render this same tree, so a menu can
  * never be reachable in one and missing in the other, and the star writes the
  * same local preference from both.

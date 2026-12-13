@@ -124,6 +124,12 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 
 P6 모바일 후속(D-074, D15·D29/T23). `HomePage`의 긴급 수치·위젯 상세, `PageHeader`의 접이식 안내, `ChatPage`의 새 요청 진입을 `uiPages.test.tsx`에서 검증했다(UNIT/MOCK 3건 추가). `scripts/browser-smoke.mjs`는 모바일 분기 6개 폭에서 홈 바로가기 크기와 대화 이동·화면 안내 펼치기를 확인한다. 관리자 화면은 로컬 모의 응답으로 Chromium·WebKit에서 확인했다. 실기기 검증은 남아 있다.
 
+P6 회의실(D-080, D15·D26·D29/T23). `src/features/meeting/`에서 A11·A14 인력 관측과 A15 업무 목록을 ID로 연결한다. 조회 실패·임대 만료·단순 배정을 구분하며, 모바일에서 좌석과 상세 사이를 이동할 수 있다. UNIT/MOCK 근거는 `meetingRoom.test.ts`·`uiPages.test.tsx`다. INTEGRATION은 `migrations.test.ts`에서 전체 마이그레이션을 적용하고 관리자 RPC로 읽은 실제 선점 1건과 배정 1건을 각 좌석에 연결한다. 브라우저 라우트와 메뉴 근거는 `scripts/browser-smoke.mjs`다.
+
+P6 회의실 앱 아이콘(D-080 후속). 관리자 바인딩 조회로 피클·키링·부이·뮤즈·큐를 좌석에 연결한다. meetingRoom.test.ts에서 등록명·중복·종료·오류를 검증하고, uiPages.test.tsx와 migrations.test.ts에서 화면 및 RPC 간 인력 ID 연결을 확인한다.
+
+P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세·설정 비밀번호 폼, 계획·반복 일정 입력, 공통 동작 버튼의 줄바꿈과 간격을 조정했다. `uiPages.test.tsx`는 초안 복원과 서로 다른 업무 제목의 보존을 검사한다. `scripts/browser-smoke.mjs`는 모의 관리자 대화와 인력 상세를 열어 320~1920px에서 텍스트 줄 수·버튼 간격을 측정한다.
+
 ## A02 후속 구현 (검증 전)
 
 #11: 서버 next claim, 명시 능력 필터, 공유 계정/그룹 잠금 및 초기 순위. 실제 다중 연결 11/100 부하, workspace membership, 검증자 역할·고위험 자격, A06 성과 환류·주업무 보호 미완. CI 전 IMPLEMENTED_UNTESTED.

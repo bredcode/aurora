@@ -23,6 +23,9 @@ body {
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.55;
+  /* Keep Korean words together. An ID or URL longer than the entire line may split. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   color: var(--ink);
   background-color: var(--bg);
   background-image: var(--ambient-glow), var(--gradient-veil);
@@ -340,6 +343,7 @@ a {
 
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
@@ -384,11 +388,12 @@ a {
   font-size: 0.76rem;
   font-weight: 600;
   border: 1px solid transparent;
-  white-space: nowrap;
+  max-inline-size: 100%;
 }
 
 .badge::before {
   content: '';
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -432,6 +437,10 @@ a {
   border-radius: var(--radius-md);
   cursor: pointer;
   display: inline-flex;
+  flex-shrink: 0;
+  max-inline-size: 100%;
+  min-height: var(--tap);
+  line-height: 1.35;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
@@ -452,9 +461,8 @@ a {
 
 .btn--primary {
   border-color: transparent;
-  color: #ffffff;
-  background-image: var(--gradient-aurora);
-  background-color: var(--aurora-violet);
+  color: var(--bg-elevated);
+  background: var(--violet-ink);
 }
 
 .btn--ghost {
@@ -470,19 +478,60 @@ a {
 .btn-row {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-3);
   align-items: center;
 }
 
+.btn-row .btn--ghost {
+  border-color: var(--line);
+  background: var(--bg-subtle);
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--violet-ink);
+  outline-offset: 2px;
+}
+
 /* ---------- Forms ---------- */
+form,
 .form {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
 }
 
+fieldset.form {
+  min-inline-size: 0;
+}
+
+.account-password-panel {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.account-password-panel .card-head {
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.related-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.related-links .btn {
+  flex: 1 0 auto;
+  padding-inline: var(--space-2);
+}
+
 .field {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: var(--space-1);
 }
@@ -657,7 +706,7 @@ a {
 
 .dl {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
   gap: var(--space-1) var(--space-4);
   font-size: 0.9rem;
   color: var(--ink-soft);
@@ -1082,6 +1131,7 @@ a {
 
 .list-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--space-3);
@@ -1115,6 +1165,7 @@ a {
 
 .chip {
   display: inline-flex;
+  max-inline-size: 100%;
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
@@ -1283,6 +1334,26 @@ a {
   font-weight: 600;
 }
 
+.thread-head {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.thread-head .card-title {
+  font-size: 1.12rem;
+  line-height: 1.45;
+}
+
+.thread-tools, .thread-facts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+}
+
+.thread-tools { justify-content: space-between; }
+
 .thread-meta,
 .thread-preview {
   font-size: 0.78rem;
@@ -1327,6 +1398,7 @@ a {
 
 .timeline-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-2);
   font-size: 0.82rem;
@@ -1334,9 +1406,10 @@ a {
 
 .timeline-text {
   white-space: pre-wrap;
-  word-break: break-word;
   font-size: 0.92rem;
 }
+
+.timeline-head time { display: inline-block; }
 
 .task-cards {
   display: flex;
@@ -1635,10 +1708,6 @@ a {
   align-items: start;
 }
 
-.chat-back {
-  display: none;
-}
-
 .composer {
   display: flex;
   flex-direction: column;
@@ -1685,7 +1754,7 @@ a {
 .approval-actions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
 .btn--action {
@@ -1933,6 +2002,10 @@ a {
   gap: var(--space-3);
 }
 
+.detail-sheet-body > * {
+  flex-shrink: 0;
+}
+
 .detail-sheet-foot {
   flex: none;
   display: flex;
@@ -2033,13 +2106,9 @@ a {
   .page-title { font-size: 1.45rem; }
   .page-head { gap: var(--space-1); }
   .page-head > .section-head { align-items: center; }
-  .card-head .badge { white-space: normal; }
   .input, .select, .textarea { font-size: 1rem; }
   .btn { padding: 8px 12px; }
-  .btn--primary {
-    color: var(--bg-elevated);
-    background: var(--violet-ink);
-  }
+  form .btn-row > .btn:only-child { flex-grow: 1; }
 
   .guide-toggle, .queue-link {
     background: none;
@@ -2288,7 +2357,7 @@ a {
   }
 
   .composer-mode button {
-    min-height: 38px;
+    min-height: var(--tap);
     padding-inline: 14px;
   }
 
@@ -2299,23 +2368,41 @@ a {
   }
 
   .chat-back {
-    display: inline-flex;
+    padding-inline: 0 var(--space-2);
   }
 
-  /* The composer follows the thread and sits above the bottom tabs and the
-     home indicator, so a keyboard that opens over the page cannot hide it. */
+  /* Dock only the single-line entry. The open editor scrolls with the page,
+     including on short viewports and while the keyboard is open. */
   .composer-bar {
+    scroll-margin-block-start: calc(54px + var(--safe-top));
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    padding-inline: var(--space-3);
+  }
+
+  .composer-bar:not([open]) {
     position: sticky;
     bottom: calc(var(--bottom-nav-height) + var(--safe-bottom) + var(--space-2));
-    z-index: 6;
-    background: var(--glass-bg-strong);
-    backdrop-filter: blur(var(--glass-blur));
-    -webkit-backdrop-filter: blur(var(--glass-blur));
-    border: 1px solid var(--glass-border);
-    border-radius: var(--radius-card);
-    box-shadow: var(--shadow-md);
-    padding: var(--space-3);
-    margin-top: auto;
+    z-index: 4;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .composer-bar > summary {
+    color: var(--violet-ink);
+    font-weight: 650;
+    font-size: .94rem;
+  }
+
+  .composer-bar > summary small {
+    margin-inline-start: auto;
+    color: var(--ink-soft);
+    font-weight: 400;
+  }
+
+  .composer-bar[open] > summary {
+    border-bottom: 1px solid var(--line);
+    margin-bottom: var(--space-3);
   }
 
   .btn--action {

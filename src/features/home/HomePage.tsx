@@ -555,9 +555,10 @@ export function HomePage() {
               마지막 접속은 서버가 기록한 실행 바인딩의 접촉 시각입니다. 외부 앱 안에서의 로그인·업무 수행은 서버가
               볼 수 없으므로 “수행 확인”으로 표시하지 않습니다.
             </p>
-            <Link className="btn btn--ghost" to="/agents">
-              AI 인력 자세히
-            </Link>
+            <div className="btn-row">
+              <Link className="btn" to="/meeting-room">에이전트 회의실</Link>
+              <Link className="btn btn--ghost" to="/agents">AI 인력 자세히</Link>
+            </div>
           </article>
 
           <article className="card">

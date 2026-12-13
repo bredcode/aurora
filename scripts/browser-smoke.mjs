@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
 import assert from 'node:assert/strict'
+import { createServer as createViteServer, normalizePath } from 'vite'
 const delay = ms => new Promise(r => setTimeout(r, ms))
 const candidates = [process.env.CHROME_PATH,'google-chrome','google-chrome-stable','chromium','chromium-browser'].filter(Boolean)
 const chrome = candidates.find(p => spawnSync(p,['--version'],{stdio:'ignore'}).status===0)
@@ -38,6 +39,7 @@ const ROUTES = [
   { path: '/', heading: '#home-title' },
   { path: '/login', heading: '#login-title' },
   { path: '/agent', heading: '#agent-title' },
+  { path: '/meeting-room', heading: '#page-title' },
   { path: '/nonexistent-smoke-route', heading: '#nf-title' },
 ]
 
@@ -273,6 +275,11 @@ const CONTRACTS = {
   '/': checkHomeContract,
   '/login': checkLoginContract,
   '/agent': checkAgentContract,
+  '/meeting-room': async () => {
+    assert.equal(await evaluate('document.querySelector("#page-title").textContent'), '에이전트 회의실')
+    assert.ok(await evaluate('!!document.querySelector("#main-content [role=alert]")'), 'meeting room must explain the access gate')
+    assert.equal(await evaluate('document.querySelectorAll(".room-seat").length'), 0)
+  },
   '/nonexistent-smoke-route': checkNotFoundContract,
 }
 
@@ -386,7 +393,7 @@ async function checkThemes(){
   await applyPrefs(null)
   console.log('PASS light/dark palette from system preference and explicit choice on '+ROUTES.map(r=>r.path).join(', '))
 }
-// D-063's headline phone feature: five tabs, a fullscreen menu with all 19
+// D-063's headline phone feature: five tabs, a fullscreen menu with all 20
 // screens, Escape closing it and focus returning to the tab that opened it.
 async function checkPhoneMenu(){
   step = 'phone menu'
@@ -412,7 +419,8 @@ async function checkPhoneMenu(){
   assert.equal(menu.modal,'true','phone menu needs aria-modal')
   assert.equal(menu.labelled,'전체 메뉴')
   assert.equal(menu.searchFocused,true,'menu search must take focus')
-  assert.equal(menu.items,19,'phone menu must list the 15 admin menus + 4 tools')
+  assert.equal(menu.items,20,'phone menu must list the 15 admin menus + 5 tools')
+  assert.ok(await evaluate('Boolean(document.querySelector(\'#mobile-menu a[href="/meeting-room"]\'))'), 'meeting room missing from mobile menu')
   assert.equal(menu.scrollLocked,'hidden','menu must lock the page behind it')
   const overflow = await overflowReport()
   assert.ok(overflow.scroll <= 1,'open phone menu scrolls sideways by '+overflow.scroll+'px')
@@ -426,7 +434,7 @@ async function checkPhoneMenu(){
   assert.equal(restored.focus,'메뉴 열기','focus must return to the tab that opened the menu')
   assert.equal(restored.expanded,'false','menu tab must report it is closed')
   assert.notEqual(restored.scroll,'hidden','page scroll must be restored')
-  console.log('PASS phone menu 19 screens, search focus, Escape close, focus return')
+  console.log('PASS phone menu 20 screens, search focus, Escape close, focus return')
 }
 
 // ---------- compact row / detail sheet density (UI-Renewal, D-066) ----------
@@ -518,6 +526,101 @@ async function checkCompact(){
   console.log('PASS compact row 52~60px / phone 64px+ and detail sheet (phone 100dvh, PC right drawer) at '+VIEWPORTS.map(v=>v.width+'×'+v.height).join(' / '))
 }
 
+// The static smoke above covers signed-out entry points. These screens need a
+// session and records, so mount the actual routes with a test-only RPC client.
+async function checkReadingAndForms() {
+  const clientModule = normalizePath(resolve('src/lib/supabase.ts'))
+  const server = await createViteServer({
+    envDir: false,
+    envPrefix: 'AURORA_SMOKE_',
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify('https://fixture.invalid'),
+      'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify('sb_publishable_layout_fixture'),
+    },
+    plugins: [{
+      name: 'browser-layout-fixture', enforce: 'pre',
+      load(id) {
+        if (id === clientModule) return readFile(resolve('tests/browser/layout-client.mjs'), 'utf8')
+      },
+    }],
+    cacheDir: join(profile, 'vite-cache'),
+    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+    logLevel: 'error',
+  })
+  try {
+    await server.listen()
+    const fixtureOrigin = server.resolvedUrls.local[0]
+    const visit = (path) => cdp('Page.navigate', { url: new URL(path, fixtureOrigin).href })
+    for (const viewport of VIEWPORTS) {
+      const phone = viewport.width <= PHONE_BREAKPOINT
+      step = 'signed-in layout ' + viewport.width
+      await setViewport(viewport)
+      await visit('/chat')
+      await settle('/chat', '.thread-button')
+      if (phone) await click('.thread-button')
+      await until(() => evaluate('!!document.querySelector(".timeline-text")'), 'thread message')
+      const chat = await evaluate(`(() => {
+        const lines = (node, start, end) => {
+          const range = document.createRange()
+          range.setStart(node, start)
+          range.setEnd(node, end)
+          return range.getClientRects().length
+        }
+        const title = document.querySelector('#thread-view-title').firstChild
+        const back = document.querySelector('.chat-back')?.firstChild
+        const paragraph = document.querySelector('.timeline-text')
+        return {
+          splitWords: Array.from(title.textContent.matchAll(/[가-힣]{2,}/g))
+            .filter(m => lines(title, m.index, m.index + m[0].length) > 1).map(m => m[0]),
+          backLines: back ? lines(back, 0, back.length) : 0,
+          textOverflow: paragraph.scrollWidth - paragraph.clientWidth,
+          duplicateTaskTitle: !!document.querySelector('.thread-head .card-meta'),
+          editorHeight: document.querySelector('.composer-bar')?.offsetHeight ?? 0,
+        }
+      })()`)
+      assert.deepEqual(chat.splitWords, [], step + ': split Korean word in thread title')
+      assert.equal(chat.duplicateTaskTitle, false, step + ': task title repeated under heading')
+      assert.ok(chat.textOverflow <= 1, step + ': URL overflows the paragraph')
+      if (phone) {
+        assert.equal(chat.backLines, 1, step + ': back button wraps')
+        assert.ok(chat.editorHeight >= 44 && chat.editorHeight <= 64, step + ': closed editor size')
+        await click('.composer-bar > summary')
+        assert.ok(await evaluate(`(() => {
+          const editor = document.querySelector('.composer-bar[open]')
+          if (!editor) return false
+          const toggle = editor.querySelector('summary').getBoundingClientRect()
+          return toggle.top >= document.querySelector('.topbar').getBoundingClientRect().bottom &&
+            toggle.bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top
+        })()`), step + ': opening a docked editor must bring it into view')
+      }
+      await visit('/agents')
+      await settle('/agents', '.compact-row')
+      await click('.compact-row')
+      await until(() => evaluate('!!document.querySelector("#agent-password-confirm")'), 'password form')
+      const gaps = await evaluate(`(() => {
+        const rect = (el) => el.getBoundingClientRect()
+        const input = document.querySelector('#agent-password-confirm')
+        const primary = input.form.querySelector('button[type=submit]')
+        const nav = document.querySelector('nav.related-links')
+        const links = Array.from(nav.querySelectorAll('a'), rect)
+        return {
+          fields: rect(input.labels[0]).top - rect(document.querySelector('#agent-password-new')).bottom,
+          save: rect(primary).top - rect(input).bottom,
+          nav: rect(nav).top - rect(primary).bottom,
+          targets: [rect(primary), ...links].map(r => r.height),
+          betweenLinks: links.slice(1).map((r,i) => Math.max(r.top - links[i].bottom, r.left - links[i].right)),
+        }
+      })()`)
+      assert.ok(gaps.fields >= 12 && gaps.save >= 12 && gaps.nav >= 12, step + ': form groups touch')
+      assert.ok(gaps.targets.every(h => h >= 44), step + ': undersized action')
+      assert.ok(gaps.betweenLinks.every(gap => gap >= 8), step + ': adjacent links touch')
+    }
+    console.log('PASS signed-in MOCK chat word/URL wrapping and account form action spacing at all 9 widths')
+  } finally {
+    await server.close()
+  }
+}
+
 async function stop(child){
   if(!child||child.exitCode!==null)return
   const done=new Promise(r=>child.once('exit',r))
@@ -560,6 +663,7 @@ try{
   await checkThemes()
   await checkPhoneMenu()
   await checkCompact()
+  await checkReadingAndForms()
   if(consoleWarnings.length > 0) console.log('NOTE '+consoleWarnings.length+' console warning(s), first: '+consoleWarnings[0])
   assert.deepEqual(pageErrors,[],'console/page errors:\n'+pageErrors.join('\n'))
   console.log('PASS actual Chromium static SPA smoke: '+ROUTES.length+' routes × '+VIEWPORTS.length+' viewports, light/dark palette, phone menu. Auth/DB/REAL-APP are NOT verified.')
