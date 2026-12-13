@@ -23,7 +23,7 @@
 | UI-Pages | #34 | 홈 행동 순서·숨길 수 없는 긴급 배너·업무 상태 요약·AI 인력 관측, 휴대폰 채팅 단일 페인·고정 작성창·초안 격리, 업무 상태 칩·고급 필터 접이식, 승인 검토표·큰 결정 버튼·충돌 새로고침, /ops 연결 검증 상태, 이름 아바타, eyebrow·개발 용어 정리(D-064) | UNIT 10건 신규(전체 31파일 414건) · 실제 Chromium 가로 넘침 검사 320~1920px는 CI 실행 |
 | UI-Compact | #36 | 모든 관리자 목록을 요약 행(PC 52~60px·휴대폰 64px 이상)으로 바꾸고, 누르면 상세 시트가 열린다 — 휴대폰 전체화면(`100dvh`)·데스크톱 오른쪽 드로어, `Escape`/닫기 동일 동작, 닫으면 누른 행으로 포커스 복귀, 필터·페이지 보존, 상세 안에 기존 문구·버튼 전부 유지(D-066) | UNIT 6건 신규 + /memory 1건(전체 32파일 421건) · 실제 Chromium 밀도 검사(행 52~60/64px·시트 100dvh·오른쪽 도크) 9해상도 · 로그인 후 실DB 화면은 미검증 |
 | UI-Verify | #35 | `scripts/browser-smoke.mjs` 확장: 합의된 9개 해상도(320×568~1920×1080)·공개 4개 라우트(/, /login, /agent, 404) 가로 넘침 0, 라이트/다크 팔레트(시스템 설정·명시 선택 우선), 900/901 셸 전환, 휴대폰 전체화면 메뉴(19화면·검색 포커스·ESC·포커스 복귀), `/agent`·`/login` 비인증 계약, 콘솔/페이지 오류 0 (D-065) | 실제 Chromium 36개 조합(4라우트×9해상도) 브라우저 스모크 · 로컬 `npm run test:e2e` 통과 · 실기기·로그인 후 화면은 미검증 |
-| A12 PLAN 총괄 배정 | 이 PR | 웹 자유 입력 PLAN 업무를 `assigned_to=lmb`·`required_capabilities={orchestrate}`로 고정, 총괄 부재 시 `PLAN_OWNER_MISSING`(부분 쓰기 없음), 다른 에이전트 목록 미노출 + lmb·관리자 수령 (D-069) | INTEGRATION 3건 · 기존 P4/A01/A03의 PLAN 수령 주체를 lmb로 갱신 · 호스팅 DB 미적용 |
+| A12 PLAN 총괄 배정 | 이 PR | 웹 자유 입력 PLAN 업무를 `assigned_to=lmb`·`required_capabilities={orchestrate}`로 고정, 총괄 부재 시 `PLAN_OWNER_MISSING`(부분 쓰기 없음), 다른 에이전트 목록 미노출 + lmb·관리자 수령, 임대 회수·재시도 실패 뒤에도 총괄 배정 유지 (D-069·D-072) | INTEGRATION 6건(임대 만료 회수·재시도 실패·A12 밖 PLAN 미적용 포함) · 기존 P4/A01/A03의 PLAN 수령 주체를 lmb로 갱신 · 호스팅 DB 미적용 |
 | A11 최근 접속 | 이 PR | `/agents` 최근 접속 시간 — 서버가 **실행자 본인의** 실제 하트비트·바인딩 접촉·감사 이벤트 중 최신 기록을 골라 `lastSeenAt`/`lastSeenSource`로 내려 주고(관리자가 대신 남긴 기록·선점 초기값 제외), 화면은 기록이 없으면 '최근 접속 없음', 권한이 없으면 '기록 권한 없음' (D-067·D-068) | UNIT 1건·INTEGRATION 6건 · 호스팅 DB 미적용(운영 화면 미검증) |
 
 현재 합계: **INTEGRATION 210건 · UNIT/MOCK 221건 · 합계 431건 · REAL-APP 0건.**
@@ -186,7 +186,8 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 
 ### A12 후속 구현
 
-- A12(이 PR): 웹 자유 입력(PLAN) 업무의 총괄 고정 배정. 마이그레이션 `20261213020000_a12_plan_owner_routing.sql`(함수 `plan_owner_agent`·`submit_user_input_impl` 교체, 기존 파일 미수정). `npx vitest run --no-file-parallelism` **A12 단독 32파일 424건 통과 · A11 병합 후 전체 32파일 431건 통과**, lint 오류 0(기존 경고 2)·typecheck·build·scan:dist 통과. **호스팅 Supabase 미적용**이라 실제 `lmb@pickle.com`·`jhd@vooy.com` 토큰 조회는 미검증(INTEGRATION_PASS). lmb `meta.capabilities`에 `orchestrate`가 없으면 PLAN이 대기 상태로 남는다.
+- A12(이 PR): 웹 자유 입력(PLAN) 업무의 총괄 고정 배정. 마이그레이션 `20261213020000_a12_plan_owner_routing.sql`(함수 `plan_owner_agent`·`submit_user_input_impl` 교체, 트리거 `tasks_keep_plan_owner` 추가, 기존 파일 미수정). `npx vitest run --no-file-parallelism` **A12 단독 32파일 424건 통과 · A11 병합 후 전체 32파일 431건 통과**, lint 오류 0(기존 경고 2)·typecheck·build·scan:dist 통과. **호스팅 Supabase 미적용**이라 실제 `lmb@pickle.com`·`jhd@vooy.com` 토큰 조회는 미검증(INTEGRATION_PASS). lmb `meta.capabilities`에 `orchestrate`가 없으면 PLAN이 대기 상태로 남는다.
+- A12 리뷰 반영(D-072, PR #40 Codex P1 2건): ① 임대 회수·실패 재시도 경로가 `assigned_to=claimed_by`를 null로 되돌려 총괄 고정 배정이 사라지던 문제를 트리거 `tasks_keep_plan_owner`로 보존 ② `submit_user_input_impl`의 `search_path`를 `public`→`''`로 고정(AGENTS.md §4). 수정 전 두 시나리오 테스트가 `assigned_to = null`로 실패하고 수정 후 통과함을 확인. 전체 `npx vitest run --no-file-parallelism` **32파일 434건 통과**(A12 6건), lint 오류 0·typecheck·build·scan:dist 통과. 여전히 호스팅 DB 미적용.
 
 
 ### A01 후속 구현 (검증 전)

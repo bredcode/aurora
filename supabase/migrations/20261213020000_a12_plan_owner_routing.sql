@@ -64,7 +64,7 @@ create or replace function app_private.submit_user_input_impl(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_thread app_private.entities;
@@ -237,7 +237,55 @@ comment on function app_private.submit_user_input_impl(app_private.entities, tex
   '자유 입력 접수(관리자 전용). PLAN 업무를 총괄(lmb)에게 assigned_to + orchestrate 능력으로 고정 생성하고, 총괄이 없으면 PLAN_OWNER_MISSING 으로 아무것도 만들지 않는다.';
 
 -- ---------------------------------------------------------------------------
--- 3. Privileges — 내부 함수는 그대로 아무 역할에도 열지 않는다
+-- 3. 임대 회수·실패 재시도에서 총괄 고정 배정 보존 (Codex 리뷰 P1 반영)
+--    v1_claim_task 는 수령자를 assigned_to 에 복사하고, 배정이 풀리는 경로
+--    (P2 reclaim_expired_leases_impl, P2 검수 되돌림, P3 report_task_failure_impl)
+--    는 `assigned_to = claimed_by` 인 경우 assigned_to 를 null 로 되돌린다.
+--    그대로 두면 lmb 가 가져간 PLAN 업무가 임대 만료나 재시도 가능한 실패
+--    (§10.2 MISSING_INPUT 등) 뒤에 배정 없이 open 이 되어, 2번 항목이 막으려던
+--    "모든 에이전트 목록에 PLAN 이 나타나 먼저 가져간 사람이 맡는" 상태로 돌아간다.
+--    세 경로를 각각 복제하지 않고, 배정이 풀리는 순간을 한 곳(트리거)에서 잡아
+--    plan_owner_agent 로 되돌린다.
+--    적용 조건: kind='PLAN' 이고 A12 가 배정한 업무(payload.planOwnerHandle 있음),
+--              상태가 open 으로 돌아가며 방금 '수령자 복사' 배정이 지워지는 경우.
+--    총괄이 없으면(null) 기존 동작(null, 배정 없음)을 유지한다.
+-- ---------------------------------------------------------------------------
+create or replace function app_private.tasks_keep_plan_owner()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_owner app_private.entities;
+begin
+  if new.kind = 'PLAN'
+     and new.status = 'open'
+     and new.assigned_to is null
+     and new.claimed_by is null
+     and old.claimed_by is not null
+     and old.assigned_to is not distinct from old.claimed_by
+     and new.payload ->> 'planOwnerHandle' is not null then
+    v_owner := app_private.plan_owner_agent();
+
+    if v_owner.id is not null then
+      new.assigned_to := v_owner.id;
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+comment on function app_private.tasks_keep_plan_owner() is
+  '임대 회수·실패 재시도로 PLAN 업무의 수령자 복사 배정이 풀릴 때 총괄(lmb) 고정 배정을 되돌린다(A12).';
+
+create trigger tasks_keep_plan_owner
+  before update on app_private.tasks
+  for each row execute function app_private.tasks_keep_plan_owner();
+
+-- ---------------------------------------------------------------------------
+-- 4. Privileges — 내부 함수는 그대로 아무 역할에도 열지 않는다
 --    (공개 진입점 v1_submit_user_input 의 grant 는 기존 그대로).
 -- ---------------------------------------------------------------------------
 revoke all on function app_private.plan_owner_agent() from public;
@@ -247,3 +295,7 @@ revoke all on function app_private.plan_owner_agent() from authenticated;
 revoke all on function app_private.submit_user_input_impl(app_private.entities, text, uuid, text) from public;
 revoke all on function app_private.submit_user_input_impl(app_private.entities, text, uuid, text) from anon;
 revoke all on function app_private.submit_user_input_impl(app_private.entities, text, uuid, text) from authenticated;
+
+revoke all on function app_private.tasks_keep_plan_owner() from public;
+revoke all on function app_private.tasks_keep_plan_owner() from anon;
+revoke all on function app_private.tasks_keep_plan_owner() from authenticated;

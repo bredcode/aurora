@@ -6438,6 +6438,104 @@ describe('A12 plan owner routing', () => {
     expect(adminClaim.ok).toBe(true)
     expect(plannerId).toBeTruthy()
   })
+
+  it('restores the total owner when an expired lease is reclaimed (Codex P1)', async () => {
+    const plannerId = await lmbId()
+
+    const created = await call<{ task: { id: string } }>(
+      'admin',
+      'public.v1_submit_user_input',
+      `'임대가 만료되어도 총괄이 다시 맡아야 하는 계획'`,
+    )
+    expect(created.ok).toBe(true)
+    const taskId = created.data.task.id
+
+    const claimed = await call<{ task: { id: string; status: string } }>(
+      'lmb',
+      'public.v1_claim_task',
+      `'${taskId}'`,
+    )
+    expect(claimed.ok).toBe(true)
+
+    await expireLease(taskId)
+    const reclaimed = await call<{ reclaimed: number; taskIds: string[] }>(
+      'admin',
+      'public.v1_reclaim_expired_leases',
+      '50',
+    )
+    expect(reclaimed.ok).toBe(true)
+    expect(reclaimed.data.taskIds).toContain(taskId)
+
+    // 회수 뒤에도 배정은 총괄에게 남는다(다른 에이전트에게 열리지 않는다).
+    const rows = await query<{ status: string; assigned_to: string | null; claimed_by: string | null }>(
+      `select status, assigned_to, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].status).toBe('open')
+    expect(rows[0].claimed_by).toBeNull()
+    expect(rows[0].assigned_to).toBe(plannerId)
+
+    for (const actor of ['agent', 'agent2'] as const) {
+      const listed = await call<{ tasks: { id: string }[] }>(actor, 'public.v1_list_agent_tasks')
+      expect(listed.data.tasks.map((task) => task.id)).not.toContain(taskId)
+    }
+
+    const again = await call('lmb', 'public.v1_claim_task', `'${taskId}'`)
+    expect(again.ok).toBe(true)
+  })
+
+  it('keeps the total owner when a retryable failure reopens the PLAN task (Codex P1)', async () => {
+    const plannerId = await lmbId()
+
+    const created = await call<{ task: { id: string } }>(
+      'admin',
+      'public.v1_submit_user_input',
+      `'자료가 없어 일시 실패한 계획'`,
+    )
+    const taskId = created.data.task.id
+
+    const claimed = await call<{ task: { leaseToken: string } }>(
+      'lmb',
+      'public.v1_claim_task',
+      `'${taskId}'`,
+    )
+    expect(claimed.ok).toBe(true)
+
+    const failed = await reportFailure(
+      'lmb',
+      taskId,
+      claimed.data.task.leaseToken,
+      'MISSING_INPUT',
+      '입력 자료가 아직 없다',
+    )
+    expect(failed.ok).toBe(true)
+    expect(failed.data.toStatus).toBe('open')
+
+    const rows = await query<{ status: string; assigned_to: string | null; claimed_by: string | null }>(
+      `select status, assigned_to, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].status).toBe('open')
+    expect(rows[0].claimed_by).toBeNull()
+    expect(rows[0].assigned_to).toBe(plannerId)
+
+    const listed = await call<{ tasks: { id: string }[] }>('agent', 'public.v1_list_agent_tasks')
+    expect(listed.data.tasks.map((task) => task.id)).not.toContain(taskId)
+  })
+
+  it('leaves non-A12 tasks unassigned after a reclaim', async () => {
+    // A12 배정(payload.planOwnerHandle)이 없는 PLAN 업무는 기존 동작(null)을 유지한다.
+    const taskId = await createTask('A12 밖에서 만든 계획 업무')
+    const claimed = await claimTask(taskId)
+    expect(claimed.ok).toBe(true)
+    await query(`update app_private.tasks set kind = 'PLAN' where id = '${taskId}'`)
+
+    await expireLease(taskId)
+    await call('admin', 'public.v1_reclaim_expired_leases', '50')
+
+    const rows = await query<{ assigned_to: string | null }>(
+      `select assigned_to from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].assigned_to).toBeNull()
+  })
 })
 
 // A11 — /agents 최근 접속 시간 (EXECUTE 34f943fc)

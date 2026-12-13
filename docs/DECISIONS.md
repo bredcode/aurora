@@ -562,6 +562,16 @@
 - **확인하지 않은 것**: 운영 DB 미적용(마이그레이션 파일만). 실제 lmb 계정(`lmb@pickle.com`)의 `meta.capabilities`에 `orchestrate`가 있는지, 실제 msk·jhd 토큰으로 목록을 조회한 결과는 확인하지 못했다(관리자/각 계정 세션 없음). REAL-APP 아님.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용, 실제 계정 왕복 미검증)
 
+## D-072 PLAN 총괄 고정 배정은 임대 회수·실패 재시도에서도 유지한다
+
+- **결정**: (1) A12 마이그레이션(`20261213020000_a12_plan_owner_routing.sql`, 아직 어느 환경에도 적용되지 않은 이 PR의 파일)에 `BEFORE UPDATE` 트리거 `app_private.tasks_keep_plan_owner`를 추가한다. `kind='PLAN'`·`payload.planOwnerHandle` 존재(A12가 배정한 업무)이고, 상태가 `open`으로 돌아가면서 `assigned_to = claimed_by`인 '수령자 복사' 배정이 null로 지워지는 순간 `app_private.plan_owner_agent()`로 배정을 되돌린다. 총괄이 없으면(`null`) 기존처럼 배정 없이 둔다. (2) `app_private.submit_user_input_impl`의 `search_path`를 `public`→`''`로 고정한다(AGENTS.md §4). 본문 객체 참조는 모두 `app_private.*`로 한정되어 있고 남는 것은 `pg_catalog`뿐이다.
+- **이유**: 2026-12-13 `/agent` 업무 `32c160bb`(“[자동 수정 R2] PR #40 리뷰 지적 검토 및 수정”)의 R2 리뷰 풀은 뮤즈 `pass`·큐 `unverifiable`이었지만, PR #40의 GitHub Codex 리뷰(run at `ea14c00`)에 **P1 미해결 2건**이 남아 있었다. 두 지적 모두 코드로 확인해 **타당**했다: ① `v1_claim_task`는 수령자를 `assigned_to`에 복사하고, 배정이 풀리는 세 경로(P2 `reclaim_expired_leases_impl`, P2 검수 되돌림, P3 `report_task_failure_impl`)가 `assigned_to = claimed_by`이면 null로 되돌린다 — lmb가 가져간 PLAN이 임대 만료나 재시도 가능한 실패 뒤 배정 없이 open이 되어 모든 에이전트 목록에 다시 나타나고 `orchestrate` 권한자가 먼저 가져갈 수 있었다(D-069의 취지 위반). 수정 전 새 테스트가 `expected null to be <lmb id>`로 **실제로 실패**함을 확인했다. ② 새로 추가한 `SECURITY DEFINER` 함수가 `search_path = public`이었다.
+- **세 경로를 모두 복제하지 않은 이유**: P2·P3의 긴 함수 본문을 이 마이그레이션에 다시 복사하면 본문이 갈라져 이후 변경에서 조용히 되돌아갈 위험이 있다. 배정이 풀리는 순간은 세 경로가 모두 같은 형태(`assigned_to = claimed_by` → null, `claimed_by` → null)이므로 트리거 한 곳에서 잡고, 대상은 A12가 배정한 PLAN 업무로 좁혔다.
+- **영향**: A12가 만든 PLAN 업무의 회수·재시도 결과만 달라진다(배정이 총괄에게 남음). 그 밖의 업무·상태 전이·응답 필드·권한·비용 변화 없음. 관리자가 PLAN을 대신 가져가는 경우(`assigned_to = lmb`, `claimed_by = admin`)에는 조건이 성립하지 않아 기존처럼 `assigned_to`가 lmb로 유지된다.
+- **검증**: `INTEGRATION` — `A12 plan owner routing` 3건 추가: ① lmb 수령 → 임대 만료 → 관리자 회수 후 `status=open`·`claimed_by=null`·`assigned_to=lmb`, msk·agent2 목록 미노출, lmb 재수령 성공 ② lmb 수령 → `MISSING_INPUT`(재시도 가능 실패) 후 `assigned_to=lmb`, agent 목록 미노출 ③ `payload.planOwnerHandle`이 없는 PLAN 업무는 회수 후 `assigned_to=null`(기존 동작 유지). 수정 전 ①②가 실패, 수정 후 통과. 전체 `npx vitest run --no-file-parallelism` **32파일 434건 통과**, `npm run lint`(오류 0) · `npm run typecheck` · `npm run build` · `npm run scan:dist` 통과.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용이라 운영 DB에서의 동작·REAL-APP 왕복은 미검증. R2 리뷰 풀(뮤즈)은 GitHub status API 403으로 CI를 직접 조회하지 못해 보고 기준으로만 pass를 적었다.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
