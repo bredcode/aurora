@@ -154,10 +154,6 @@ export function TasksPage() {
             value={status}
             onChange={(next) => patch({ status: next, page: null })}
           />
-          <p className="subtle-note">
-            진행 중 = 실행 중(claimed), 대기 = 지금 가져갈 수 있는 업무(open)입니다. 서버는 한 번에 한 상태로
-            거르므로 화면이 여러 상태를 합쳐 세지 않습니다.
-          </p>
           <div className="btn-row">
             <button
               type="button"
@@ -182,6 +178,7 @@ export function TasksPage() {
           </div>
           {advancedOpen ? (
             <div className="form">
+              <p className="subtle-note">진행 중은 실행 중인 업무, 대기는 준비 상태인 업무입니다. 상태는 한 번에 하나씩 조회합니다.</p>
               <div className="filter-row">
                 <div className="field">
                   <label className="label" htmlFor="filter-status">

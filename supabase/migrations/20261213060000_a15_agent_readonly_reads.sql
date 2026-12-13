@@ -782,6 +782,7 @@ begin
        and (t.status = 'done' or (v_task.kind = 'VERIFY' and t.id = v_task.verification_target_task_id and t.status = 'submitted'))
        and r.kind in ('result', 'correction') and r.status in ('submitted', 'verified')
        and (v_actor.role = 'admin' or not app_private.restricted_to_admin(t.payload))
+       and (v_actor.role = 'admin' or not app_private.restricted_to_admin(r.body))
        and not app_private.looks_like_secret(r.summary)
        and not app_private.looks_like_secret(coalesce(r.body ->> 'body',''))
        and not app_private.looks_like_secret(coalesce(r.body ->> 'sourceUrl',''))

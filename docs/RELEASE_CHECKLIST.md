@@ -174,7 +174,7 @@
 - [x] T20 암호화 backup→격리 복원 — INTEGRATION + 로컬 CLI. 실데이터 복원은 미실시
 - [ ] T21 실제 앱 예약→로그인→claim→submit
 - [ ] T22 저성능 앱 텍스트 폼·연속 처리
-- [ ] T23 UI 전체 메뉴·모바일·빈/오류 — UNIT(MOCK) `uiPages`·`adminPages`·`adminShell` 통과, 실제 기기·가로 넘침은 CI/기기 확인 전
+- [ ] T23 UI 전체 메뉴·모바일·빈/오류 — UNIT(MOCK) `uiPages`·`adminPages`·`adminShell` 통과. D-074 모바일 홈·대화 흐름은 로컬 Chromium·WebKit의 관리자 fixture로 확인. 공개 라우트 가로 넘침은 Chromium 9개 해상도에서 확인. 실기기에서 큰 글자와 소프트 키보드를 켜고 업무 요청·상세 닫기·하단 탭을 확인할 것.
 - [ ] T24 긴급 정지·권한 회수
 - [x] T25 코드 변경·PR·CI·원복 — PR·CI·게이트 기록 INTEGRATION·UNIT. 실제 배포·원복 실행은 미실시
 - [x] T26 기존 업무 전환 — P8 INTEGRATION 25건·UNIT 16건·CLI. 실제 event-entries 전환은 미실시

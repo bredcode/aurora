@@ -6,7 +6,7 @@
  * loading, and a list with no rows says why it is empty. No component invents a
  * number to fill a gap.
  */
-import { useEffect, useId, useRef, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import type { ApiEnvelope } from '../../lib/auroraApi'
 import type { OperatorState } from '../../lib/useOperator'
@@ -27,13 +27,26 @@ export function PageHeader({
   lead?: ReactNode
   actions?: ReactNode
 }) {
+  const phone = useMediaQuery(PHONE_QUERY)
+  const [showGuide, setShowGuide] = useState(false)
   return (
     <section className="page-head" aria-labelledby="page-title">
-      {eyebrow ? <p className="page-eyebrow">{eyebrow}</p> : null}
-      <h1 id="page-title" className="page-title">
-        {title}
-      </h1>
-      {lead ? <p className="page-lead">{lead}</p> : null}
+      {eyebrow && !phone ? <p className="page-eyebrow">{eyebrow}</p> : null}
+      <div className="section-head">
+        <h1 id="page-title" className="page-title">{title}</h1>
+        {phone && lead ? (
+          <button
+            type="button"
+            className="guide-toggle"
+            aria-expanded={showGuide}
+            aria-controls="page-guide"
+            onClick={() => setShowGuide(!showGuide)}
+          >
+            화면 안내
+          </button>
+        ) : null}
+      </div>
+      {lead ? <p id="page-guide" className="page-lead" hidden={phone && !showGuide}>{lead}</p> : null}
       {actions ? <div className="btn-row">{actions}</div> : null}
     </section>
   )
