@@ -56,6 +56,22 @@ export interface AgentPageProps {
 
 const EMPTY_MESSAGE = '아직 저장된 임시 결과가 없습니다.'
 
+/**
+ * A26: merge the task this page just claimed into the visible list. The list
+ * RPC caps at 50 rows (priority desc, created_at asc), so a freshly claimed
+ * low-priority task can be missing from the very next refresh even though the
+ * server lease is alive; without this merge '내 상태' fell back to 없음 and
+ * submit/failure/heartbeat locked. The RPC now also force-includes the
+ * caller's active lease, and this merge keeps the page correct on a deploy
+ * where that migration is not applied yet. Server order is preserved.
+ */
+function mergeHeldTask(tasks: TaskSummary[], held: TaskSummary): TaskSummary[] {
+  const rest = tasks.filter((task) => task.id !== held.id)
+  return [...rest, held].sort(
+    (a, b) => b.priority - a.priority || a.createdAt.localeCompare(b.createdAt),
+  )
+}
+
 type Busy =
   | null
   | 'whoami'
@@ -156,6 +172,14 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   const [entity, setEntity] = useState<EntitySummary | null>(null)
   const [identityNote, setIdentityNote] = useState<string | null>(null)
   const [tasks, setTasks] = useState<TaskSummary[]>([])
+  // A26: the task claimed by this page, kept apart from the capped list so a
+  // refresh that truncates it away cannot blank the current-work slot.
+  const [heldTask, setHeldTaskState] = useState<TaskSummary | null>(null)
+  const heldTaskRef = useRef<TaskSummary | null>(null)
+  function setHeldTask(task: TaskSummary | null) {
+    heldTaskRef.current = task
+    setHeldTaskState(task)
+  }
   const [tasksNote, setTasksNote] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
@@ -196,8 +220,10 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   )
 
   const selectedTask = useMemo(
-    () => tasks.find((task) => task.id === selectedId) ?? null,
-    [tasks, selectedId],
+    () =>
+      tasks.find((task) => task.id === selectedId) ??
+      (heldTask?.id === selectedId ? heldTask : null),
+    [tasks, selectedId, heldTask],
   )
 
   useEffect(() => {
@@ -268,6 +294,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   useEffect(() => {
     if (!client || !session) {
       setEntity(null)
+      setHeldTask(null)
       setTasks([])
       setTasksNote(null)
       return
@@ -327,7 +354,21 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (!client) return
     const list = await auroraApi.listAgentTasks(client)
     if (list.ok) {
-      setTasks(list.data?.tasks ?? [])
+      const listed = list.data?.tasks ?? []
+      const held = heldTaskRef.current
+      const fresh = held ? listed.find((task) => task.id === held.id) : undefined
+      if (fresh) {
+        // The server copy wins: status/lease fields stay authoritative.
+        setHeldTask(fresh)
+        setTasks(listed)
+      } else if (held && held.status === 'claimed') {
+        // Truncated away by the list cap, but the lease this page holds is
+        // still the current work until an action here ends it.
+        setTasks(mergeHeldTask(listed, held))
+      } else {
+        if (held) setHeldTask(null)
+        setTasks(listed)
+      }
       setTasksNote(null)
     } else {
       setTasksNote(list.message)
@@ -382,7 +423,10 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
     if (result.ok && result.data?.task) {
       setSelectedId(result.data.task.id)
-      const token = result.data.task.leaseToken ?? null
+      const claimed = result.data.task
+      setHeldTask(claimed)
+      setTasks((prev) => mergeHeldTask(prev, claimed))
+      const token = claimed.leaseToken ?? null
       setLease(token ? { taskId: result.data.task.id, token } : null)
       setActionMessage(
         result.data.reconnected
@@ -396,6 +440,9 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     // An existing lease is not a failure to hide: point the page at that task.
     if (result.code === 'ACTIVE_LEASE_EXISTS' && result.data?.task) {
       setSelectedId(result.data.task.id)
+      const held = result.data.task
+      setHeldTask(held)
+      setTasks((prev) => mergeHeldTask(prev, held))
     } else if (result.data?.task) {
       setSelectedId(result.data.task.id)
     }
@@ -445,6 +492,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok && result.data) {
       clearRequest(key)
       setLease(null)
+      setHeldTask(null)
       clearDraft(identity)
       setDraft(EMPTY_RESULT_DRAFT)
       setDraftMessage('서버에 제출했습니다. 같은 업무는 다시 제출되지 않습니다.')
@@ -524,6 +572,11 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
     if (result.ok && result.data) {
       clearRequest(key)
+      if (result.data.task) {
+        const touched = result.data.task
+        setHeldTask(touched)
+        setTasks((prev) => mergeHeldTask(prev, touched))
+      }
       setLeaseNow(Date.now())
       setActionMessage(
         saveCheckpoint
@@ -558,6 +611,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok && result.data) {
       clearRequest(key)
       setLease(null)
+      setHeldTask(null)
       setReviewNote('')
       setActionMessage(
         `${result.message} ${result.data.fromStatus} → ${result.data.toStatus}.`,
@@ -590,6 +644,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok) {
       clearRequest(key)
       setLease(null)
+      setHeldTask(null)
       setReviewNote('')
       setActionMessage(`${result.message} 취소한 업무는 다시 열 수 없습니다.`)
       await refreshTasks()
@@ -641,6 +696,8 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok && result.data?.task) {
       const restored = result.data.task
       const token = restored.leaseToken ?? null
+      setHeldTask(restored)
+      setTasks((prev) => mergeHeldTask(prev, restored))
       setSelectedId(restored.id)
       setLease(token ? { taskId: restored.id, token } : null)
       setActionMessage(
@@ -684,6 +741,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok && result.data) {
       clearRequest(key)
       setLease(null)
+      setHeldTask(null)
       setFailure(EMPTY_FAILURE_DRAFT)
       setFailureMessage(
         result.replayed

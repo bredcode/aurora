@@ -789,6 +789,15 @@
 - **R3 후속(2026-12-14, PR #57 자동 수정 R3)** — Codex·뮤즈 P1(개인정보) 반영: 마이그레이션의 `codingAuthorEmails` 예외 목록에 있던 개인 이메일 리터럴을 지우고, 개인 주소를 코드에 박지 않는 일반 규칙으로 바꿨다 — 로컬파트가 `noreply`·`no-reply`·`donotreply`·`admin`·`info`·`support`·`contact`·`team`·`security`·`postmaster` 등인 공용 메일함과 `@users.noreply.github.com` GitHub noreply 주소는 차단에 쓰지 않고, 한 이메일에 여러 실행자가 걸리는 모호한 경우도 그대로 제외한다. 통합 테스트 픽스처의 개인 주소도 `info@example.test` 합성 공용 메일함으로 바꿔 공용 주소 제외 규칙을 검증한다(건수 불변). 추적표 D30·A25 수치를 실측(41파일 587건 — INTEGRATION 287 · UNIT/MOCK 300)으로 맞췄다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
+## D-088 활성 임대 일감은 목록 상한과 무관하게 항상 보인다 (A26)
+
+- **결정**: A·B 둘 다 한다. (A) 새 마이그레이션 `20261214073000_a26_agent_active_lease_list.sql`에서 `public.v1_list_agent_tasks`를 다시 정의해, 기존 가시성 판정·정렬(`priority desc, created_at asc`)·`limit 50`은 그대로 두고 호출자 본인의 활성 임대 일감(`status='claimed' and claimed_by=호출자 엔티티 and locked_until > now()`)만 잘림과 무관하게 항상 포함한다(중복 제거, `p_status` 필터 존중 — 전체·`claimed` 조회에만 강제 포함, 응답 형태 `tasks·count`와 기존 호출 그대로, `count`는 51건이 될 수 있음). 강제 포함 경로에도 A15 `app_private.restricted_to_admin(payload)` 필터를 그대로 적용하고, 재정의 함수는 빈 `search_path = ''`를 쓴다. (B) `AgentPage`는 claim·복원·하트비트 응답의 task를 별도 슬롯(`heldTask`)으로 유지해 목록 새로고침 결과에 그 일감이 없어도 '내 상태'·임대 토큰 표시·제출 버튼이 그 일감을 가리키게 하고, 목록에 있으면 서버 사본으로 교체하며, 제출·검수·취소·실패 보고 성공 시 슬롯을 비운다.
+- **이유**: 2026-12-14 사고 — 머스크(msk)가 '다음 업무'(pick-next)로 잡은 일감이 DB에는 `claimed`(임대 1시간)로 기록됐는데 `/agent` 화면은 '현재 업무: 없음 · 임대 토큰: 없음'이라 제출·실패 보고가 막혔다. DB 재현으로 확인한 원인: ① `v1_list_agent_tasks`가 전 상태 이력을 `limit 50`으로 잘라 이력 51건인 msk의 방금 잡은 우선순위 55 일감이 목록에서 빠졌고 ② `AgentPage.selectedTask`가 `tasks` 배열에서만 찾아 claim 응답이 새로고침 한 번에 버려졌다. A만으로는 마이그레이션 적용 전 배포에서 증상이 남고, B만으로는 새로고침(F5) 뒤 자동 복원 경로가 목록에 의존하므로 둘 다 고정한다. `limit`을 키우는 방식은 이력이 늘면 재발해 쓰지 않는다.
+- **영향**: pool 라우팅·교차검증·restricted 필터·마스킹 응답(A19)의 의미는 바뀌지 않는다. 만료된 임대는 강제 포함하지 않고, 이미 상한 안에 있는 활성 임대는 중복되지 않는다.
+- **테스트로 확인한 것**: INTEGRATION 4건 신규(`A26 agent active lease list`) — ① 이력 55건(우선순위 70) 상태에서 `v1_claim_next_task`로 우선순위 55 일감을 잡은 뒤 목록에 그 일감이 `claimed`로 포함(`count` 51, `p_status='claimed'` 포함·`'done'` 제외) ② `restrictedToAdmin` 활성 임대는 agent 목록에 강제 포함되지 않고 payload 문자열도 새지 않으며 admin에게는 보임 ③ 만료 임대 미포함·상한 안 활성 임대 중복 없음 ④ 재정의 RPC `search_path=""`. UNIT/MOCK 1건 신규(`agentFlow.test.tsx`) — 새로고침 목록이 잡은 일감을 잘라 내도 '내 상태'가 그 일감과 임대 토큰 있음(토큰 값 미표시)을 유지하고 결과 제출이 열린다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(마이그레이션 파일만 올림) → 운영 DB·실제 에이전트 pick-next 왕복(REAL-APP) 미검증. CI 결과는 PR의 Actions 기록이 원본이다.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |

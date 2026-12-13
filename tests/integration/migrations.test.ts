@@ -8519,3 +8519,118 @@ describe('A25 capability mismatch exclusion', () => {
     }
   })
 })
+
+describe('A26 agent active lease list', () => {
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  /** History that fills the 50-row list cap ahead of a low-priority lease. */
+  async function seedHistory(agentEntity: string, count = 55): Promise<void> {
+    await query(
+      `insert into app_private.tasks (title, kind, status, priority, claimed_by, payload)
+       select 'A26 이력 ' || g, 'EXECUTE', 'done', 70, '${agentEntity}', '{}'::jsonb
+         from generate_series(1, ${count}) g`,
+    )
+  }
+
+  type ListData = { tasks: { id: string; status: string }[]; count: number }
+  const listAs = (who: 'agent' | 'admin', status?: string) =>
+    (who === 'agent' ? asAgent : asAdmin)(() =>
+      rpc<Envelope<ListData>>('public.v1_list_agent_tasks', status ? `'${status}'` : ''),
+    )
+
+  it('keeps the pick-next claimed task in the list past the 50-row cap', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    await seedHistory(agentEntity)
+    const open = await query<{ id: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload)
+       values ('A26 다음 업무', 'EXECUTE', 'open', 55, '{}'::jsonb)
+       returning id`,
+    )
+
+    const claimed = await asAgent(() =>
+      rpc<Envelope<{ task: { id: string; status: string } }>>('public.v1_claim_next_task'),
+    )
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task.id).toBe(open[0].id)
+    expect(claimed.data.task.status).toBe('claimed')
+
+    // 이력 55건(우선순위 70)이 상한 50을 채워도 방금 잡은 일감이 남는다.
+    const list = await listAs('agent')
+    expect(list.ok, JSON.stringify(list)).toBe(true)
+    expect(list.data.count).toBe(51)
+    expect(list.data.tasks.map((task) => task.id)).toContain(open[0].id)
+    expect(list.data.tasks.find((task) => task.id === open[0].id)?.status).toBe('claimed')
+
+    const claimedOnly = await listAs('agent', 'claimed')
+    expect(claimedOnly.data.tasks.map((task) => task.id)).toEqual([open[0].id])
+
+    // 상태 필터는 존중한다: done 조회에 claimed 일감을 끼워 넣지 않는다.
+    const doneOnly = await listAs('agent', 'done')
+    expect(doneOnly.data.count).toBe(50)
+    expect(doneOnly.data.tasks.map((task) => task.id)).not.toContain(open[0].id)
+  })
+
+  it('never force-includes a restrictedToAdmin lease for an agent (A15·A19)', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    await seedHistory(agentEntity)
+    const restricted = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, claimed_by, lease_token, locked_until, payload)
+       values ('A26 관리자 전용 임대', 'EXECUTE', 'claimed', 99, '${agentEntity}',
+               gen_random_uuid(), now() + interval '1 hour',
+               '{"restrictedToAdmin":true,"constraints":["관리자 전용 제약"]}'::jsonb)
+       returning id`,
+    )
+
+    const agentList = await listAs('agent')
+    expect(agentList.data.count).toBe(50)
+    expect(agentList.data.tasks.map((task) => task.id)).not.toContain(restricted[0].id)
+    expect(JSON.stringify(agentList)).not.toContain('관리자 전용 제약')
+
+    const adminList = await listAs('admin')
+    expect(adminList.data.tasks.map((task) => task.id)).toContain(restricted[0].id)
+  })
+
+  it('does not force-include an expired lease and does not duplicate a visible one', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    await seedHistory(agentEntity)
+    const expired = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, claimed_by, lease_token, locked_until, payload)
+       values ('A26 만료 임대', 'EXECUTE', 'claimed', 10, '${agentEntity}',
+               gen_random_uuid(), now() - interval '1 minute', '{}'::jsonb)
+       returning id`,
+    )
+    const list = await listAs('agent')
+    expect(list.data.count).toBe(50)
+    expect(list.data.tasks.map((task) => task.id)).not.toContain(expired[0].id)
+
+    await query(`delete from app_private.tasks where title like 'A26 이력%'`)
+    const active = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, claimed_by, lease_token, locked_until, payload)
+       values ('A26 활성 임대', 'EXECUTE', 'claimed', 70, '${agentEntity}',
+               gen_random_uuid(), now() + interval '1 hour', '{}'::jsonb)
+       returning id`,
+    )
+    const small = await listAs('agent')
+    const ids = small.data.tasks.map((task) => task.id)
+    expect(ids.filter((id) => id === active[0].id)).toHaveLength(1)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('keeps a fixed empty search_path on the redefined list RPC', async () => {
+    const rows = await query<{ config: string[] | null }>(
+      `select p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_list_agent_tasks'`,
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0].config ?? []).toContain('search_path=""')
+  })
+})
