@@ -8402,16 +8402,16 @@ describe('A25 capability mismatch exclusion', () => {
     expect(await eligible(AGENT2_UID, review)).toBe(true)
   })
 
-  it('does not block anyone for an ambiguous or shared email identity', async () => {
+  it('does not block anyone for an ambiguous or public mailbox email identity', async () => {
     await setReviewer(AGENT_UID, 'shared@example.test')
     await setReviewer(AGENT2_UID, 'shared@example.test')
     const ambiguous = await insertReview({ codingAuthorEmails: ['shared@example.test'] })
     expect(await eligible(AGENT_UID, ambiguous)).toBe(true)
     expect(await eligible(AGENT2_UID, ambiguous)).toBe(true)
 
-    await setReviewer(AGENT_UID, 'kkw564@naver.com')
+    await setReviewer(AGENT_UID, 'info@example.test')
     await setReviewer(AGENT2_UID, 'kn@muse.com')
-    const shared = await insertReview({ codingAuthorEmails: ['kkw564@naver.com'] })
+    const shared = await insertReview({ codingAuthorEmails: ['info@example.test'] })
     expect(await eligible(AGENT_UID, shared)).toBe(true)
     expect(await eligible(AGENT2_UID, shared)).toBe(true)
   })

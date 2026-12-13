@@ -20,7 +20,8 @@
 --      payload.fixTaskId 등·부모·같은 PR) 뒤에 payload.codingAuthorIds(uuid[])·
 --      codingAuthorHandles(handle[])·codingAuthorEmails(meta.email[]) 경로를
 --      더한다. 알 수 없는 값은 무시하고, 한 이메일에 여러 실행자가 걸리거나
---      알려진 공용 identity 면 그 이메일로는 아무도 막지 않는다.
+--      공용 메일함·GitHub noreply 처럼 개인 식별자가 아닌 주소면 그 이메일로는
+--      아무도 막지 않는다(개인 주소를 코드에 박지 않는다).
 --
 -- 바꾸지 않는 것: v1_list_agent_tasks(목록에는 보일 수 있고 수령만 거절된다),
 --   blocked 코드 동작, A21 교차검증·역량·depends_on 판정 순서와 의미.
@@ -111,7 +112,9 @@ pay_handles as (
 ),
 pay_emails as (
   -- 이메일은 entities.meta->>'email' 로만 매핑한다. 한 이메일에 여러 실행자가 걸리면
-  -- 모호하므로 아무도 막지 않고, 알려진 공용 identity 도 차단에 쓰지 않는다.
+  -- 모호하므로 아무도 막지 않고, 개인 식별자가 아닌 공용 메일함·GitHub noreply 주소도
+  -- 차단에 쓰지 않는다. 특정 개인 주소를 코드에 박지 않고 아래 일반 규칙으로 거른다
+  -- (배포별 예외가 필요하면 관리자 DB 설정으로 다룬다).
   select e.id as author_id
     from jsonb_array_elements_text(
            case when jsonb_typeof(p_task.payload -> 'codingAuthorEmails') = 'array'
@@ -120,10 +123,13 @@ pay_emails as (
     join app_private.entities e
       on lower(e.meta ->> 'email') = lower(btrim(v.value))
      and e.kind in ('agent', 'human')
-   where lower(btrim(v.value)) not in (
-           'kkw564@naver.com',
-           'bredcode@users.noreply.github.com'
+   where split_part(lower(btrim(v.value)), '@', 1) not in (
+           'noreply', 'no-reply', 'donotreply', 'do-not-reply',
+           'admin', 'administrator', 'info', 'support', 'help', 'contact',
+           'hello', 'team', 'office', 'security', 'webmaster', 'postmaster',
+           'bot', 'system', 'service', 'mail'
          )
+     and lower(btrim(v.value)) !~ '@users\.noreply\.github\.com$'
      and (
        select count(distinct e2.id)
          from app_private.entities e2
