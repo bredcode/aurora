@@ -473,7 +473,19 @@ export function DetailSheet({
  * never shown with an action the API would reject; the refusal text comes with
  * the role the server actually returned.
  */
-export function AdminGate({ operator, children }: { operator: OperatorState; children: ReactNode }) {
+export function AdminGate({
+  operator,
+  allowAgent = false,
+  children,
+}: {
+  operator: OperatorState
+  children: ReactNode
+  /**
+   * A15: `agent` 역할에도 이 화면을 연다(읽기 전용). 열어 주는 화면은 /tasks·/reports·/chat
+   * 세 곳뿐이고, 그 안의 쓰기 조작은 화면에서 숨기며 서버 RPC가 최종 판정한다.
+   */
+  allowAgent?: boolean
+}) {
   if (!operator.env.configured) {
     return (
       <div className="notice notice--warn" role="alert">
@@ -498,11 +510,11 @@ export function AdminGate({ operator, children }: { operator: OperatorState; chi
     )
   }
   if (!operator.entity) return <Loading label="엔티티를 확인하는 중…" />
-  if (!operator.isAdmin) {
+  if (!operator.isAdmin && !(allowAgent && operator.entity.role === 'agent')) {
     return (
       <div className="notice notice--warn" role="alert">
-        이 화면은 관리자(owner)만 조회합니다. 현재 역할: <strong>{operator.entity.role}</strong>. 화면 숨김은 권한이
-        아니며, 서버 RPC도 같은 요청을 거절합니다.
+        이 화면은 {allowAgent ? '관리자(owner) 또는 AI 실행자(agent)' : '관리자(owner)'}만 조회합니다. 현재 역할:{' '}
+        <strong>{operator.entity.role}</strong>. 화면 숨김은 권한이 아니며, 서버 RPC도 같은 요청을 거절합니다.
       </div>
     )
   }
