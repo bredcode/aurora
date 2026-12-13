@@ -177,6 +177,7 @@ describe('meeting room', () => {
     const agents = Array.from({ length: 7 }, (_, i) => ({ id: String(i), name: `좌석 ${i}`, status: 'active' }))
     const client = setup({
       v1_list_agents: () => envelope({ agents }),
+      v1_list_bindings: () => envelope({ bindings: [{ agentId: '0', appName: '피클', lifecycle: 'active' }] }),
       v1_list_tasks: ({ p_status }) => envelope(p_status === 'open' ? {
         tasks: [{ id: 'new', title: '검토할 요약', kind: 'VERIFY', status: 'open', assignedTo: '0' }],
         total: 1, nextOffset: null,
@@ -186,8 +187,12 @@ describe('meeting room', () => {
     renderPage(<MeetingRoomPage />)
     const panel = await screen.findByRole('region', { name: '선택한 에이전트' })
     expect(within(panel).getByText('검토할 요약')).toBeVisible()
+    expect(within(panel).getByRole('img', { name: '피클' })).toHaveAttribute('src', '/app-icons/pickle.jpg')
+    const chair = screen.getByRole('button', { name: /좌석 0/ })
+    expect(within(chair).getByRole('img', { name: '피클' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: '다음' }))
     expect(within(panel).getByRole('heading', { name: '좌석 6' })).toBeVisible()
+    expect(within(panel).queryByRole('img')).toBeNull()
     await user.click(screen.getByRole('button', { name: '새로고침' }))
     await waitFor(() => expect(client.rpc.mock.calls.filter(([fn]) => fn === 'v1_list_agents')).toHaveLength(2))
   })
@@ -198,6 +203,7 @@ describe('meeting room', () => {
     expect(await screen.findByText('viewer')).toBeVisible()
     expect(client.rpc.mock.calls.map(([fn]) => fn)).not.toContain('v1_list_tasks')
     expect(client.rpc.mock.calls.map(([fn]) => fn)).not.toContain('v1_list_agents')
+    expect(client.rpc.mock.calls.map(([fn]) => fn)).not.toContain('v1_list_bindings')
   })
 
   it('refreshes automatically only when enabled and visible', async () => {
