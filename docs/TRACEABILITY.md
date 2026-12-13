@@ -22,7 +22,7 @@
 | UI-Core | #33 | Aurora Mist/Night 테마·크롬 유리 표면·5탭·전체화면 메뉴(포커스 트랩)·접이식 사이드바·SVG 아이콘(D-063) | UNIT 21건(셸 17·레이아웃 4) · CI/호스팅은 PR 실행 기록 |
 | UI-Pages | #34 | 홈 행동 순서·숨길 수 없는 긴급 배너·업무 상태 요약·AI 인력 관측, 휴대폰 채팅 단일 페인·고정 작성창·초안 격리, 업무 상태 칩·고급 필터 접이식, 승인 검토표·큰 결정 버튼·충돌 새로고침, /ops 연결 검증 상태, 이름 아바타, eyebrow·개발 용어 정리(D-064) | UNIT 10건 신규(전체 31파일 414건) · 실제 Chromium 가로 넘침 검사 320~1920px는 CI 실행 |
 | UI-Compact | #36 | 모든 관리자 목록을 요약 행(PC 52~60px·휴대폰 64px 이상)으로 바꾸고, 누르면 상세 시트가 열린다 — 휴대폰 전체화면(`100dvh`)·데스크톱 오른쪽 드로어, `Escape`/닫기 동일 동작, 닫으면 누른 행으로 포커스 복귀, 필터·페이지 보존, 상세 안에 기존 문구·버튼 전부 유지(D-066) | UNIT 6건 신규 + /memory 1건(전체 32파일 421건) · 실제 Chromium 밀도 검사(행 52~60/64px·시트 100dvh·오른쪽 도크) 9해상도 · 로그인 후 실DB 화면은 미검증 |
-| UI-Verify | #35 | `scripts/browser-smoke.mjs` 확장: 합의된 9개 해상도(320×568~1920×1080)·공개 4개 라우트(/, /login, /agent, 404) 가로 넘침 0, 라이트/다크 팔레트(시스템 설정·명시 선택 우선), 900/901 셸 전환, 휴대폰 전체화면 메뉴(19화면·검색 포커스·ESC·포커스 복귀), `/agent`·`/login` 비인증 계약, 콘솔/페이지 오류 0 (D-065) | 실제 Chromium 36개 조합(4라우트×9해상도) 브라우저 스모크 · 로컬 `npm run test:e2e` 통과 · 실기기·로그인 후 화면은 미검증 |
+| UI-Verify | #35 | `scripts/browser-smoke.mjs` 확장: 합의된 9개 해상도(320×568~1920×1080)·공개 4개 라우트(/, /login, /agent, 404) 가로 넘침 0, 라이트/다크 팔레트(시스템 설정·명시 선택 우선), 900/901 셸 전환, 휴대폰 전체화면 메뉴(19화면 — 당시, #49 회의실 추가로 20화면·검색 포커스·ESC·포커스 복귀), `/agent`·`/login` 비인증 계약, 콘솔/페이지 오류 0 (D-065) | 실제 Chromium 36개 조합(4라우트×9해상도) 브라우저 스모크 · 로컬 `npm run test:e2e` 통과 · 실기기·로그인 후 화면은 미검증 |
 | A12 PLAN 총괄 배정 | 이 PR | 웹 자유 입력 PLAN 업무를 `assigned_to=lmb`·`required_capabilities={orchestrate}`로 고정, 총괄 부재 시 `PLAN_OWNER_MISSING`(부분 쓰기 없음), 다른 에이전트 목록 미노출 + lmb·관리자 수령, 임대 회수·재시도 실패 뒤에도 총괄 배정 유지 (D-069·D-072) | INTEGRATION 6건(임대 만료 회수·재시도 실패·A12 밖 PLAN 미적용 포함) · 기존 P4/A01/A03의 PLAN 수령 주체를 lmb로 갱신 · 호스팅 DB 미적용 |
 | A11 최근 접속 | 이 PR | `/agents` 최근 접속 시간 — 서버가 **실행자 본인의** 실제 하트비트·바인딩 접촉·감사 이벤트 중 최신 기록을 골라 `lastSeenAt`/`lastSeenSource`로 내려 주고(관리자가 대신 남긴 기록·선점 초기값 제외), 화면은 기록이 없으면 '최근 접속 없음', 권한이 없으면 '기록 권한 없음' (D-067·D-068) | UNIT 1건·INTEGRATION 6건 · 호스팅 DB 미적용(운영 화면 미검증) |
 | A13 기본 임대 60분 | #41 | `app_private.lease_interval_minutes` 기본값 20→60분(정책 `limit.lease_interval_minutes`·엔티티 `meta.limits` 우선순위는 그대로). 간격이 임대 최대보다 크면 `least`로 잘라 최초 선점의 `leaseExpiresAt`이 `leaseMaxAt`을 넘지 않게 함(큐 풀 지적 회귀 포함). 임대 최대(`limit.lease_max_minutes`)는 바꾸지 않음 — 선언 120분·기존 clamp로 실효 상한 100분 (D-070·D-073) | INTEGRATION 4건(상한 클램프 회귀 1건: 수정 전 실패·수정 후 통과) · 호스팅 DB 미적용 |
@@ -36,10 +36,15 @@
 | A21 코딩 풀·교차검증 | 이 PR | 뮤즈(js·kn)에 코딩 역량(`develop`·`code_change`·`pr_create`·`bug_fix`)을, 머스크(msk)에 뮤즈 리뷰 역량(`code_review_muse`)을 주어 코딩·리뷰 일감을 풀로 열고, `claim_task_eligible`이 리뷰 일감(`code_review_muse`·`code_review_cue`)에서 **그 코드를 쓴 실행자 본인**을 수령 단계에서 거절한다(선행·payload.fixTaskId·부모·같은 PR 최근 코딩 일감 순으로 작성자 판정, 관리자 예외) (D-082) | INTEGRATION 12건 신규 · 호스팅 DB 적용·실DB 시뮬레이션 별도 확인 |
 | A22 재생·claim 경쟁 마스킹 보완 | 이 PR | A19 후속 — 멱등 재생 응답(`idempotency_begin`)에서 현재 제한 상태를 재판정해 agent에게 `data.task.payload`·`data.tasks[].payload`를 가리고, `claim_task_impl`의 `for update` 직후 제한 여부를 재검사해 비관리자면 `NOT_FOUND`로 거절한다. 응답 구조·상태 전이·멱등성은 그대로 (D-083) | INTEGRATION 7건 신규(A22, 전체 39파일 529건) · 호스팅 DB 미적용 |
 
-현재 합계: **INTEGRATION 265건 · UNIT/MOCK 298건 · 합계 563건 · REAL-APP 0건.** (A20·A21·A22·P6 회의실 병합 후, 41파일)
+| P6 회의실 | #49 | 관리자 `/meeting-room` — A11·A14 인력 관측과 A15 업무 목록(`claimed`·`open`, 다음 페이지 이어 읽기)을 인력 ID로 연결해 좌석별 선점·배정 대기·임대 만료/미확인을 표시하고, 좁은 화면의 대화 헤더·답장 폼·폼 간격·한글 줄바꿈을 정리(D-080·D-081) | UNIT 11건 신규(`meetingRoom.test.ts` 6·`uiPages` 4·`adminShell` 1)·INTEGRATION 1건(`migrations` 좌석 연결) · 실제 Chromium 스모크 휴대폰 메뉴 20화면 · 실기기·REAL-APP 미검증 |
+| P6 회의실 앱 아이콘 | #53 | 좌석·선택 상세에 피클·키링·부이·뮤즈·큐 App Store 아이콘(`public/app-icons/`, 100×100 JPEG)을 `v1_list_bindings`의 `agentId`·`appName`으로 연결하고 사용자 비활성·종료 생애주기 바인딩은 제외(D-080 후속). R1: 바인딩 응답이 100건이면 잘렸을 수 있음을 `appsTruncated`로 알린다 | UNIT 2건 신규(`meetingRoom.test.ts`)·INTEGRATION(`migrations.test.ts` 좌석 아이콘 연결) · Chromium·WebKit 320/390/1280px 아이콘 로드 · 운영 계정 미검증 |
+| P6 회의실 문서 후속(R1) | 이 PR | #49·#53이 빠뜨린 추적표 갱신을 채운다 — 단계 이력 표에 P6 회의실(#49)·앱 아이콘(#53) 행, T23 휴대폰 메뉴 19→20화면, D15·D26·D29에 `/meeting-room` 반영, 합계를 실측으로 정정. 바인딩 조회가 100건이면 잘렸을 수 있음을 `appsTruncated`로 알리고(페이지 RPC는 그대로) 100/99건 테스트 추가(docs·`room.ts`·`MeetingRoomPage.tsx`) | UNIT 2건 신규(`meetingRoom.test.ts` 8건) · `npx vitest run --no-file-parallelism` 41파일 565건 · lint·typecheck·build·scan:dist 통과 · 호스팅 DB 미적용 |
+
+현재 합계: **INTEGRATION 265건 · UNIT/MOCK 300건 · 합계 565건 · REAL-APP 0건.** (A20·A21·A22·P6 회의실·앱 아이콘 병합 후 + R1 잘림 고지 2건, 41파일)
 A17(D-079) 측정: `npx vitest run --no-file-parallelism` **38파일 509건 통과**(A17 단독 시점 — `observedAt.test.ts` 4건·`observedAtField.test.tsx` 5건, R1 경고 동작 포함). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기 가상 키보드·터치 조작.
 A18(D-077) 측정: `npx vitest run --no-file-parallelism` **39파일 514건 통과**(A17 병합 후, `taskPayload.test.tsx` 5건 신규 — 4,500자 리뷰 전문 렌더·복사·Markdown 포함·예전 모양 호환). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 기기 320px 렌더, 외부 AI 앱의 4,000자 수집 한계(저장소 밖).
 A19(D-078) 측정: `npx vitest run --no-file-parallelism` **39파일 522건 통과**(A18 병합 후 — A19 INTEGRATION 8건 신규, INTEGRATION 246 · UNIT/MOCK 276). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 호스팅 DB 미적용.
+PR #49 후속 R1 측정: `npx vitest run --no-file-parallelism` **41파일 565건 통과**(origin/main 8683dee — A20·A21·A22·P6 회의실·앱 아이콘 병합 후, 잘림 고지 2건 신규). 바인딩 조회는 여전히 `v1_list_bindings` 1회(서버 상한 100건, offset 없음)지만 응답이 100건이면 `appsTruncated`로 화면에 '앱 아이콘은 연결 목록 상위 100건만 반영' 경고를 띄운다. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 운영 DB의 실제 바인딩 100건 초과 분포, 실기기 렌더.
 A20(D-084) 측정: `npx vitest run --no-file-parallelism` **41파일 563건 통과**(A22 병합 후·R2 반영 — `logout.test.tsx` 5건·`adminShell.test.tsx` 2건, R1에서 `logout.test.tsx` 3건 추가로 UNIT 10건 신규). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기의 헤더 폭·safe-area 렌더.
 A21(D-082) 측정: `npx vitest run --no-file-parallelism` **39파일 534건 통과**(A19 병합 후, A21 12건 신규 — 코딩 풀 수령, 작성자 본인 거절 3방향, 선행·fixTaskId·부모·같은 PR 최근 작성자 판정, 링크 없는 리뷰, VERIFY 리뷰, claim 거절·pick-next 건너뜀). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 호스팅 DB 판정(PGlite INTEGRATION 아님), 실제 에이전트 계정의 왕복.
 A22(D-083) 측정: `npx vitest run --no-file-parallelism` **39파일 541건 통과**(A21 병합 후 — A22 INTEGRATION 7건 신규, INTEGRATION 265 · UNIT/MOCK 276). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 7파일 통과. **확인 안 함**: 호스팅 DB 미적용, 동시 트랜잭션 경쟁 실측.
@@ -47,8 +52,8 @@ UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0,
 UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
 UI-Verify(D-065) 측정: 단위 테스트는 늘지 않았고(414건 그대로), 브라우저 스모크가 실제 Chromium에서 **4개 라우트 × 9개 해상도 + 테마 4가지 경우 × 4개 라우트 + 휴대폰 메뉴**를 확인합니다. 로컬(Node 24.24.0, Chrome for Testing 159 headless shell) 실행 **약 20초**, 통과.
 UI-Compact(D-066) 측정: `npx vitest run` **32파일 421건 통과**(`compactRows.test.tsx` 6건 신규, `/memory` 1건 추가: 행에서 열기·Escape 닫기·포커스 복귀·행 교체·필터 보존·승인 해시는 상세에만 있음·보고서 시트 닫힘·이관 단위 시트 하나). 브라우저 스모크의 `checkCompact` 단계가 9개 해상도에서 PC 행 52~60px·휴대폰 행 64px 이상, 휴대폰 시트 폭 100%·높이 100dvh, PC 드로어 오른쪽 도킹·42vw 이하를 측정합니다. **확인 안 함**: 로그인 세션의 실제 데이터가 있는 관리자 화면, 실제 기기 가상 키보드·safe-area.
-UI-Verify가 확인하는 것과 **확인하지 않는 것**은 나눠 적습니다. **확인함**: ① 9개 해상도에서 `/`·`/login`·`/agent`·404 라우트의 문서·본문 가로 넘침(의도적 가로 스크롤러 내부 제외) ② 900px 이하에서 하단 탭 5개(`홈·대화·업무·승인·메뉴`)가 뷰포트 안에 있고 데스크톱 901px 이상에서는 사이드바가 마운트되고 하단 탭이 숨겨지는 셸 전환 ③ 시스템 라이트/다크와 명시 `data-theme` 선택이 `color-scheme`·`--ink` 토큰·실제 `body` 배경색(휘도)에서 함께 일치하고, 데스크톱 테마 버튼 3회 누름이 `시스템→라이트→다크→시스템`으로 따라감 ④ 휴대폰 전체화면 메뉴가 19개 화면을 모두 담고 검색창 포커스·배경 스크롤 잠금·ESC 닫기·트리거로 포커스 복귀 ⑤ `/agent` 단순 HTML 계약(내 상태·일반 텍스트 입력·label·비인증 3개 버튼 비활성)과 `/login` 비인증 계약(공개 설정 없음 표시·제출 비활성·label) ⑥ 전 과정 콘솔 오류·페이지 예외 0. **확인 안 함**: 실제 iOS/Android 기기의 가상 키보드·safe-area·URL 바 동작, 로그인한 세션의 관리자 화면(실DB 데이터), REAL-APP 왕복. 스모크는 `dist`를 정적 미리보기로 띄워 확인하며 서버·DB에 쓰지 않습니다.
-INTEGRATION은 `tests/integration` 5개 파일(`migrations` 251 · `passwordAdmin` 9 · `backupRestore` 3 · `a05Scheduler` 1 · `a06Reliability` 1) 265건, 나머지 35파일이 UNIT/MOCK 298건입니다(합계 41파일 563건 — A20·A21·A22·P6 병합 후).
+UI-Verify가 확인하는 것과 **확인하지 않는 것**은 나눠 적습니다. **확인함**: ① 9개 해상도에서 `/`·`/login`·`/agent`·404 라우트의 문서·본문 가로 넘침(의도적 가로 스크롤러 내부 제외) ② 900px 이하에서 하단 탭 5개(`홈·대화·업무·승인·메뉴`)가 뷰포트 안에 있고 데스크톱 901px 이상에서는 사이드바가 마운트되고 하단 탭이 숨겨지는 셸 전환 ③ 시스템 라이트/다크와 명시 `data-theme` 선택이 `color-scheme`·`--ink` 토큰·실제 `body` 배경색(휘도)에서 함께 일치하고, 데스크톱 테마 버튼 3회 누름이 `시스템→라이트→다크→시스템`으로 따라감 ④ 휴대폰 전체화면 메뉴가 19개 화면(#49 회의실 추가로 지금은 20개)을 모두 담고 검색창 포커스·배경 스크롤 잠금·ESC 닫기·트리거로 포커스 복귀 ⑤ `/agent` 단순 HTML 계약(내 상태·일반 텍스트 입력·label·비인증 3개 버튼 비활성)과 `/login` 비인증 계약(공개 설정 없음 표시·제출 비활성·label) ⑥ 전 과정 콘솔 오류·페이지 예외 0. **확인 안 함**: 실제 iOS/Android 기기의 가상 키보드·safe-area·URL 바 동작, 로그인한 세션의 관리자 화면(실DB 데이터), REAL-APP 왕복. 스모크는 `dist`를 정적 미리보기로 띄워 확인하며 서버·DB에 쓰지 않습니다.
+INTEGRATION은 `tests/integration` 5개 파일(`migrations` 251 · `passwordAdmin` 9 · `backupRestore` 3 · `a05Scheduler` 1 · `a06Reliability` 1) 265건, 나머지 35파일이 UNIT/MOCK 300건입니다(합계 41파일 565건 — A20·A21·A22·P6 회의실·앱 아이콘 병합 후 + R1 잘림 고지 2건).
 여기의 CI·실제 Chromium 스모크·미리보기 결과는 그 PR의 Actions 기록이 원본이며, 이 문서는 실행 ID를 미리 만들지 않습니다.
 CI는 저장소의 `.github/workflows/ci.yml`이 PR과 `main` push에서 lint·typecheck·test·build·비밀
 스캔·스펙 해시를 실행합니다(`main` push 실행 `48747884471` 성공). 각 PR의 실행 기록은 그 PR의
@@ -109,7 +114,7 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | D12 | 분산 실행(앱 자체 + 무료 클라우드) | `/agent`·반복 지침·`v1_get_agent_session` | T21·T22 | PARTIAL — 실제 예약 실행 없음 |
 | D13 | 조직 집단학습(지침 버전·검증·원복) | `learning_proposals`, `v1_submit/evaluate/rollback_learning_proposal`, `/learning` | T28 | INTEGRATION_PASS · UNIT_PASS (호스팅 미적용) |
 | D14 | 핵심 테이블 6개 + JSONB | `app_private` 6개 업무 테이블 + RPC 장부 | DB 테스트 | INTEGRATION_PASS (PGlite) · P3~P8 미적용 |
-| D15 | 통합 채팅 + 개별 채팅 + 대시보드 | `/chat`·`/collaboration`·`/home`, `v1_list_threads` | T23 | PARTIAL — 인력별 1:1 스레드 자동 생성 없음 |
+| D15 | 통합 채팅 + 개별 채팅 + 대시보드 | `/chat`·`/collaboration`·`/home`, `v1_list_threads`, `/meeting-room` 좌석별 업무 관측(D-080) | T23 | PARTIAL — 인력별 1:1 스레드 자동 생성 없음 |
 | D16 | 지능형 보고·알림(중복 억제) | `notifications`·`notification_candidates`·`v1_ack_notification`, `v1_briefing` | T27 | PARTIAL — 이메일/푸시 실제 전송 미연결 |
 | D17 | 제로트러스트(최소 권한·격리·감사) | RLS·`revoke`·SECURITY DEFINER·`events` append-only | T14·T15 | INTEGRATION_PASS (P8 신규 3테이블 포함) |
 | D18 | 완전 이식형 백업·복구 | `scripts/lib/backup-bundle.mjs`·CLI 2개, `backup_manifests`·`v1_apply_retention_policy` | T20 | PARTIAL — 실데이터 복원·정리 적용 없음 |
@@ -120,11 +125,11 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | D23 | 적응형 분산 접속·연속 처리 | 하트비트·최대 임대·회수·다음 업무·임대 복원 | T22 | PARTIAL — 실제 앱 연속 실행 없음 |
 | D24 | 다단계 업무 전달(의존성·인수인계) | `tasks.parent/root/thread`, `v1_send_message`, 정정·반론 | T09·T10 | PARTIAL — 자동 인수인계 배정 없음 |
 | D25 | 원인 기반 자율 복구 | §10.2 실패 코드 분류·재시도 예산·체크포인트 보존 | T04·T17 | PARTIAL — 대체 실행자 자동 재배정 없음 |
-| D26 | 적응형 통합 관제 | `/ops` `v1_get_ops_summary`, `/notifications`, `/apps` 바인딩 | T27 | PARTIAL — provider 쿼터·AI 앱 내부 행동 미관측 표시 |
+| D26 | 적응형 통합 관제 | `/ops` `v1_get_ops_summary`, `/notifications`, `/apps` 바인딩, `/meeting-room` 좌석·선점 관측(D-080) | T27 | PARTIAL — provider 쿼터·AI 앱 내부 행동 미관측 표시 |
 | D27 | 다차원 성과 최적화 | `evaluations`·`v1_record_evaluation`·`v1_list_evaluations`, `/learning` | T28 | PARTIAL — 점수 자동 재배정 없음 |
 | D28 | 자율 개발 + 검증 + 안전 배포 | 브랜치·PR·CI, `release_gates`·`v1_record_release_gate` | T25 | PARTIAL — 실제 배포·원복 실행 없음 |
-| D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정, `/home` 행동 순서·`/chat` 휴대폰 단일 페인·`/tasks` 상태 칩·`/approvals` 검토표(D-064) | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음. 9개 해상도·테마·휴대폰 메뉴·셸 전환은 실제 Chromium 스모크(D-065) |
-| D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 213 · INTEGRATION 201 · 합계 414 · **REAL-APP 0** |
+| D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정, `/home` 행동 순서·`/chat` 휴대폰 단일 페인·`/tasks` 상태 칩·`/approvals` 검토표(D-064), `/meeting-room` 좌석·상세·등록 앱 아이콘(D-080) | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음. 9개 해상도·테마·휴대폰 메뉴·셸 전환은 실제 Chromium 스모크(D-065) |
+| D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 300 · INTEGRATION 265 · 합계 565 · **REAL-APP 0** |
 
 P6 모바일 후속(D-074, D15·D29/T23). `HomePage`의 긴급 수치·위젯 상세, `PageHeader`의 접이식 안내, `ChatPage`의 새 요청 진입을 `uiPages.test.tsx`에서 검증했다(UNIT/MOCK 3건 추가). `scripts/browser-smoke.mjs`는 모바일 분기 6개 폭에서 홈 바로가기 크기와 대화 이동·화면 안내 펼치기를 확인한다. 관리자 화면은 로컬 모의 응답으로 Chromium·WebKit에서 확인했다. 실기기 검증은 남아 있다.
 
@@ -164,7 +169,7 @@ P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세�
 | T20 | 암호화 backup→격리 복원 | `backupRestore.test.ts`(UNIT/INTEGRATION)·`v1_apply_retention_policy` 게이트 | INTEGRATION_PASS · CLI_PASS (실데이터 아님) |
 | T21 | 실제 앱 예약→로그인→claim→submit | — | **BLOCKED(미실측)** |
 | T22 | 저성능 앱 텍스트 폼·연속 처리 | `/agent` 폼·MOCK | UNIT_PASS(MOCK) · 실제 앱 없음 |
-| T23 | UI 전체 메뉴·모바일·빈/오류 | `adminPages.test.tsx`·`adminShell.test.tsx`·`migrationPage.test.tsx`·`uiPages.test.tsx`, `scripts/browser-smoke.mjs` | UNIT_PASS(MOCK) — 실제 기기 없음. 실제 Chromium 스모크가 4라우트×9해상도(320×568~1920×1080) 가로 넘침·라이트/다크 팔레트·900/901 셸 전환·휴대폰 메뉴(19화면)·콘솔 오류 0을 확인(D-065). iOS/Android 실제 키보드·safe-area는 미확인 |
+| T23 | UI 전체 메뉴·모바일·빈/오류 | `adminPages.test.tsx`·`adminShell.test.tsx`·`migrationPage.test.tsx`·`uiPages.test.tsx`, `scripts/browser-smoke.mjs` | UNIT_PASS(MOCK) — 실제 기기 없음. 실제 Chromium 스모크가 4라우트×9해상도(320×568~1920×1080) 가로 넘침·라이트/다크 팔레트·900/901 셸 전환·휴대폰 메뉴(20화면 — #49 회의실 포함)·콘솔 오류 0을 확인(D-065). iOS/Android 실제 키보드·safe-area는 미확인 |
 | T24 | 긴급 정지·권한 회수 | `migrations.test.ts` 정지 중 claim·효과 준비 차단 | INTEGRATION_PASS |
 | T25 | 코드 변경/PR/CI/원복 | 브랜치·PR·CI, `release_gates` | PARTIAL — 실제 배포·원복 실행 없음 |
 | T26 | 기존 업무 전환 | `migrations.test.ts` P8 25건(읽기 전용 수집·멱등 재수집·비교 기록·미확인 시 차단·중복 승인 0·원복·권한), `legacyMapper.test.ts` 16건, CLI 수동 실행 | INTEGRATION_PASS · UNIT_PASS · CLI_PASS — **SNS·응모 실제 전환 0건** |
