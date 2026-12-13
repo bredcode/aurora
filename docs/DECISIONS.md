@@ -726,6 +726,17 @@
 - **확인하지 않은 것**: ① 이 커밋 시점의 CI 실행 기록(PR의 Actions가 원본) ② 뮤즈 계정이 GitHub `bredcode/aurora`에 실제 푸시·PR 생성할 수 있는지는 각 에이전트 환경의 `gh`/git 인증에 달려 있어 이 저장소에서 확인하지 못했다 ③ 실제 운영 에이전트의 수령 왕복(REAL-APP)은 미검증.
 - **상태**: INTEGRATION_PASS · UNIT_PASS
 
+## D-083 restrictedToAdmin 마스킹의 재생·claim 경쟁 잔여 우회를 막는다 (A19 후속)
+
+- **결정**: 새 마이그레이션 `20261213120000_a22_restricted_replay_guard.sql`에서 ① 멱등 재생(idempotency replay) 응답을 돌려주는 유일한 지점인 `app_private.idempotency_begin`이 **현재 시점의 제한 상태를 다시 판정**해, agent 호출자이고 그 일감이 지금 `restrictedToAdmin`이면 응답의 `data.task.payload`·`data.tasks[].payload`만 `null`로 바꾼다(새 헬퍼 `app_private.mask_replayed_task_payload`·`mask_replay_task_json`). 응답의 다른 필드와 `ok/code/data` 구조는 그대로이고, 임대·실패·제출 상태 전이를 다시 실행하지 않아 멱등성도 유지된다. ② `app_private.claim_task_impl`이 `for update`로 최신 행을 잠근 **직후** 제한 여부를 다시 보고, 비관리자면 A19의 `v1_claim_task` 입구 검사와 같은 기준·존재 숨김(`NOT_FOUND`)으로 거절한다. A19의 선행 검사는 그대로 둔다.
+- **이유**: 2026-12-13 일감 6dae8332(A19 후속). A19는 쓰기 응답을 만들 때 `task_json`/`task_brief_json`에서 가렸지만, ① 재생 분기는 저장된 응답을 그대로 돌려주고(v1_claim_next_task만 R1에서 재판정을 넣었음) ② claim은 표식을 잠금 없이 먼저 읽고 잠금 뒤에는 적격성만 다시 봤다. 두 경로 모두 실제로 재현했다(A22 마이그레이션을 제외한 PGlite INTEGRATION): 표식이 없는 일감을 heartbeat(request_id)로 응답받은 뒤 관리자가 표식을 붙이면 같은 request_id 재생이 `constraints:['사전 민감 제약']` payload를 다시 돌려줬고(같은 시점 새 heartbeat 응답은 `null`), `claim_task_impl`을 직접 부르면 restricted open 일감이 `ok:true`로 수령됐다(상태 `claimed`).
+- **왜 idempotency_begin 한 곳인가**: 쓰기 RPC마다 재생 분기를 복제하면 목록이 늘 때마다 빠뜨릴 수 있다. 저장 응답을 돌려주는 지점이 하나이므로 A19가 직렬화 두 곳에서 가린 것과 같은 방식으로 여기서 한 번에 적용한다. 재생 응답의 `data.task.id`는 남겨 두어 `v1_claim_next_task`의 기존 재판정(존재 숨김 `NOT_FOUND`)이 그대로 동작한다.
+- **왜 claim_task_impl 인가**: `v1_claim_task`(직접 수령)와 `v1_claim_next_task`(후보 선택)가 모두 이 함수로 수렴하고, 후보 조회~잠금 사이 경쟁도 여기서 닫힌다. 잠금 뒤 최신 행을 보므로 잠금 없이 읽는 선행 검사와 달리 경쟁이 남지 않는다.
+- **테스트로 확인한 것**: INTEGRATION 7건 신규(`A22 restricted replay guard`) — ① 표식이 붙은 뒤 heartbeat 재생은 payload `null`·`replayed:true`이고 `heartbeatCount`·`leaseExpiresAt` 등 다른 필드는 그대로, DB의 하트비트 횟수도 늘지 않음(상태 전이 미실행) ② 실패 보고 재생도 payload `null`이고 `fromStatus`·`toStatus`·`attemptCount` 유지 ③ 제출 오류 응답(`ALREADY_SUBMITTED`, task brief 포함)의 재생도 agent에게 payload `null` ④ admin 재생은 restricted payload 그대로 ⑤ 잠금 경로(`claim_task_impl` 직접 호출)는 표식이 있으면 agent에게 `NOT_FOUND`·일감 open 유지, admin은 수령 ⑥ 비-restricted 재생 응답은 `data` 전체가 이전과 동일 ⑦ 재정의 함수들의 `search_path=""` 유지. 전체 `npx vitest run --no-file-parallelism` **39파일 541건 통과**(A21 병합 후 · INTEGRATION 265 · UNIT/MOCK 276).
+- **번호**: A20·D-080은 열린 PR #51(로그아웃), A21·D-082는 PR #52(코딩 풀 교차검증, 병합됨)가 사용해 이 후속은 **A22·D-083**으로 적는다. 마이그레이션 타임스탬프도 PR #52의 `20261213110000` 뒤인 `20261213120000`이다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(파일만 올림) → 운영 DB의 실제 재생 응답은 미검증. REAL-APP 아님. 경쟁 시나리오는 동시 트랜잭션 두 개를 실제로 겹쳐 돌린 것이 아니라, 잠금 이후 재검사 경로를 직접 호출해 확인했다.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
 ## D-084 로그아웃은 상단 헤더와 `/settings` 카드의 같은 버튼으로 하고, 실패를 숨기지 않는다
 
 - **결정**: 공용 컴포넌트 `src/components/LogoutButton.tsx` 가 ① `useOperator().signOut()` 을 **한 번** 호출하고 ② `/login` 으로 이동한다. 상단 헤더(`AppShell` 의 `topbar-right`, 데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드가 같은 컴포넌트를 쓴다. 진행 중에는 ref 가드로 중복 호출을 막고 버튼을 비활성(`aria-busy`)으로 둔다. `useOperator` 의 `signOut` 은 `client.auth.signOut()` 이 돌려준 `error` 를 더 이상 삼키지 않고 던진다(공개 시그니처 `() => Promise<void>` 는 그대로) — 버튼이 실패를 `role="alert"` 문구로 보여 주고 세션은 그대로 둔다.
@@ -736,6 +747,7 @@
 - **확인하지 않은 것**: 실제 Android/iOS 기기의 헤더 폭·safe-area·가상 키보드 렌더는 미검증(jsdom + CSS 규칙으로만 확인). REAL-APP 아님.
 - **번호**: D-080~D-082는 main에 머지된 A20(회의실)·회의실 앱 아이콘·A21이 사용해, 이 A20(로그아웃) 결정은 **D-084**로 옮긴다(PR #54의 A22가 D-083).
 - **상태**: UNIT_PASS (실기기 미검증)
+
 
 ---
 
