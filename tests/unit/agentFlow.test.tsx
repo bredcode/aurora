@@ -303,6 +303,7 @@ describe('/agent against the mocked v1 RPCs', () => {
 
     await user.type(screen.getByLabelText(/결과 제목/), '확인 완료')
     await user.type(screen.getByLabelText(/결과 내용/), '공식 페이지에서 확인함')
+    await user.type(screen.getByLabelText(/^확인 시각$/), '2026-12-13 09:05')
 
     const submit = screen.getByRole('button', { name: '결과 제출' })
     await waitFor(() => expect(submit).toBeEnabled())
@@ -314,7 +315,11 @@ describe('/agent against the mocked v1 RPCs', () => {
       expect.objectContaining({
         p_task_id: 'task-1',
         p_summary: '확인 완료',
-        p_result: expect.objectContaining({ schema: 'aurora.agent-result.v1', body: '공식 페이지에서 확인함' }),
+        p_result: expect.objectContaining({
+          schema: 'aurora.agent-result.v1',
+          body: '공식 페이지에서 확인함',
+          observedAt: '2026-12-13T09:05',
+        }),
       }),
     )
     expect(screen.getByRole('button', { name: '결과 제출' })).toBeDisabled()

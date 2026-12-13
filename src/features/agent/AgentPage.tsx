@@ -25,6 +25,7 @@ import { BindingStatusCard } from './BindingStatusCard'
 import { CollaborationCard } from './CollaborationCard'
 import { FailureReportCard } from './FailureReportCard'
 import { TaskPayloadCard } from './TaskPayloadCard'
+import { ObservedAtField } from './ObservedAtField'
 import { RepeatInstructionCard } from './RepeatInstructionCard'
 import { PlanSubmitCard, clearPlanDraft } from './PlanSubmitCard'
 import { TaskContextCard } from './TaskContextCard'
@@ -1335,17 +1336,16 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                   <label className="label" htmlFor="result-observed-at">
                     확인 시각
                   </label>
-                  <input
+                  <ObservedAtField
                     id="result-observed-at"
                     name="observedAt"
-                    className="input"
-                    type="datetime-local"
                     value={draft.observedAt}
-                    onChange={(e) => update('observedAt', e.target.value)}
-                    aria-describedby="result-observed-at-help"
+                    onChange={(next) => update('observedAt', next)}
+                    describedBy="result-observed-at-help"
                   />
                   <p className="help" id="result-observed-at-help">
-                    실제로 확인한 시각입니다. 원문 게시일과 다를 수 있습니다.
+                    실제로 확인한 시각입니다. 원문 게시일과 다를 수 있습니다. 24시간 형식(YYYY-MM-DD HH:MM)으로
+                    적거나 ‘지금’을 누르세요.
                   </p>
                 </div>
               </div>

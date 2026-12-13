@@ -1,6 +1,7 @@
 import { FAILURE_CODES, PARTIAL_COMPLETIONS, failureEntry } from '../../domain/failureCode'
 import type { BindingSummary, TaskSummary } from '../../lib/auroraApi'
 import type { FailureDraft } from './failureDraft'
+import { ObservedAtField } from './ObservedAtField'
 
 export interface FailureReportCardProps {
   task: TaskSummary | null
@@ -177,13 +178,11 @@ export function FailureReportCard({
             <label className="label" htmlFor="partial-observed-at">
               부분 산출물 확인 시각
             </label>
-            <input
+            <ObservedAtField
               id="partial-observed-at"
               name="partialObservedAt"
-              className="input"
-              type="datetime-local"
               value={draft.partialObservedAt}
-              onChange={(event) => onChange('partialObservedAt', event.target.value)}
+              onChange={(next) => onChange('partialObservedAt', next)}
             />
           </div>
         </div>
