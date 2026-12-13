@@ -538,6 +538,7 @@ async function claimTask(
       leaseToken?: string | null
       attemptCount?: number
       checkpoint?: Record<string, unknown> | null
+      payload?: Record<string, unknown> | null
     }
     leaseExpiresAt: string
     leaseMaxAt: string
@@ -1254,6 +1255,7 @@ interface FailureData {
     hasCheckpoint: boolean
     checkpoint: Record<string, unknown> | null
     leaseToken: string | null
+    payload?: Record<string, unknown> | null
   }
   reportId: string
   failureCode: string
@@ -7395,5 +7397,107 @@ describe('A13 default lease interval', () => {
     expect(new Date(beat.data.leaseExpiresAt).getTime()).toBeLessThanOrEqual(
       new Date(beat.data.leaseMaxAt).getTime(),
     )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A19 — 쓰기 응답에서도 restrictedToAdmin 일감 payload 를 agent 에게서 가린다 (EXECUTE 4c1377aa)
+//   claim·claim_next 는 agent 에게 restricted 일감을 주지 않고(존재도 숨김),
+//   이미 임대된 일감이 나중에 restricted 로 바뀌면 heartbeat·실패 보고 응답의 payload 만 가린다.
+// ---------------------------------------------------------------------------
+describe('A19 write-response masking', () => {
+  const restrictedPayload = `'{"objective":"관리자 전용 목표","constraints":["관리자 전용 제약"],"acceptance":["관리자 전용 제출 조건"],"restrictedToAdmin":true}'::jsonb`
+
+  async function insertTaskA19(title: string, payload = `'{}'::jsonb`): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload, created_at, updated_at)
+       values ('${title}', 'EXECUTE', 'open', 50, ${payload}, now(), now())
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  it('rejects an agent claim of a restricted task by id and leaves it open', async () => {
+    const taskId = await insertTaskA19('관리자 전용 일감', restrictedPayload)
+
+    const denied = await claimTask(taskId, 'agent')
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(denied)).not.toContain('관리자 전용 제약')
+
+    const stored = await query<{ status: string; claimed_by: string | null }>(
+      `select status, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(stored[0].status).toBe('open')
+    expect(stored[0].claimed_by).toBeNull()
+  })
+
+  it('lets the admin claim the same restricted task with its payload', async () => {
+    const taskId = await insertTaskA19('관리자 전용 일감 (관리자)', restrictedPayload)
+
+    const claimed = await claimTask(taskId, 'admin')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task.payload).toMatchObject({
+      restrictedToAdmin: true,
+      constraints: ['관리자 전용 제약'],
+    })
+  })
+
+  it('masks payload on heartbeat and failure responses after the lease becomes restricted', async () => {
+    const { taskId, token } = await claimedTaskWithToken('나중에 제한되는 일감')
+
+    // 표식이 없을 때는 지금처럼 payload 가 그대로 보인다.
+    const before = await call<{ task: { payload: unknown } }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(before.ok, JSON.stringify(before)).toBe(true)
+    expect(before.data.task.payload).toEqual({})
+
+    // 임대 중에 관리자가 restrictedToAdmin 표식을 붙인다.
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+
+    const beat = await call<{ task: { payload: unknown; heartbeatCount: number } }>(
+      'agent',
+      'public.v1_heartbeat_lease',
+      `'${taskId}'`,
+    )
+    expect(beat.ok, JSON.stringify(beat)).toBe(true)
+    expect(beat.data.task.heartbeatCount).toBeGreaterThan(0)
+    expect(beat.data.task.payload).toBeNull()
+    expect(JSON.stringify(beat)).not.toContain('관리자 전용 제약')
+
+    const failed = await reportFailure('agent', taskId, token, 'TRANSIENT_NETWORK', '일시적 네트워크 오류')
+    expect(failed.ok, JSON.stringify(failed)).toBe(true)
+    expect(failed.data.task.payload).toBeNull()
+    expect(JSON.stringify(failed)).not.toContain('관리자 전용 제약')
+    // 임대·재시도 흐름은 그대로다.
+    expect(failed.data.fromStatus).toBe('claimed')
+    expect(failed.data.toStatus).toBe('open')
+  })
+
+  it('skips restricted tasks for an agent claim_next but not for the admin', async () => {
+    await insertTaskA19('관리자 전용 다음 일감', restrictedPayload)
+
+    const agentNext = await call('agent', 'public.v1_claim_next_task')
+    expect(agentNext.ok).toBe(false)
+    expect(agentNext.code).toBe('NO_ELIGIBLE_TASK')
+    expect(JSON.stringify(agentNext)).not.toContain('관리자 전용 제약')
+
+    const adminNext = await call<{ task: { id: string; payload: { restrictedToAdmin?: boolean } } }>(
+      'admin',
+      'public.v1_claim_next_task',
+    )
+    expect(adminNext.ok, JSON.stringify(adminNext)).toBe(true)
+    expect(adminNext.data.task.payload.restrictedToAdmin).toBe(true)
+  })
+
+  it('leaves a non-restricted claim response unchanged for the agent', async () => {
+    const taskId = await insertTaskA19('공개 일감')
+
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task.payload).toEqual({})
   })
 })

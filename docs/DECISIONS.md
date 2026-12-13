@@ -652,6 +652,20 @@
 
 ---
 
+## D-078 쓰기 응답에서도 restrictedToAdmin 일감의 payload를 agent에게서 가린다
+
+- **결정**: 새 마이그레이션 `20261213090000_a19_write_response_masking.sql`에서 ① `app_private.viewer_is_agent()`(현재 요청 실행자가 agent 역할인지 한 곳에서 판정)를 추가하고 ② `app_private.task_json`·`app_private.task_brief_json`이 호출자가 agent이고 일감 payload에 `restrictedToAdmin=true`가 있으면 `payload`를 `null`로 내려 보내게 하며 ③ `public.v1_claim_task`는 agent가 restricted 일감을 id로 수령하려 하면 idempotency 기록 전에 `NOT_FOUND`로 거절하고 ④ `public.v1_claim_next_task`는 후보·기존 임대 조회에서 agent에게 restricted 일감을 뺀다. 판정은 A15의 `app_private.restricted_to_admin(jsonb)`를 그대로 쓴다. 관리자 응답과 비-restricted 일감 응답은 그대로다.
+- **이유**: 2026-12-13 일감 4c1377aa — A15는 읽기 경로 4종에만 마스킹을 넣었고 쓰기 응답(claim·claim_next·heartbeat·submit·report_task_failure·review)은 `task_json`이 payload를 그대로 돌려줬다(A15 주석에도 그렇게 적혀 있었다). agent가 restricted 일감을 id로 가져가면 제약·제출 조건 같은 민감 내용이 응답에 실렸다.
+- **왜 함수 두 곳인가**: 쓰기 응답이 모두 `task_json`/`task_brief_json`을 거치므로(claim·heartbeat·submit·report_task_failure·review·cancel 등), 본문을 복제하는 대신 직렬화 두 곳에서 호출자 역할을 보게 했다. claim·claim_next만 후보/수령 판정이 따로 필요해 함수 본문을 교체했다.
+- **이미 임대된 restricted 일감**: 임대·재시도 흐름을 깨지 않도록 heartbeat·실패 보고는 동작을 그대로 두고 payload만 가린다(회귀 테스트로 fromStatus claimed → toStatus open 확인).
+- **테스트로 확인한 것**: INTEGRATION 5건 신규(`A19 write-response masking`) — agent의 restricted 일감 id 수령은 `NOT_FOUND`이고 업무는 open으로 남음(응답에 '관리자 전용 제약' 문자열 없음), admin은 같은 일감을 payload와 함께 정상 수령, 임대 중 표식이 붙으면 heartbeat·실패 보고 응답의 payload가 `null`이고 heartbeatCount 증가·재시도 상태 전이는 그대로, agent `v1_claim_next_task`는 restricted를 건너뛰고 admin은 받음, 비-restricted 응답은 변화 없음. 전체 `npx vitest run --no-file-parallelism` **36파일 505건 통과**(INTEGRATION 243 · UNIT/MOCK 262).
+- **영향**: agent 응답에서 restricted 일감의 payload만 `null`이 되고 다른 필드·상태·임대·오류 코드는 그대로다. 서비스/스케줄러(auth.uid() 없음)와 admin은 영향 없다.
+- **번호**: D-074~D-077은 머지된 PR·열린 PR이 사용해 D-078로 적는다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(파일만 올림) → 운영 DB에서의 실제 응답은 미검증. REAL-APP 아님.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
+---
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |
