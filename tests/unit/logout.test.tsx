@@ -211,3 +211,65 @@ describe('A20 /settings 계정·인증 카드', () => {
     expect(await screen.findByText('로그인 본문')).toBeInTheDocument()
   })
 })
+
+describe('A20 R1 로그아웃 초안 정리와 교차 버튼 중복', () => {
+  const draftKey = (userId: string, taskId: string) => `aurora:draft:${userId}:${taskId}`
+
+  it('성공하면 그 계정의 로컬 초안만 지우고 다른 계정의 초안은 남긴다', async () => {
+    setupClient(async () => ({ error: null }))
+    window.localStorage.setItem(draftKey('user-1', 'task-a'), '{"title":"미제출 초안"}')
+    window.localStorage.setItem(draftKey('user-2', 'task-b'), '{"title":"다른 계정 초안"}')
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole('button', { name: '로그아웃' }))
+
+    expect(await screen.findByText('로그인 본문')).toBeInTheDocument()
+    expect(window.localStorage.getItem(draftKey('user-1', 'task-a'))).toBeNull()
+    expect(window.localStorage.getItem(draftKey('user-2', 'task-b'))).not.toBeNull()
+  })
+
+  it('실패하면 세션과 함께 초안도 그대로 둔다', async () => {
+    setupClient(async () => ({ error: { message: 'Failed to fetch' } }))
+    window.localStorage.setItem(draftKey('user-1', 'task-a'), '{"title":"미제출 초안"}')
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole('button', { name: '로그아웃' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('로그아웃하지 못했습니다')
+    expect(window.localStorage.getItem(draftKey('user-1', 'task-a'))).not.toBeNull()
+  })
+
+  it('헤더와 설정 카드의 버튼이 함께 있어도 signOut 을 한 번만 부른다', async () => {
+    let finish: (value: { error: null }) => void = () => {}
+    const pending = new Promise<{ error: null }>((resolve) => {
+      finish = resolve
+    })
+    const client = setupClient(() => pending)
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={['/settings']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="settings" element={<SettingsPage />} />
+          </Route>
+          <Route path="login" element={<p>로그인 본문</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // 설정 카드가 그려져 두 버튼(헤더 + 카드)이 함께 있는 상태를 만든다.
+    await screen.findByRole('link', { name: '로그인 화면' })
+    const buttons = screen.getAllByRole('button', { name: '로그아웃' })
+    expect(buttons).toHaveLength(2)
+
+    await user.click(buttons[0])
+    await user.click(buttons[1])
+    expect(client.auth.signOut).toHaveBeenCalledTimes(1)
+
+    finish({ error: null })
+    await waitFor(() => expect(screen.getByText('로그인 본문')).toBeInTheDocument())
+    expect(client.auth.signOut).toHaveBeenCalledTimes(1)
+  })
+})
