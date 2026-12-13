@@ -572,6 +572,19 @@
 - **확인하지 않은 것**: 호스팅 Supabase 미적용이라 운영 DB에서의 동작·REAL-APP 왕복은 미검증. R2 리뷰 풀(뮤즈)은 GitHub status API 403으로 CI를 직접 조회하지 못해 보고 기준으로만 pass를 적었다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
+## D-074 agent 역할의 읽기 전용 조회 — 보고서·스레드·일감 현황
+
+- **결정**: `agent` 역할이 보고서 목록·원본, 통합 채팅 스레드 목록, 전체 일감 현황을 읽을 수 있게 읽기 4종만 넓힌다(새 마이그레이션 `20261213060000_a15_agent_readonly_reads.sql`, P6 정의를 그대로 옮기고 역할 판정과 필터만 바꾼 `CREATE OR REPLACE`). `role <> 'admin'` → `role not in ('admin','agent')`.
+- **이유**: 2026-12-13 이명박 님이 승인한 EXECUTE 업무 `1500ccb0`(총괄 `lmb` 경유 지시). 지금은 부이→키링→장도연 인계 내역과 누가 어떤 일감을 점유 중인지 AI 실행자가 확인할 수 없어, 앞 단계 결과를 읽지 못한 채 같은 일을 다시 조사하거나 남의 임대를 건드릴 위험이 있었다. AGENTS.md §1의 “에이전트는 자신의 권한을 스스로 바꾸지 않는다”는 사용자 승인 범위 안이므로 예외가 아니다 — 다만 요청 범위(읽기) 밖으로 넓히지 않는다.
+- **민감 표식**: 보고서 `body`·일감 `payload`에 `restrictedToAdmin: true`가 있으면 agent 응답에서 제외한다. v1_list_reports·v1_list_tasks 는 count 와 목록 모두에서 빼고, v1_get_report 는 agent 에게 `NOT_FOUND`로 존재도 숨긴다. v1_list_threads 의 `messageCount`·`lastMessageAt`·`lastMessage` 미리보기도 같은 기준으로 거른다. 표식이 없는 기존 보고서·일감은 팀 공개로 본다(지금까지 관리자만 읽었으므로 새 노출이 생기지만, 그것이 이번 요청의 목적이다).
+- **허용(agent 읽기)**: `v1_list_reports` · `v1_get_report` · `v1_list_threads` · `v1_list_tasks` — 4종만. 채팅 메시지 본문 `v1_list_thread_messages` 는 손대지 않았다: 대화 목록은 보이지만 본문은 기존 `thread_visible`(관리자, 그 스레드의 보고서 작성자, 열린 업무·본인 수령·본인 배정·원 개설 실행자)만 읽는다.
+- **계속 관리자 전용(금지)**: 설정 조회·변경(`v1_get_settings`, `v1_set_notification_preferences`), 승인·검수(`v1_decide_approval`, `v1_review_task`), 취소(`v1_cancel_task`), 바인딩·앱(`v1_register_app_binding`, `v1_observe_binding_availability`, `v1_list_bindings`), 스모크·레거시 생성(`v1_create_smoke_task`, `v1_import_legacy_batch`), 운영·백업·보존·비상정지(`v1_get_ops_summary`, `v1_list_backup_manifests`, `v1_record_backup_manifest`, `v1_apply_retention_policy`, `v1_emergency_stop`, `v1_clear_emergency_stop`), 학습 제안 평가·승격·롤백, 이관 컷오버 승인·롤백. `v1_list_agent_tasks`(자기 일감)·claim·heartbeat·submit·report_task_failure·풀 라우팅도 그대로다.
+- **화면**: `/tasks`·`/reports`·`/chat` 만 agent 에게 열었다(`AdminGate allowAgent`). agent 화면에서는 검수·취소·답장·새 업무 요청 같은 쓰기 조작을 내지 않고 “읽기 전용” 안내를 보여 준다. `/approvals`·`/settings`·`/apps` 등은 지금처럼 관리자 전용 게이트에서 거절한다. 화면 숨김은 권한이 아니며 서버 RPC가 최종 판정한다(AGENTS.md §4).
+- **영향**: 응답 필드·타입·페이지 계산 변화 없음. agent 의 읽기 범위만 넓어지고, restrictedToAdmin 표식이 있는 항목은 새로 노출되지 않는다. 비용·RLS·grant 변화 없음(app_private 직접 접근은 계속 거절).
+- **검증**: `INTEGRATION` `A15 agent read-only reads` 4건 — ① agent 가 4종을 ok:true 로 읽고 admin 응답과 같은 항목을 본다(잘못된 필터는 VALIDATION_ERROR) ② `v1_get_settings`·`v1_cancel_task`·`v1_list_bindings`·`v1_get_ops_summary`·`v1_decide_approval` 5종이 agent 에게 FORBIDDEN ③ restrictedToAdmin 보고서는 agent 목록·원본에서 빠지고 admin 에게는 보인다 ④ restrictedToAdmin 일감·스레드 미리보기가 agent 응답에서 빠진다. `UNIT/MOCK` `A15 agent read-only screens` 4건 — /tasks 목록·상세에서 검수·취소 버튼 없음, /reports 목록, /chat 목록·작성창 없음, /approvals 는 agent 에게 계속 거절. 기존 P6 테스트의 “agent FORBIDDEN” 기대 3곳은 새 계약에 맞춰 viewer 거절 + agent 읽기 허용으로 바꿨다(기대값 완화 아님 — 요구사항이 바뀐 부분만 교체).
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(마이그레이션 파일만) → 운영 DB의 실제 agent 세션 왕복은 미검증, REAL-APP 아님. 브라우저 스모크는 공개 라우트만 검사하므로 로그인한 agent 화면의 시각 확인은 별도다.
+- **상태**: INTEGRATION_PASS · UNIT_PASS (호스팅 DB 미적용)
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목

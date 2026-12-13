@@ -3879,8 +3879,11 @@ describe('P6 reports', () => {
   })
 
   it('refuses a non-admin and invalid filters', async () => {
+    // A15: agent 역할은 이제 읽을 수 있다. 읽기를 허용하지 않는 역할(viewer)이 거절된다.
+    const viewer = await call('viewer', 'public.v1_list_reports')
+    expect(viewer.code).toBe('FORBIDDEN')
     const agent = await call('agent', 'public.v1_list_reports')
-    expect(agent.code).toBe('FORBIDDEN')
+    expect(agent.ok, JSON.stringify(agent)).toBe(true)
 
     const badKind = await call('admin', 'public.v1_list_reports', `'unknown'`)
     expect(badKind.code).toBe('VALIDATION_ERROR')
@@ -4556,8 +4559,12 @@ describe('P6 admin lists', () => {
     const bad = await call('admin', 'public.v1_list_tasks', `'unknown'`)
     expect(bad.code).toBe('VALIDATION_ERROR')
 
-    const agent = await call('agent', 'public.v1_list_tasks')
-    expect(agent.code).toBe('FORBIDDEN')
+    // A15: agent 역할은 이제 대기열 현황을 읽을 수 있다. viewer 는 계속 거절된다.
+    const viewer = await call('viewer', 'public.v1_list_tasks')
+    expect(viewer.code).toBe('FORBIDDEN')
+    const agent = await call<{ total: number }>('agent', 'public.v1_list_tasks')
+    expect(agent.ok, JSON.stringify(agent)).toBe(true)
+    expect(agent.data.total).toBe(5)
   })
 
   it('lists chat threads with their last message, open task count and root task', async () => {
@@ -4590,8 +4597,16 @@ describe('P6 admin lists', () => {
     const filtered = await call<{ total: number }>('admin', 'public.v1_list_threads', `'없는 검색어'`)
     expect(filtered.data.total).toBe(0)
 
-    const agent = await call('agent', 'public.v1_list_threads')
-    expect(agent.code).toBe('FORBIDDEN')
+    // A15: agent 역할은 이제 대화 목록을 읽을 수 있다. viewer 는 계속 거절된다.
+    const viewer = await call('viewer', 'public.v1_list_threads')
+    expect(viewer.code).toBe('FORBIDDEN')
+    const agent = await call<{ total: number; threads: { messageCount: number }[] }>(
+      'agent',
+      'public.v1_list_threads',
+    )
+    expect(agent.ok, JSON.stringify(agent)).toBe(true)
+    expect(agent.data.total).toBe(1)
+    expect(agent.data.threads[0].messageCount).toBe(1)
   })
 
   it('returns an agent detail with capabilities, bindings, tasks and memory counts', async () => {
@@ -6773,5 +6788,181 @@ describe('A11 agent last seen', () => {
     await expect(
       asAgent(() => query(`select app_private.agent_last_seen('${one}')`)),
     ).rejects.toMatchObject({ code: '42501' })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A15 — agent 역할의 읽기 전용 조회 (EXECUTE 1500ccb0)
+//   보고서·스레드·일감 현황은 agent 도 읽는다. 관리자 전용 쓰기·설정은 그대로 막힌다.
+//   restrictedToAdmin 표식이 있는 보고서·일감은 agent 응답에서 빠진다.
+// ---------------------------------------------------------------------------
+describe('A15 agent read-only reads', () => {
+  async function insertReportA15(options: {
+    summary: string
+    restricted?: boolean
+    taskId?: string | null
+    threadId?: string | null
+    kind?: string
+  }): Promise<string> {
+    const body = options.restricted
+      ? `'{"text":"관리자 전용 본문","restrictedToAdmin":true}'::jsonb`
+      : `'{"text":"근거 본문 전체"}'::jsonb`
+    const rows = await query<{ id: string }>(
+      `insert into app_private.reports
+         (task_id, thread_id, author_entity_id, kind, status, summary, body, evidence, metadata)
+       values (
+         ${options.taskId ? `'${options.taskId}'` : 'null'},
+         ${options.threadId ? `'${options.threadId}'` : 'null'},
+         (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+         '${options.kind ?? 'result'}',
+         'submitted',
+         '${options.summary}',
+         ${body},
+         '[]'::jsonb,
+         '{}'::jsonb
+       )
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  async function insertTaskA15(options: {
+    title: string
+    payload?: string
+    threadId?: string | null
+  }): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, payload, thread_id, created_at, updated_at)
+       values (
+         '${options.title}',
+         'EXECUTE',
+         'open',
+         50,
+         ${options.payload ?? `'{}'::jsonb`},
+         ${options.threadId ? `'${options.threadId}'` : 'null'},
+         now(),
+         now()
+       )
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  it('lets an agent read reports, tasks and threads with the same shape as the admin', async () => {
+    const taskId = await insertTaskA15({ title: '읽기 업무' })
+    const reportId = await insertReportA15({ summary: '팀 공개 결과', taskId })
+
+    const agentReports = await call<{ reports: { id: string }[]; total: number; count: number }>(
+      'agent',
+      'public.v1_list_reports',
+    )
+    expect(agentReports.ok, JSON.stringify(agentReports)).toBe(true)
+    expect(agentReports.data.total).toBe(1)
+    expect(agentReports.data.reports[0].id).toBe(reportId)
+
+    const agentDetail = await call<{ report: { id: string; body: { text: string } }; taskDetail: { id: string } | null }>(
+      'agent',
+      'public.v1_get_report',
+      `'${reportId}'`,
+    )
+    expect(agentDetail.ok, JSON.stringify(agentDetail)).toBe(true)
+    expect(agentDetail.data.report.body.text).toBe('근거 본문 전체')
+    expect(agentDetail.data.taskDetail?.id).toBe(taskId)
+
+    const agentTasks = await call<{ tasks: { id: string; title: string }[]; total: number }>(
+      'agent',
+      'public.v1_list_tasks',
+    )
+    expect(agentTasks.ok, JSON.stringify(agentTasks)).toBe(true)
+    expect(agentTasks.data.total).toBe(1)
+    expect(agentTasks.data.tasks[0].title).toBe('읽기 업무')
+
+    const adminTasks = await call<{ tasks: { id: string; title: string }[]; total: number }>(
+      'admin',
+      'public.v1_list_tasks',
+    )
+    expect(adminTasks.ok).toBe(true)
+    expect(adminTasks.data.total).toBe(1)
+
+    const badFilter = await call('agent', 'public.v1_list_reports', `'unknown'`)
+    expect(badFilter.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('keeps the admin-only write, settings and binding RPCs closed to an agent', async () => {
+    const denied = [
+      ['public.v1_get_settings', ''],
+      ['public.v1_cancel_task', `gen_random_uuid(), 'agent tries'`],
+      ['public.v1_list_bindings', ''],
+      ['public.v1_get_ops_summary', ''],
+      ['public.v1_decide_approval', `gen_random_uuid(), 'approved', null`],
+    ] as const
+
+    for (const [fn, args] of denied) {
+      const answer = await call('agent', fn, args)
+      expect(answer.ok, `${fn}: ${JSON.stringify(answer)}`).toBe(false)
+      expect(answer.code, fn).toBe('FORBIDDEN')
+    }
+  })
+
+  it('hides restrictedToAdmin reports from an agent but not from the admin', async () => {
+    const openId = await insertReportA15({ summary: '팀 공개 보고서' })
+    const secretId = await insertReportA15({ summary: '관리자 전용 보고서', restricted: true })
+
+    const agentList = await call<{ reports: { id: string; summary: string }[]; total: number }>(
+      'agent',
+      'public.v1_list_reports',
+    )
+    expect(agentList.ok).toBe(true)
+    expect(agentList.data.total).toBe(1)
+    expect(agentList.data.reports.map((r) => r.id)).toEqual([openId])
+
+    const adminList = await call<{ reports: { id: string }[]; total: number }>('admin', 'public.v1_list_reports')
+    expect(adminList.data.total).toBe(2)
+    expect(adminList.data.reports.map((r) => r.id).sort()).toEqual([openId, secretId].sort())
+
+    const agentDetail = await call('agent', 'public.v1_get_report', `'${secretId}'`)
+    expect(agentDetail.ok).toBe(false)
+    expect(agentDetail.code).toBe('NOT_FOUND')
+
+    const adminDetail = await call<{ report: { body: { text: string } } }>(
+      'admin',
+      'public.v1_get_report',
+      `'${secretId}'`,
+    )
+    expect(adminDetail.ok, JSON.stringify(adminDetail)).toBe(true)
+    expect(adminDetail.data.report.body.text).toBe('관리자 전용 본문')
+  })
+
+  it('hides restrictedToAdmin tasks and their thread previews from an agent', async () => {
+    const thread = await query<{ id: string }>(
+      `insert into app_private.entities (kind, role, status, name)
+       values ('thread', 'agent', 'active', '인계 스레드')
+       returning id`,
+    )
+    const threadId = thread[0].id
+    await insertTaskA15({ title: '공개 업무', threadId })
+    await insertTaskA15({ title: '관리자 전용 업무', payload: `'{"restrictedToAdmin":true}'::jsonb`, threadId })
+    await insertReportA15({ summary: '공개 스레드 메시지', threadId, kind: 'message' })
+    await insertReportA15({ summary: '관리자 전용 메시지', threadId, kind: 'message', restricted: true })
+
+    const agentTasks = await call<{ tasks: { title: string }[]; total: number }>('agent', 'public.v1_list_tasks')
+    expect(agentTasks.ok).toBe(true)
+    expect(agentTasks.data.total).toBe(1)
+    expect(agentTasks.data.tasks.map((t) => t.title)).toEqual(['공개 업무'])
+
+    const adminTasks = await call<{ total: number }>('admin', 'public.v1_list_tasks')
+    expect(adminTasks.data.total).toBe(2)
+
+    const agentThreads = await call<{ threads: { messageCount: number; lastMessage: string | null }[] }>(
+      'agent',
+      'public.v1_list_threads',
+    )
+    expect(agentThreads.ok).toBe(true)
+    expect(agentThreads.data.threads[0].messageCount).toBe(1)
+    expect(agentThreads.data.threads[0].lastMessage).toBe('공개 스레드 메시지')
+
+    const adminThreads = await call<{ threads: { messageCount: number }[] }>('admin', 'public.v1_list_threads')
+    expect(adminThreads.data.threads[0].messageCount).toBe(2)
   })
 })

@@ -69,7 +69,7 @@ export function ChatPage() {
     operator.client,
     `chat-threads:${query}:${page}`,
     () => auroraApi.listThreads(operator.client!, query || null, 20, page * 20),
-    { enabled: operator.isAdmin },
+    { enabled: operator.canReadOperations },
   )
 
   const activeThread = useMemo(() => {
@@ -85,7 +85,7 @@ export function ChatPage() {
     operator.client,
     `chat-messages:${activeThread?.id ?? 'none'}`,
     () => auroraApi.listThreadMessages(operator.client!, activeThread!.id, 100),
-    { enabled: operator.isAdmin && Boolean(activeThread) },
+    { enabled: operator.canReadOperations && Boolean(activeThread) },
   )
 
   const run = async (label: string, action: () => Promise<{ ok: boolean; message: string }>) => {
@@ -208,7 +208,7 @@ export function ChatPage() {
           </>
         }
       />
-      <AdminGate operator={operator}>
+      <AdminGate operator={operator} allowAgent>
         <ApiFailure error={threads.error ?? messages.error} />
         {message ? (
           <div className="notice notice--ok" role="status">
@@ -317,7 +317,7 @@ export function ChatPage() {
                 type="button"
                 className="btn btn--primary"
                 onClick={() => void submitIntake()}
-                disabled={busy !== null || !intake.text.trim()}
+                disabled={!operator.isAdmin || busy !== null || !intake.text.trim()}
               >
                 {busy === 'intake' ? '접수 중…' : '요청 보내기'}
               </button>
@@ -384,7 +384,13 @@ export function ChatPage() {
               </p>
             ) : null}
 
-            {activeThread ? (
+            {activeThread && !operator.isAdmin ? (
+              <p className="subtle-note">
+                읽기 전용으로 보고 있습니다(AI 실행자 역할). 답장·새 업무 요청은 관리자만 할 수 있습니다.
+              </p>
+            ) : null}
+
+            {activeThread && operator.isAdmin ? (
               <div className="composer composer-bar">
                 <div className="composer-mode" role="group" aria-label="보내기 방식">
                   <button
