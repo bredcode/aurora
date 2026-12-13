@@ -133,6 +133,9 @@ export interface BindingVocabulary {
 export interface BindingListData {
   bindings: BindingSummary[]
   count: number
+  /** Present on v1_list_bindings (A24 pagination). Absent on older deployments. */
+  total?: number
+  nextOffset?: number | null
   /** Present on v1_list_my_bindings. */
   agentId?: string
   vocabulary: BindingVocabulary
@@ -288,6 +291,7 @@ export interface BindingFilter {
   lifecycle?: string | null
   availability?: string | null
   limit?: number
+  offset?: number
 }
 
 export interface BindingUpdateInput {
@@ -952,6 +956,8 @@ export const auroraApi = {
       p_lifecycle: filter.lifecycle ?? null,
       p_availability: filter.availability ?? null,
       p_limit: filter.limit ?? 25,
+      // Only send p_offset when paging, so older deployments without A24 still answer.
+      ...(filter.offset === undefined ? {} : { p_offset: filter.offset }),
     }),
 
   updateBindingState: (client: RpcClient, input: BindingUpdateInput) =>

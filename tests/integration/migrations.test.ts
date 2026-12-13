@@ -1703,6 +1703,26 @@ describe('P3 bindings', () => {
     expect(badLimit.ok).toBe(false)
   })
 
+  it('pages the admin binding list with total/nextOffset and validates p_offset (A24)', async () => {
+    await createBinding({ agentUid: AGENT_UID, lifecycle: 'active' })
+    await createBinding({ agentUid: AGENT2_UID, appName: '앱 B', accountName: '계정 B', name: '두 번째 바인딩', lifecycle: 'active' })
+
+    type Page = { count: number; total: number; nextOffset: number | null; bindings: { id: string }[] }
+    const first = await call<Page>('admin', 'public.v1_list_bindings', `null, null, 1, 0`)
+    expect(first.ok).toBe(true)
+    expect(first.data.count).toBe(1)
+    expect(first.data.total).toBeGreaterThanOrEqual(2)
+    expect(first.data.nextOffset).toBe(1)
+
+    const second = await call<Page>('admin', 'public.v1_list_bindings', `null, null, 1, 1`)
+    expect(second.ok).toBe(true)
+    expect(second.data.bindings[0].id).not.toBe(first.data.bindings[0].id)
+
+    const badOffset = await call('admin', 'public.v1_list_bindings', `null, null, 1, -1`)
+    expect(badOffset.ok).toBe(false)
+    expect(badOffset.code).toBe('VALIDATION_ERROR')
+  })
+
   it('lets only an admin change binding state and protects a user-disabled binding', async () => {
     const { bindingId } = await createBinding({ agentUid: AGENT_UID })
     const taskId = await createTask('비활성 바인딩 업무')
