@@ -584,6 +584,14 @@ async function checkReadingAndForms() {
       if (phone) {
         assert.equal(chat.backLines, 1, step + ': back button wraps')
         assert.ok(chat.editorHeight >= 44 && chat.editorHeight <= 64, step + ': closed editor size')
+        await click('.composer-bar > summary')
+        assert.ok(await evaluate(`(() => {
+          const editor = document.querySelector('.composer-bar[open]')
+          if (!editor) return false
+          const toggle = editor.querySelector('summary').getBoundingClientRect()
+          return toggle.top >= document.querySelector('.topbar').getBoundingClientRect().bottom &&
+            toggle.bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top
+        })()`), step + ': opening a docked editor must bring it into view')
       }
       await visit('/agents')
       await settle('/agents', '.compact-row')

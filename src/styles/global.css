@@ -2357,6 +2357,7 @@ fieldset.form {
   /* Dock only the single-line entry. The open editor scrolls with the page,
      including on short viewports and while the keyboard is open. */
   .composer-bar {
+    scroll-margin-block-start: calc(54px + var(--safe-top));
     background: var(--bg-elevated);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);

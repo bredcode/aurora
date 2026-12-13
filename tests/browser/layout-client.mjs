@@ -6,7 +6,7 @@ const agent = {
   capabilities: [], primaryTasks: [], secondaryTasks: [],
 }
 const thread = {
-  id: 'thread-1', title: '업무 대화: ' + title, openTasks: 1, messageCount: 1, lastMessageAt: at,
+  id: 'thread-1', title: '업무 대화: ' + title, openTasks: 1, messageCount: 8, lastMessageAt: at,
   rootTask: { id: 'task-1', title, status: 'submitted' },
 }
 const data = {
@@ -17,10 +17,10 @@ const data = {
     agent, bindings: [], recentTasks: [], evaluations: [], memory: { total: 0, active: 0, disputed: 0 },
   },
   v1_list_threads: { threads: [thread], total: 1, nextOffset: null },
-  v1_list_thread_messages: { messages: [{
-    id: 'message-1', kind: 'message', authorName: '나루', createdAt: at, summary: '검토 요청',
+  v1_list_thread_messages: { messages: Array.from({ length: 8 }, (_, index) => ({
+    id: 'message-' + index, kind: 'message', authorName: '나루', createdAt: at, summary: '검토 요청',
     text: '리뷰 지적 사항 검토 및 수정\nhttps://example.invalid/reviews/' + 'a'.repeat(120),
-  }] },
+  })) },
 }
 const client = {
   auth: {

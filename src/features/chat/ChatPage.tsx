@@ -41,7 +41,13 @@ function ComposerPanel({ phone, hasDraft, children }: { phone: boolean; hasDraft
   const form = <div className="composer">{children}</div>
   if (!phone) return form
   return (
-    <details className="composer-bar mobile-disclosure">
+    <details
+      className="composer-bar mobile-disclosure"
+      onToggle={({ currentTarget }) => {
+        // Opening a docked bar puts it back after the entire message list.
+        if (currentTarget.open) currentTarget.scrollIntoView?.({ block: 'start' })
+      }}
+    >
       <summary>답장 · 새 업무 요청{hasDraft && <small>초안 있음</small>}</summary>
       {form}
     </details>
