@@ -25,6 +25,7 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
 | `migrations/20261213110000_a21_coding_pool_cross_review.sql` | 코딩 로드밸런싱·교차검증(A21): 뮤즈(`js`·`kn`)에 코딩 역량, `msk`에 `code_review_muse`를 더하고, `claim_task_eligible`이 리뷰 일감(`code_review_muse`·`code_review_cue`)에서 리뷰 대상 코드를 쓴 실행자 본인을 수령 단계에서 거절합니다(선행·payload.fixTaskId·부모·같은 PR 최근 코딩 일감 순 판정, 관리자 예외). 테이블·RLS·공개 RPC 표면은 바꾸지 않음 |
 | `migrations/20261213120000_a22_restricted_replay_guard.sql` | A19 후속(A22): `app_private.idempotency_begin`이 멱등 재생 응답에서 현재 `restrictedToAdmin` 상태를 재판정해 agent에게 `data.task.payload`·`data.tasks[].payload`를 가리고, `app_private.claim_task_impl`이 `for update` 직후 제한 여부를 재검사해 비관리자면 `NOT_FOUND`. 응답 구조·상태 전이·멱등성·기존 마이그레이션 파일은 그대로 |
 | `migrations/20261213130000_a23_claim_reentry_restriction_guard.sql` | A22 후속(A23): `app_private.claim_task_impl`의 기존 임대 재접속 분기가 `for update`로 최신 행을 잠근 뒤 제한 여부를 재검사해 비관리자면 `NOT_FOUND`. 비-restricted 재접속·관리자 재접속 응답과 기존 마이그레이션 파일은 그대로 |
+| `migrations/20261213210000_a24_bindings_pagination.sql` | A24(PR #49 자동 수정 R2): `v1_list_bindings`에 `p_offset`·`total`·`nextOffset` 페이지 조회 추가. 기존 3개 인자 호출은 그대로 |
 | `functions/admin-update-password/` | Edge Function(Deno): 호출자 JWT 검증 → service_role RPC로 admin/대상 판정 → `auth.admin.updateUserById`로 비밀번호 변경 → 감사 이벤트. 감사 기록이 실패하면 성공을 실패로 뒤집지 않되 200 응답에 `audit: 'failed'`·경고 문구를 함께 싣고 서버 로그에 남깁니다(조용히 삼키지 않음). 배포는 사람이 승인 후 수행(`docs/RUNBOOK.md` 2-2h) |
 | `seed/0001_admin_entity.sql.example` | 관리자 Auth 계정과 entities 행을 연결하는 **1회 수동** SQL 템플릿 |
 | `seed/0002_app_bindings.sql.example` | 앱·계정·바인딩을 등록하는 **1회 수동** SQL 템플릿(placeholder 치환) |
