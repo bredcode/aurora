@@ -110,6 +110,8 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정, `/home` 행동 순서·`/chat` 휴대폰 단일 페인·`/tasks` 상태 칩·`/approvals` 검토표(D-064) | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음. 9개 해상도·테마·휴대폰 메뉴·셸 전환은 실제 Chromium 스모크(D-065) |
 | D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 213 · INTEGRATION 201 · 합계 414 · **REAL-APP 0** |
 
+P6 모바일 후속(D-073, D15·D29/T23). `HomePage`의 긴급 수치·위젯 상세, `PageHeader`의 접이식 안내, `ChatPage`의 새 요청 진입을 `uiPages.test.tsx`에서 검증했다(UNIT/MOCK 3건 추가). `scripts/browser-smoke.mjs`는 모바일 분기 6개 폭에서 홈 바로가기 크기와 대화 이동·화면 안내 펼치기를 확인한다. 관리자 화면은 로컬 모의 응답으로 Chromium·WebKit에서 확인했다. 실기기 검증은 남아 있다.
+
 ## A02 후속 구현 (검증 전)
 
 #11: 서버 next claim, 명시 능력 필터, 공유 계정/그룹 잠금 및 초기 순위. 실제 다중 연결 11/100 부하, workspace membership, 검증자 역할·고위험 자격, A06 성과 환류·주업무 보호 미완. CI 전 IMPLEMENTED_UNTESTED.
