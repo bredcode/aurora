@@ -28,6 +28,7 @@ import {
   PermissionNote,
 } from '../admin/ui'
 import { QuietHoursForm } from '../admin/QuietHoursForm'
+import { MyPasswordCard } from '../auth/MyPasswordCard'
 
 /**
  * `/settings` — authentication, policy versions, emergency stop, theme and menu
@@ -90,8 +91,10 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="설정"
-        lead="인증·정책 버전·긴급 정지·알림 시간대·무료 한도를 확인합니다. 테마와 메뉴 즐겨찾기는 이 브라우저에만 저장되는 화면 설정입니다."
+        lead="내 비밀번호·인증·정책 버전·긴급 정지·알림 시간대·무료 한도를 확인합니다. 테마와 메뉴 즐겨찾기는 이 브라우저에만 저장되는 화면 설정입니다."
       />
+      {/* 본인 비밀번호 변경은 관리자 전용이 아니다 — agent·viewer 도 자기 계정은 바꿀 수 있어야 한다. */}
+      {operator.env.configured ? <MyPasswordCard operator={operator} /> : null}
       <AdminGate operator={operator}>
         <ApiFailure error={settings.error} />
         {notice ? (

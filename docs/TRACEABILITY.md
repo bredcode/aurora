@@ -25,14 +25,15 @@
 | UI-Verify | #35 | `scripts/browser-smoke.mjs` 확장: 합의된 9개 해상도(320×568~1920×1080)·공개 4개 라우트(/, /login, /agent, 404) 가로 넘침 0, 라이트/다크 팔레트(시스템 설정·명시 선택 우선), 900/901 셸 전환, 휴대폰 전체화면 메뉴(19화면·검색 포커스·ESC·포커스 복귀), `/agent`·`/login` 비인증 계약, 콘솔/페이지 오류 0 (D-065) | 실제 Chromium 36개 조합(4라우트×9해상도) 브라우저 스모크 · 로컬 `npm run test:e2e` 통과 · 실기기·로그인 후 화면은 미검증 |
 | A12 PLAN 총괄 배정 | 이 PR | 웹 자유 입력 PLAN 업무를 `assigned_to=lmb`·`required_capabilities={orchestrate}`로 고정, 총괄 부재 시 `PLAN_OWNER_MISSING`(부분 쓰기 없음), 다른 에이전트 목록 미노출 + lmb·관리자 수령, 임대 회수·재시도 실패 뒤에도 총괄 배정 유지 (D-069·D-072) | INTEGRATION 6건(임대 만료 회수·재시도 실패·A12 밖 PLAN 미적용 포함) · 기존 P4/A01/A03의 PLAN 수령 주체를 lmb로 갱신 · 호스팅 DB 미적용 |
 | A11 최근 접속 | 이 PR | `/agents` 최근 접속 시간 — 서버가 **실행자 본인의** 실제 하트비트·바인딩 접촉·감사 이벤트 중 최신 기록을 골라 `lastSeenAt`/`lastSeenSource`로 내려 주고(관리자가 대신 남긴 기록·선점 초기값 제외), 화면은 기록이 없으면 '최근 접속 없음', 권한이 없으면 '기록 권한 없음' (D-067·D-068) | UNIT 1건·INTEGRATION 6건 · 호스팅 DB 미적용(운영 화면 미검증) |
+| A16 비밀번호 관리 | 이 PR | `/settings`의 '내 비밀번호 변경'(admin·agent·viewer 본인) + `/agents` 상세의 관리자 전용 에이전트 비밀번호 지정. 관리자 변경은 Edge Function `admin-update-password`(JWT 검증→service_role RPC 판정→`auth.admin.updateUserById`)로만 하고, 두 공개 RPC는 service_role 전용이며 감사 이벤트 `entity.password_change`를 남긴다 (D-075) | UNIT/MOCK 22건·INTEGRATION 9건 · 호스팅 DB·Edge Function 미배포 · 실제 계정 비밀번호 변경·재로그인(REAL-APP) 미검증 |
 
-현재 합계: **INTEGRATION 210건 · UNIT/MOCK 221건 · 합계 431건 · REAL-APP 0건.**
+현재 합계: **INTEGRATION 222건 · UNIT/MOCK 243건 · 합계 465건 · REAL-APP 0건.** (A16 반영, 35파일)
 UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
 UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
 UI-Verify(D-065) 측정: 단위 테스트는 늘지 않았고(414건 그대로), 브라우저 스모크가 실제 Chromium에서 **4개 라우트 × 9개 해상도 + 테마 4가지 경우 × 4개 라우트 + 휴대폰 메뉴**를 확인합니다. 로컬(Node 24.24.0, Chrome for Testing 159 headless shell) 실행 **약 20초**, 통과.
 UI-Compact(D-066) 측정: `npx vitest run` **32파일 421건 통과**(`compactRows.test.tsx` 6건 신규, `/memory` 1건 추가: 행에서 열기·Escape 닫기·포커스 복귀·행 교체·필터 보존·승인 해시는 상세에만 있음·보고서 시트 닫힘·이관 단위 시트 하나). 브라우저 스모크의 `checkCompact` 단계가 9개 해상도에서 PC 행 52~60px·휴대폰 행 64px 이상, 휴대폰 시트 폭 100%·높이 100dvh, PC 드로어 오른쪽 도킹·42vw 이하를 측정합니다. **확인 안 함**: 로그인 세션의 실제 데이터가 있는 관리자 화면, 실제 기기 가상 키보드·safe-area.
 UI-Verify가 확인하는 것과 **확인하지 않는 것**은 나눠 적습니다. **확인함**: ① 9개 해상도에서 `/`·`/login`·`/agent`·404 라우트의 문서·본문 가로 넘침(의도적 가로 스크롤러 내부 제외) ② 900px 이하에서 하단 탭 5개(`홈·대화·업무·승인·메뉴`)가 뷰포트 안에 있고 데스크톱 901px 이상에서는 사이드바가 마운트되고 하단 탭이 숨겨지는 셸 전환 ③ 시스템 라이트/다크와 명시 `data-theme` 선택이 `color-scheme`·`--ink` 토큰·실제 `body` 배경색(휘도)에서 함께 일치하고, 데스크톱 테마 버튼 3회 누름이 `시스템→라이트→다크→시스템`으로 따라감 ④ 휴대폰 전체화면 메뉴가 19개 화면을 모두 담고 검색창 포커스·배경 스크롤 잠금·ESC 닫기·트리거로 포커스 복귀 ⑤ `/agent` 단순 HTML 계약(내 상태·일반 텍스트 입력·label·비인증 3개 버튼 비활성)과 `/login` 비인증 계약(공개 설정 없음 표시·제출 비활성·label) ⑥ 전 과정 콘솔 오류·페이지 예외 0. **확인 안 함**: 실제 iOS/Android 기기의 가상 키보드·safe-area·URL 바 동작, 로그인한 세션의 관리자 화면(실DB 데이터), REAL-APP 왕복. 스모크는 `dist`를 정적 미리보기로 띄워 확인하며 서버·DB에 쓰지 않습니다.
-INTEGRATION은 `tests/integration` 4개 파일(`migrations` 205 · `a05Scheduler` 1 · `a06Reliability` 1 · `backupRestore` 3) 210건, 나머지 27파일이 UNIT/MOCK 221건입니다.
+INTEGRATION은 `tests/integration` 5개 파일(`migrations` 208 · `passwordAdmin` 9 · `backupRestore` 3 · `a05Scheduler` 1 · `a06Reliability` 1) 222건, 나머지 30파일이 UNIT/MOCK 243건입니다.
 여기의 CI·실제 Chromium 스모크·미리보기 결과는 그 PR의 Actions 기록이 원본이며, 이 문서는 실행 ID를 미리 만들지 않습니다.
 CI는 저장소의 `.github/workflows/ci.yml`이 PR과 `main` push에서 lint·typecheck·test·build·비밀
 스캔·스펙 해시를 실행합니다(`main` push 실행 `48747884471` 성공). 각 PR의 실행 기록은 그 PR의
@@ -188,6 +189,12 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 
 - A12(이 PR): 웹 자유 입력(PLAN) 업무의 총괄 고정 배정. 마이그레이션 `20261213020000_a12_plan_owner_routing.sql`(함수 `plan_owner_agent`·`submit_user_input_impl` 교체, 트리거 `tasks_keep_plan_owner` 추가, 기존 파일 미수정). `npx vitest run --no-file-parallelism` **A12 단독 32파일 424건 통과 · A11 병합 후 전체 32파일 431건 통과**, lint 오류 0(기존 경고 2)·typecheck·build·scan:dist 통과. **호스팅 Supabase 미적용**이라 실제 `lmb@pickle.com`·`jhd@vooy.com` 토큰 조회는 미검증(INTEGRATION_PASS). lmb `meta.capabilities`에 `orchestrate`가 없으면 PLAN이 대기 상태로 남는다.
 - A12 리뷰 반영(D-072, PR #40 Codex P1 2건): ① 임대 회수·실패 재시도 경로가 `assigned_to=claimed_by`를 null로 되돌려 총괄 고정 배정이 사라지던 문제를 트리거 `tasks_keep_plan_owner`로 보존 ② `submit_user_input_impl`의 `search_path`를 `public`→`''`로 고정(AGENTS.md §4). 수정 전 두 시나리오 테스트가 `assigned_to = null`로 실패하고 수정 후 통과함을 확인. 전체 `npx vitest run --no-file-parallelism` **32파일 434건 통과**(A12 6건), lint 오류 0·typecheck·build·scan:dist 통과. 여전히 호스팅 DB 미적용.
+
+
+### A16 후속 구현
+
+- A16(이 PR): 관리자 화면의 비밀번호 관리. ① `/settings`의 '내 비밀번호 변경' 카드는 `AdminGate` 밖에 있어 admin·agent·viewer 모두 **자기** 비밀번호를 `supabase.auth.updateUser({ password })`로 바꾼다. ② `/agents` 상세의 관리자 전용 '계정 비밀번호' 폼은 Edge Function `admin-update-password`(`supabase/functions/admin-update-password`)를 호출하고, 함수가 호출자 JWT를 GoTrue로 검증한 뒤 service_role로 `public.v1_admin_authorize_password_target`·`public.v1_record_entity_password_change`(새 마이그레이션 `20261213070000_a16_admin_password_provisioning.sql`)를 호출한다. 판정은 ① 호출자 `role='admin'` ② 대상 `kind='agent'` ③ 대상 `auth_user_id` 연결 여부이며, 그 외는 `FORBIDDEN`/`TARGET_*`로 거절한다. 두 RPC는 public/anon/authenticated에서 execute를 회수하고 service_role에만 준다 — 브라우저·agent 세션의 직접 호출은 실행 권한이 없거나 403이다. 감사 이벤트 `entity.password_change`에는 `{outcome, via, actorRole, targetKind}`만 넣고 비밀번호·이메일은 넣지 않는다(D-075).
+- 검증: `npx vitest run --no-file-parallelism` **35파일 465건 통과**(INTEGRATION 222 · UNIT/MOCK 243, A16 신규 INTEGRATION 9건·UNIT 22건), lint 오류 0(기존 경고 2)·typecheck·build·scan:dist 통과. **호스팅 Supabase 미적용·Edge Function 미배포**이므로 운영 화면과 실제 Auth 변경은 미검증이고, 실제 계정 비밀번호를 바꿔 재로그인하는 REAL-APP 확인은 하지 않았다(관리자 자격·전용 테스트 계정 없음, 실사용 계정 변경은 제약 밖). 배포 순서는 `docs/RUNBOOK.md` 2-2h.
 
 
 ### A01 후속 구현 (검증 전)
