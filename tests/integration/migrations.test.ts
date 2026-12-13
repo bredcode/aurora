@@ -7134,4 +7134,48 @@ describe('A15 agent read-only reads', () => {
     const adminFeed = await call<{ tasks: { id: string }[] }>('admin', 'public.v1_list_agent_tasks')
     expect(adminFeed.data.tasks.map((t) => t.id).sort()).toEqual([secret, open].sort())
   })
+
+  it('R2: keeps a restricted predecessor result out of the agent lease context', async () => {
+    const thread = await query<{ id: string }>(
+      `insert into app_private.entities (kind, role, status, name)
+       values ('thread', 'agent', 'active', '문맥 스레드')
+       returning id`,
+    )
+    const threadId = thread[0].id
+    const restricted = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, payload, thread_id, depends_on, created_at, updated_at)
+       values ('관리자 전용 선행', 'EXECUTE', 'done', 50, '{"restrictedToAdmin":true}'::jsonb,
+               '${threadId}', '{}'::uuid[], now(), now())
+       returning id`,
+    )
+    const restrictedTaskId = restricted[0].id
+    await query(`update app_private.tasks set root_task_id = '${restrictedTaskId}' where id = '${restrictedTaskId}'`)
+    const secretResult = await insertReportA15({
+      summary: '관리자 전용 선행 결과',
+      restricted: true,
+      taskId: restrictedTaskId,
+    })
+    const follow = await query<{ id: string; lease_token: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, payload, thread_id, root_task_id, depends_on,
+          claimed_by, lease_token, locked_until, created_at, updated_at)
+       values ('후속 업무', 'EXECUTE', 'claimed', 50, '{}'::jsonb, '${threadId}', '${restrictedTaskId}',
+               array['${restrictedTaskId}'::uuid],
+               (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+               gen_random_uuid(), now() + interval '10 minutes', now(), now())
+       returning id, lease_token`,
+    )
+    const followUpId = follow[0].id
+    const leaseToken = follow[0].lease_token
+
+    type Ctx = { predecessors: { sourceReportId: string; text: string }[] }
+    const agentCtx = await call<Ctx>('agent', 'public.v1_get_task_context', `'${followUpId}', '${leaseToken}'`)
+    expect(agentCtx.ok, JSON.stringify(agentCtx)).toBe(true)
+    expect(agentCtx.data.predecessors).toEqual([])
+
+    const adminCtx = await call<Ctx>('admin', 'public.v1_get_task_context', `'${followUpId}', '${leaseToken}'`)
+    expect(adminCtx.ok, JSON.stringify(adminCtx)).toBe(true)
+    expect(adminCtx.data.predecessors.map((p) => p.sourceReportId)).toContain(secretResult)
+  })
 })

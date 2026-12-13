@@ -595,6 +595,15 @@
 - **확인하지 않은 것**: 호스팅 Supabase 미적용은 그대로다(REAL-APP 아님). `v1_claim_task` 는 이번에 바꾸지 않았다 — restricted 일감의 id 는 위 필터로 어떤 agent 응답에도 나오지 않으므로 추측으로만 도달할 수 있고, claim 판정 변경은 이번 리뷰 범위(읽기 노출) 밖이라 후속 결정으로 남긴다.
 - **상태**: INTEGRATION_PASS · UNIT_PASS (호스팅 DB 미적용)
 
+### D-074 R2 — 임대 문맥의 restricted 선행 결과를 막는다 (2026-12-13)
+
+- **리뷰 지적**: 자동 수정 R2 일감(`20853b60`)의 큐 풀 리뷰는 **고정 head `e5b133b`** 기준으로 ① `v1_get_report` 의 revisions·answers ② `v1_list_thread_messages` 의 메시지 본문 누출을 다시 지적했다. 같은 일감의 뮤즈 풀 리뷰는 `9e6ba6e` 재검토 결과 `pass`(네 경로 해결, 새 회귀 없음)였다.
+- **판단**: 큐 지적 2건은 **R1에서 이미 반영된 내용**이라 현재 head `9e6ba6e` 에서는 재현되지 않는다(인용한 줄 번호 `:199-203`·`:231-246` 은 `e5b133b` 판본의 위치와 일치 — 리뷰가 R1 이전 head를 고정해 본 것). 다만 같은 종류의 **남은 간접 경로**가 하나 있어 함께 막았다: `v1_get_task_context`(A03)가 임대한 업무의 `depends_on` 선행 결과를 제목·요약·본문·시각까지 붙여 주므로, 그 선행이 restrictedToAdmin 이면 agent 가 관리자 전용 결과를 읽을 수 있었다(로컬 PGlite agent RPC로 재현 → 수정 후 회귀 테스트로 고정).
+- **수정**: A15 마이그레이션 끝에 `v1_get_task_context` 를 `CREATE OR REPLACE` 로 다시 정의하고, 선행 결과 조회에 `(v_actor.role = 'admin' or not app_private.restricted_to_admin(t.payload))` 한 줄을 더했다. 판정·예산(12288B)·필드·정렬·limit 은 A03 그대로다.
+- **검증**: `INTEGRATION` `A15 agent read-only reads` 를 9건 → **10건**. 추가: restricted 선행 일감의 결과(보고서 id·제목·요약·시각)가 agent 임대 문맥의 `predecessors` 에서 빠지고 admin 에게는 그대로 보인다. R1 지적 재현 테스트(revisions·answers·메시지 본문)도 현재 head에서 통과함을 확인했다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(REAL-APP 아님). R2 리뷰 원문은 `/agent` 패킷에서 길이 상한으로 잘려(`payload.reviews` 가 `"고정 head e5b133b78be545a` 에서 절단) 후반부 항목은 확인하지 못했다.
+- **상태**: INTEGRATION_PASS · UNIT_PASS (호스팅 DB 미적용)
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
