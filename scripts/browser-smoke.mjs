@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
 import assert from 'node:assert/strict'
+import { createServer as createViteServer, normalizePath } from 'vite'
 const delay = ms => new Promise(r => setTimeout(r, ms))
 const candidates = [process.env.CHROME_PATH,'google-chrome','google-chrome-stable','chromium','chromium-browser'].filter(Boolean)
 const chrome = candidates.find(p => spawnSync(p,['--version'],{stdio:'ignore'}).status===0)
@@ -525,6 +526,93 @@ async function checkCompact(){
   console.log('PASS compact row 52~60px / phone 64px+ and detail sheet (phone 100dvh, PC right drawer) at '+VIEWPORTS.map(v=>v.width+'×'+v.height).join(' / '))
 }
 
+// The static smoke above covers signed-out entry points. These screens need a
+// session and records, so mount the actual routes with a test-only RPC client.
+async function checkReadingAndForms() {
+  const clientModule = normalizePath(resolve('src/lib/supabase.ts'))
+  const server = await createViteServer({
+    envDir: false,
+    envPrefix: 'AURORA_SMOKE_',
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify('https://fixture.invalid'),
+      'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify('sb_publishable_layout_fixture'),
+    },
+    plugins: [{
+      name: 'browser-layout-fixture', enforce: 'pre',
+      load(id) {
+        if (id === clientModule) return readFile(resolve('tests/browser/layout-client.mjs'), 'utf8')
+      },
+    }],
+    cacheDir: join(profile, 'vite-cache'),
+    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+    logLevel: 'error',
+  })
+  try {
+    await server.listen()
+    const fixtureOrigin = server.resolvedUrls.local[0]
+    const visit = (path) => cdp('Page.navigate', { url: new URL(path, fixtureOrigin).href })
+    for (const viewport of VIEWPORTS) {
+      const phone = viewport.width <= PHONE_BREAKPOINT
+      step = 'signed-in layout ' + viewport.width
+      await setViewport(viewport)
+      await visit('/chat')
+      await settle('/chat', '.thread-button')
+      if (phone) await click('.thread-button')
+      await until(() => evaluate('!!document.querySelector(".timeline-text")'), 'thread message')
+      const chat = await evaluate(`(() => {
+        const lines = (node, start, end) => {
+          const range = document.createRange()
+          range.setStart(node, start)
+          range.setEnd(node, end)
+          return range.getClientRects().length
+        }
+        const title = document.querySelector('#thread-view-title').firstChild
+        const back = document.querySelector('.chat-back')?.firstChild
+        const paragraph = document.querySelector('.timeline-text')
+        return {
+          splitWords: Array.from(title.textContent.matchAll(/[가-힣]{2,}/g))
+            .filter(m => lines(title, m.index, m.index + m[0].length) > 1).map(m => m[0]),
+          backLines: back ? lines(back, 0, back.length) : 0,
+          textOverflow: paragraph.scrollWidth - paragraph.clientWidth,
+          duplicateTaskTitle: !!document.querySelector('.thread-head .card-meta'),
+          editorHeight: document.querySelector('.composer-bar')?.offsetHeight ?? 0,
+        }
+      })()`)
+      assert.deepEqual(chat.splitWords, [], step + ': split Korean word in thread title')
+      assert.equal(chat.duplicateTaskTitle, false, step + ': task title repeated under heading')
+      assert.ok(chat.textOverflow <= 1, step + ': URL overflows the paragraph')
+      if (phone) {
+        assert.equal(chat.backLines, 1, step + ': back button wraps')
+        assert.ok(chat.editorHeight >= 44 && chat.editorHeight <= 64, step + ': closed editor size')
+      }
+      await visit('/agents')
+      await settle('/agents', '.compact-row')
+      await click('.compact-row')
+      await until(() => evaluate('!!document.querySelector("#agent-password-confirm")'), 'password form')
+      const gaps = await evaluate(`(() => {
+        const rect = (el) => el.getBoundingClientRect()
+        const input = document.querySelector('#agent-password-confirm')
+        const primary = input.form.querySelector('button[type=submit]')
+        const nav = document.querySelector('nav.related-links')
+        const links = Array.from(nav.querySelectorAll('a'), rect)
+        return {
+          fields: rect(input.labels[0]).top - rect(document.querySelector('#agent-password-new')).bottom,
+          save: rect(primary).top - rect(input).bottom,
+          nav: rect(nav).top - rect(primary).bottom,
+          targets: [rect(primary), ...links].map(r => r.height),
+          betweenLinks: links.slice(1).map((r,i) => Math.max(r.top - links[i].bottom, r.left - links[i].right)),
+        }
+      })()`)
+      assert.ok(gaps.fields >= 12 && gaps.save >= 12 && gaps.nav >= 12, step + ': form groups touch')
+      assert.ok(gaps.targets.every(h => h >= 44), step + ': undersized action')
+      assert.ok(gaps.betweenLinks.every(gap => gap >= 8), step + ': adjacent links touch')
+    }
+    console.log('PASS signed-in MOCK chat word/URL wrapping and account form action spacing at all 9 widths')
+  } finally {
+    await server.close()
+  }
+}
+
 async function stop(child){
   if(!child||child.exitCode!==null)return
   const done=new Promise(r=>child.once('exit',r))
@@ -567,6 +655,7 @@ try{
   await checkThemes()
   await checkPhoneMenu()
   await checkCompact()
+  await checkReadingAndForms()
   if(consoleWarnings.length > 0) console.log('NOTE '+consoleWarnings.length+' console warning(s), first: '+consoleWarnings[0])
   assert.deepEqual(pageErrors,[],'console/page errors:\n'+pageErrors.join('\n'))
   console.log('PASS actual Chromium static SPA smoke: '+ROUTES.length+' routes × '+VIEWPORTS.length+' viewports, light/dark palette, phone menu. Auth/DB/REAL-APP are NOT verified.')

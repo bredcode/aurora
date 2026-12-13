@@ -443,6 +443,7 @@ describe('UI-Pages /chat', () => {
   })
 
   it('switches one pane at a time for a phone and comes back to the list', async () => {
+    phoneViewport()
     setup(chatHandlers())
     const user = userEvent.setup()
     const { container } = renderPage(<ChatPage />)
@@ -459,6 +460,27 @@ describe('UI-Pages /chat', () => {
 
     await user.click(screen.getByRole('button', { name: '스레드 목록으로' }))
     expect(container.querySelector('.chat-layout')?.getAttribute('data-mobile-view')).toBe('list')
+  })
+
+  it('keeps a different linked task title and lets a phone reader fold a draft without losing it', async () => {
+    phoneViewport()
+    setup(chatHandlers())
+    const user = userEvent.setup()
+    renderPage(<ChatPage />)
+    await user.click(await screen.findByRole('button', { name: /A 대화/ }))
+    const detail = screen.getByRole('region', { name: 'A 대화' })
+    expect(within(detail).getByText('연결 업무 · A 업무')).toBeVisible()
+    const toggle = within(detail).getByText('답장 · 새 업무 요청', { selector: 'summary' })
+    const input = within(detail).getByLabelText(/답장/)
+    expect(input).not.toBeVisible()
+    await user.click(toggle)
+    await user.type(input, '작성 중')
+    await user.click(toggle)
+    expect(input).not.toBeVisible()
+    expect(within(toggle).getByText('초안 있음')).toBeVisible()
+    await user.click(toggle)
+    expect(input).toBeVisible()
+    expect(input).toHaveValue('작성 중')
   })
 
   it('offers a reply and a new-request mode without faking progress', async () => {

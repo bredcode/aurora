@@ -330,17 +330,17 @@ export function AgentsPage() {
                   <AgentPasswordForm client={operator.client} agent={agentDetail.agent} />
                 ) : null}
 
-                <div className="btn-row">
+                <nav className="related-links" aria-label="관련 화면">
                   <Link className="btn" to="/chat">
                     스레드에서 대화
                   </Link>
-                  <Link className="btn btn--ghost" to="/apps">
+                  <Link className="btn" to="/apps">
                     바인딩·가용성
                   </Link>
-                  <Link className="btn btn--ghost" to="/learning">
+                  <Link className="btn" to="/learning">
                     학습·평가
                   </Link>
-                </div>
+                </nav>
               </>
             ) : null}
           </DetailSheet>

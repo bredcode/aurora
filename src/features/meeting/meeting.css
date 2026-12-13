@@ -4,6 +4,7 @@
   gap: var(--space-2);
 }
 .room-toolbar, .room-floor-head { justify-content: space-between; }
+.room-floor-head, .room-person, .room-pager { flex-wrap: wrap; }
 .room-toolbar { flex-wrap: wrap; font-size: .88rem; color: var(--ink-soft); }
 .room-toolbar .checkbox { min-height: 44px; }
 .room-objective { font-size: .88rem; color: var(--ink-soft); }
@@ -102,6 +103,7 @@
 }
 .room-pager button:disabled { opacity: .45; cursor: default; }
 .room-detail { flex: 1 1 232px; min-width: 0; }
+.room-person > div { flex: 1 1 8em; min-width: 0; }
 .room-person .btn { margin-left: auto; }
 .room-observation { margin: 0; padding-block: 10px; border-block: 1px solid var(--line); font-size: .84rem; }
 .room-observation dt, .room-tasks small { color: var(--ink-soft); }
