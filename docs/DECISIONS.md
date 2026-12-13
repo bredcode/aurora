@@ -716,7 +716,6 @@
 - **영향** — 폼의 필드 사이에는 16px, 공통 버튼 그룹에는 12px를 둔다. 두 테마에서 주 동작은 단색 버튼으로 표시한다. 인력 상세의 비밀번호 폼과 관련 화면 이동은 별도 영역으로 두며, 승인·일정·계획 작성도 공통 간격을 사용한다. 데이터 조회·변경 계약은 기존과 같다.
 - **검증 및 승인** — 브라우저 스모크에서 모의 관리자 계정으로 대화의 실제 텍스트 줄 수, 긴 URL의 너비, 입력란·버튼 간 거리와 터치 높이를 측정한다. 초안 접기·복원은 UNIT/MOCK으로 검사한다. 사용자 요청으로 구현했으며 운영 반영은 PR 검토 후 결정한다.
 
-
 ## D-082 머스크·뮤즈 코딩 로드밸런싱과 자기 PR 리뷰 금지(교차검증)
 
 - **결정**: (1) **코딩 역량을 뮤즈에게도 준다.** `entities.meta.capabilities`에서 `js`(잡스)·`kn`(코난)에 `develop`·`code_change`·`pr_create`·`bug_fix`를 더하고, `msk`(머스크)에 `code_review_muse`를 더한다. 같은 값을 각자의 바인딩 `meta.capabilities`에도 맞춘다. 부이(`jhd`·`jjh`)·큐·키링의 역량은 건드리지 않으므로 코딩·뮤즈 리뷰를 가져갈 수 없다. (2) **판정은 한 곳, `app_private.claim_task_eligible`.** 리뷰 역량(`code_review_muse`·`code_review_cue`)을 요구하는 일감은 **리뷰 대상 코드를 쓴 실행자 본인**이 수령할 수 없다(`false`). 작성자는 ① 선행(`depends_on`) 중 코딩 역량 일감 전부의 `claimed_by`/`assigned_to` ② 없으면 `payload.fixTaskId`·`codingTaskId`·`targetTaskId`가 가리키는 코딩 일감 ③ 없으면 부모 일감이 코딩 일감일 때 그 실행자 ④ 없으면 같은 `payload.prNumber`의 가장 최근 코딩 일감 실행자 순으로 찾는다. 관리자(`role='admin'`)는 사람의 최종 판단이라 예외다(기존 규칙과 같다). (3) 새 헬퍼 5개(`coding_capabilities`·`review_capabilities`·`is_coding_task`·`is_cross_review_task`·`review_coding_authors`)와 `payload->>'prNumber'` 인덱스를 같은 마이그레이션에 둔다. 테이블 구조·RLS·공개 RPC 표면은 바꾸지 않는다.
@@ -737,6 +736,18 @@
 - **번호**: A20·D-080은 열린 PR #51(로그아웃), A21·D-082는 PR #52(코딩 풀 교차검증, 병합됨)가 사용해 이 후속은 **A22·D-083**으로 적는다. 마이그레이션 타임스탬프도 PR #52의 `20261213110000` 뒤인 `20261213120000`이다.
 - **확인하지 않은 것**: 호스팅 Supabase 미적용(파일만 올림) → 운영 DB의 실제 재생 응답은 미검증. REAL-APP 아님. 경쟁 시나리오는 동시 트랜잭션 두 개를 실제로 겹쳐 돌린 것이 아니라, 잠금 이후 재검사 경로를 직접 호출해 확인했다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
+## D-084 로그아웃은 상단 헤더와 `/settings` 카드의 같은 버튼으로 하고, 실패를 숨기지 않는다
+
+- **결정**: 공용 컴포넌트 `src/components/LogoutButton.tsx` 가 ① `useOperator().signOut()` 을 **한 번** 호출하고 ② `/login` 으로 이동한다. 상단 헤더(`AppShell` 의 `topbar-right`, 데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드가 같은 컴포넌트를 쓴다. 진행 중에는 모듈 수준 가드로 화면 전체에서 한 번만 실행하고 버튼을 비활성(`aria-busy`)으로 둔다. `useOperator` 의 `signOut` 은 `client.auth.signOut()` 이 돌려준 `error` 를 더 이상 삼키지 않고 던진다(공개 시그니처 `() => Promise<void>` 는 그대로) — 버튼이 실패를 `role="alert"` 문구로 보여 주고 세션은 그대로 둔다.
+- **이유**: 2026-12-13 일감 4d003607 — 지금은 `/login` 화면으로 직접 이동해야만 로그아웃할 수 있었고, 로그아웃 실패가 화면에 드러나지 않았다.
+- **영향**: `OperatorState.signOut` 을 직접 부르는 기존 호출부는 없다(`LoginPage`·`AgentPage` 는 `client.auth.signOut` 을 직접 쓴다) → 두 화면 동작 변화 없음. `/settings` 의 '로그인 화면' 링크는 유지한다(세션을 유지한 채 화면만 이동하는 링크라 역할이 다르다). 헤더 버튼은 좁은 폭(≤900px)에서 글자를 숨기고 아이콘만 보이며, 접근성 이름은 버튼의 `aria-label` 이 갖는다.
+- **테스트로 확인한 것**: UNIT `tests/unit/logout.test.tsx` 5건 — ① 헤더 버튼이 `signOut` 1회 후 `/login` 이동 ② 좁은 화면에서도 접근성 이름 유지 ③ 실패 시 안내 문구·세션 유지·미이동 ④ 진행 중 비활성·중복 클릭 1회 ⑤ `/settings` 카드 버튼 + 기존 '로그인 화면' 링크 유지. `tests/unit/adminShell.test.tsx` 2건 추가(데스크톱·휴대폰 헤더 버튼 → `signOut` 1회 + `/login`). 셸 테스트는 `useOperator` 를 모킹해 '셸은 RPC 를 부르지 않는다' 성질을 유지한다. 전체 `npx vitest run --no-file-parallelism` **40파일 521건 통과**. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
+- **R1 리뷰 반영(PR #51, 큐 P2 2건)**: ① **로그아웃 성공 시 로컬 초안 정리** — 결과 초안은 `localStorage`의 `aurora:draft:{userId}:{taskId}`에 계정별로 남고, 기존 LoginPage·AgentPage는 로그아웃 뒤 `clearDraftsForUser`를 불렀지만 새 공용 버튼은 부르지 않아 공유 브라우저에 미제출 초안이 남을 수 있었다. 이제 `signOut()` 전에 계정 id를 확보해 두었다가 **성공한 뒤** `clearDraftsForUser(userId)`를 부르고, 실패하면 세션과 초안을 그대로 둔다. ② **교차 버튼 중복 호출** — `/settings`에는 헤더 버튼과 카드 버튼이 함께 렌더되는데 중복 방지 ref가 인스턴스별이라 한쪽 처리 중 다른 쪽이 별도 `signOut`을 시작할 수 있었다. 실행 중 표시를 모듈 수준(`signingOut`)으로 옮겨 화면 전체에서 한 번만 실행한다. 회귀 테스트 3건 추가(`tests/unit/logout.test.tsx`) — 성공 시 그 계정 초안만 삭제·다른 계정 초안 유지, 실패 시 초안 유지, 두 버튼을 연속 클릭해도 `signOut` 1회. (`470a0c0`) ③ **320px 헤더 한 줄 유지** — A21·P6 회의실 병합 뒤 헤더에 로그아웃 버튼이 더해지면서 320×568에서 헤더가 두 줄(45px→101px)로 접혔고, 그러면 고정 작성창이 열릴 때 요약 토글이 헤더에 가려 실제 Chromium 스모크(`opening a docked editor must bring it into view`)가 실패했다. 좁은 화면에서 헤더를 `flex-wrap: nowrap`으로 두고 제목은 말줄임, 상태 배지는 최대 84px로 줄여 한 줄을 유지한다(스모크 9해상도·5라우트 재통과). (`9a63ca2` 뒤 CSS 수정 커밋)
+- **R2 리뷰 반영(PR #51, 뮤즈 P2 1건)**: **세션 로딩 전 클릭 시 초안 잔류** — `useOperator`의 `session`은 초기값 `null`이고 `getSession()`이 비동기로 채우므로, 마운트 직후(또는 세션이 비어 보이는 순간) 로그아웃을 누르면 계정 id가 `null`로 캡처돼 익명 접두사만 지워지고 실제 계정의 `aurora:draft:{userId}:*` 초안이 남을 수 있었다(큐 P2-1의 잔여 경로). 이제 `signOut()` 전에 `session`이 없으면 `client.auth.getSession()`으로 저장된 세션의 계정 id를 한 번 더 확인해 성공 후 그 계정의 초안을 지운다. 회귀 테스트 1건 추가(`logout.test.tsx`) — 첫 `getSession`은 세션 없음, 버튼의 확인 호출은 `user-1`을 돌려주는 경합에서 초안이 지워지고 `signOut`은 1회. 그 밖의 비차단 관찰(두 번째 버튼의 비활성 표시 없음)은 동작 결함이 아니라 클릭이 모듈 가드로 무시되므로 그대로 두었다. 문서 표기(이전 544건·'ref 가드')는 현재 상태(모듈 가드)로 정정했다.
+- **확인하지 않은 것**: 실제 Android/iOS 기기의 헤더 폭·safe-area·가상 키보드 렌더는 미검증(jsdom + CSS 규칙으로만 확인). REAL-APP 아님.
+- **번호**: D-080~D-082는 main에 머지된 A20(회의실)·회의실 앱 아이콘·A21이 사용해, 이 A20(로그아웃) 결정은 **D-084**로 옮긴다(PR #54의 A22가 D-083).
+- **상태**: UNIT_PASS (실기기 미검증)
 
 
 ---

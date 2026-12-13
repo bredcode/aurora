@@ -108,7 +108,11 @@ export function useOperator(): OperatorState {
 
   const signOut = useCallback(async () => {
     if (!client) return
-    await client.auth.signOut().catch(() => undefined)
+    // A20: 실패를 조용히 삼키지 않는다. 세션이 남아 있는데 화면만 로그아웃된 것처럼
+    // 보이면 사용자는 로그아웃됐다고 믿게 된다. 그래서 auth 가 돌려준 error 를
+    // 그대로 던지고, 이 훅을 쓰는 화면이 안내 문구로 보여 준다(세션·엔티티는 그대로).
+    const { error } = await client.auth.signOut()
+    if (error) throw new Error(error.message)
     setSession(null)
     setEntity(null)
   }, [client])

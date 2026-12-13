@@ -28,6 +28,7 @@ import {
   PermissionNote,
 } from '../admin/ui'
 import { QuietHoursForm } from '../admin/QuietHoursForm'
+import { LogoutButton } from '../../components/LogoutButton'
 import { MyPasswordCard } from '../auth/MyPasswordCard'
 
 /**
@@ -130,6 +131,7 @@ export function SettingsPage() {
                   <Link className="btn btn--ghost" to="/agent">
                     AI 워커
                   </Link>
+                  <LogoutButton />
                 </div>
               </article>
 
