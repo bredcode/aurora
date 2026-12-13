@@ -8189,7 +8189,7 @@ describe('A23 claim re-entry restriction guard', () => {
   })
 })
 
-describe('A24 capability mismatch exclusion', () => {
+describe('A25 capability mismatch exclusion', () => {
   async function entityIdOf(uid: string): Promise<string> {
     const rows = await query<{ id: string }>(
       `select id from app_private.entities where auth_user_id = '${uid}'`,
@@ -8212,7 +8212,7 @@ describe('A24 capability mismatch exclusion', () => {
       `insert into app_private.tasks
          (id, title, kind, status, priority, required_capabilities, payload)
        values
-         ('${id}', 'PR 리뷰(뮤즈 풀): A24', 'EXECUTE', 'open', 50,
+         ('${id}', 'PR 리뷰(뮤즈 풀): A25', 'EXECUTE', 'open', 50,
           array['code_review_muse']::text[], '${JSON.stringify(payload)}'::jsonb)`,
     )
     return id
@@ -8245,7 +8245,7 @@ describe('A24 capability mismatch exclusion', () => {
 
   it('excludes the returning agent, rolls attempt_count back and clears self-assignment', async () => {
     const agentEntity = await entityIdOf(AGENT_UID)
-    const taskId = await createTask('A24 반납 제외')
+    const taskId = await createTask('A25 반납 제외')
     await query(`update app_private.tasks set assigned_to = '${agentEntity}' where id = '${taskId}'`)
 
     const claimed = await claimTask(taskId, 'agent')
@@ -8279,7 +8279,7 @@ describe('A24 capability mismatch exclusion', () => {
 
   it('does not exhaust the attempt budget and keeps excludedAgentIds deduplicated', async () => {
     const agentEntity = await entityIdOf(AGENT_UID)
-    const taskId = await createTask('A24 시도 횟수 비소진')
+    const taskId = await createTask('A25 시도 횟수 비소진')
     await query(`update app_private.tasks set attempt_count = 2 where id = '${taskId}'`)
 
     const claimed = await claimTask(taskId, 'agent')
@@ -8315,7 +8315,7 @@ describe('A24 capability mismatch exclusion', () => {
 
   it('lets the admin claim even when the admin id is in excludedAgentIds', async () => {
     const adminEntity = await entityIdOf(ADMIN_UID)
-    const taskId = await createTask('A24 관리자 예외')
+    const taskId = await createTask('A25 관리자 예외')
     await query(
       `update app_private.tasks
           set payload = '{"excludedAgentIds":["${adminEntity}"]}'::jsonb
@@ -8327,7 +8327,7 @@ describe('A24 capability mismatch exclusion', () => {
   })
 
   it('keeps other retry failures unchanged (no exclusion, attempt_count kept)', async () => {
-    const { taskId, token } = await claimedTaskWithToken('A24 일반 재시도')
+    const { taskId, token } = await claimedTaskWithToken('A25 일반 재시도')
     const reported = await reportFailure('agent', taskId, token, 'MISSING_INPUT', '입력 없음')
     expect(reported.ok, JSON.stringify(reported)).toBe(true)
     const row = await taskRow(taskId)
@@ -8381,15 +8381,94 @@ describe('A24 capability mismatch exclusion', () => {
     expect(await eligible(AGENT2_UID, shared)).toBe(true)
   })
 
+
+  it('excludes the claimant, not the admin, on an admin proxy return (R1)', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    const adminEntity = await entityIdOf(ADMIN_UID)
+    const taskId = await createTask('A25 관리자 대리 반납')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+
+    const reported = await reportFailure('admin', taskId, null, 'CAPABILITY_MISMATCH', '관리자 대리 반납')
+    expect(reported.ok, JSON.stringify(reported)).toBe(true)
+    expect(reported.data.toStatus).toBe('open')
+    expect(reported.data.attemptCount).toBe(0)
+
+    const row = await taskRow(taskId)
+    expect(row.payload.excludedAgentIds).toEqual([agentEntity])
+    expect(row.payload.excludedAgentIds).not.toContain(adminEntity)
+    expect(row.assigned_to).toBeNull()
+    expect(await eligible(AGENT_UID, taskId)).toBe(false)
+    expect(await eligible(AGENT2_UID, taskId)).toBe(true)
+    const refused = await claimTask(taskId, 'agent')
+    expect(refused.ok).toBe(false)
+  })
+
+  it('blocks a fixed-owner PLAN task instead of stranding it open (R1)', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    const taskId = await createTask('A25 PLAN 고정배정')
+    await query(
+      `update app_private.tasks
+          set kind = 'PLAN', assigned_to = '${agentEntity}',
+              payload = '{"planOwnerHandle":"agent1"}'::jsonb
+        where id = '${taskId}'`,
+    )
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+
+    const reported = await reportFailure(
+      'agent', taskId, claimed.data.task.leaseToken as string,
+      'CAPABILITY_MISMATCH', '총괄 역량 불일치',
+    )
+    expect(reported.ok, JSON.stringify(reported)).toBe(true)
+    expect(reported.data.toStatus).toBe('blocked')
+    const row = await taskRow(taskId)
+    expect(row.status).toBe('blocked')
+    expect(row.payload.excludedAgentIds).toBeUndefined()
+
+    // 레거시 좌초 상태(제외 목록에 총괄이 든 open PLAN)도 총괄은 수령할 수 있다.
+    await query(
+      `update app_private.tasks
+          set status = 'open', assigned_to = '${agentEntity}',
+              payload = jsonb_build_object('planOwnerHandle', 'agent1',
+                        'excludedAgentIds', jsonb_build_array('${agentEntity}'))
+        where id = '${taskId}'`,
+    )
+    expect(await eligible(AGENT_UID, taskId)).toBe(true)
+    expect(await eligible(AGENT2_UID, taskId)).toBe(false)
+  })
+
+  it('still releases the lease when the payload is at the size limit (R1)', async () => {
+    const taskId = await createTask('A25 payload 한도')
+    await query(
+      `update app_private.tasks
+          set payload = jsonb_build_object('blob', substr((select string_agg(md5(g::text), '') from generate_series(1, 4095) g), 1, 131030))
+        where id = '${taskId}'`,
+    )
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+
+    const reported = await reportFailure(
+      'agent', taskId, claimed.data.task.leaseToken as string,
+      'CAPABILITY_MISMATCH', '한도 근접 반납',
+    )
+    expect(reported.ok, JSON.stringify(reported)).toBe(true)
+    expect(reported.data.toStatus).toBe('open')
+    const row = await taskRow(taskId)
+    expect(row.status).toBe('open')
+    expect(row.attempt_count).toBe(0)
+    expect(row.payload.excludedAgentIds).toBeUndefined()
+  })
+
   it('keeps a fixed empty search_path on the redefined eligibility helpers', async () => {
     const rows = await query<{ proname: string; config: string[] | null }>(
       `select p.proname, p.proconfig as config
          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'app_private'
-          and p.proname in ('claim_task_eligible', 'review_coding_authors')
+          and p.proname in ('claim_task_eligible', 'review_coding_authors', 'report_task_failure_impl')
         order by p.proname`,
     )
-    expect(rows.length).toBe(2)
+    expect(rows.length).toBe(3)
     for (const row of rows) {
       expect(row.config ?? []).toContain('search_path=""')
     }

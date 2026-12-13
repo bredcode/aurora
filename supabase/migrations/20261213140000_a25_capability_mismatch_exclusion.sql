@@ -1,4 +1,4 @@
--- A24 — CAPABILITY_MISMATCH 반납 에이전트 자동 제외 및 교차검증 보강 (D-086)
+-- A25 — CAPABILITY_MISMATCH 반납 에이전트 자동 제외 및 교차검증 보강 (D-087)
 --
 -- 사고(2026-12-13): 리뷰 일감에서 같은 에이전트가 CAPABILITY_MISMATCH 로 반납한 뒤
 --   곧바로 재선점하는 루프가 반복됐다. 반납해도 제외 기록이 없고, 선점마다
@@ -87,7 +87,7 @@ same_pr as (
    order by c.updated_at desc, c.created_at desc
    limit 1
 ),
--- A24: GitHub 커밋 작성자처럼 오로라 코딩 일감 없이 푸시한 작성자를 payload 로 직접 가리키는 경로.
+-- A25: GitHub 커밋 작성자처럼 오로라 코딩 일감 없이 푸시한 작성자를 payload 로 직접 가리키는 경로.
 --   기존 경로(dep/vt/pay/par/same_pr) 뒤에 더한다 — 기존 경로가 있어도 이 작성자들은 함께 막는다.
 pay_ids as (
   select e.id as author_id
@@ -161,9 +161,15 @@ as $$
       where d.id is null or not (d.status = 'done' or
         (p_task.kind = 'VERIFY' and d.id = p_task.verification_target_task_id and d.status = 'submitted'))
     )
-    -- A24: CAPABILITY_MISMATCH 로 반납한 실행자는 같은 일감을 다시 가져갈 수 없다(관리자 예외).
+    -- A25: CAPABILITY_MISMATCH 로 반납한 실행자는 같은 일감을 다시 가져갈 수 없다(관리자 예외).
+    --   단, A12 고정배정 PLAN 의 총괄(planOwnerHandle)은 제외 대상이어도 수령할 수 있다:
+    --   고정 담당을 제외하면 아무도 가져갈 수 없는 open 으로 좌초하기 때문이다.
+    --   (반납 시점에는 아래 report 경로가 blocked 로 보내 루프를 끊는다.)
     and (
       p_entity.role = 'admin'
+      or (p_task.kind = 'PLAN'
+          and p_entity.handle is not null
+          and p_task.payload ->> 'planOwnerHandle' = p_entity.handle)
       or not coalesce(
         jsonb_typeof(p_task.payload -> 'excludedAgentIds') = 'array'
         and (p_task.payload -> 'excludedAgentIds') ? p_entity.id::text,
@@ -206,7 +212,8 @@ create or replace function app_private.report_task_failure_impl(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
+-- A25 R1: AGENTS.md §4 고정 빈 search_path. 본문 객체는 app_private.* 자격 또는 pg_catalog 내장만 쓴다.
 as $$
 declare
   v_task app_private.tasks;
@@ -227,6 +234,9 @@ declare
   v_capability_mismatch boolean := false;
   v_attempt_count integer;
   v_payload jsonb;
+  v_excluded_id uuid;
+  v_plan_fixed boolean := false;
+  v_exclusion_recorded boolean := false;
 begin
   if p_entity.role not in ('admin', 'agent') then
     return app_private.json_response(false, 'FORBIDDEN', '이 역할은 실패를 보고할 수 없습니다.');
@@ -412,35 +422,50 @@ begin
 
   v_disposition := app_private.failure_disposition(v_code);
 
-  -- A24: CAPABILITY_MISMATCH 반납은 "이 실행자는 맞지 않다"는 신호다. 선점이 올린
-  --   attempt_count 를 되돌려 시도 횟수 소진으로 failed 되지 않게 하고, 반납자를
+  -- A25: CAPABILITY_MISMATCH 반납은 "이 실행자는 맞지 않다"는 신호다. 선점이 올린
+  --   attempt_count 를 되돌려 시도 횟수 소진으로 failed 되지 않게 하고, 임대 보유자를
   --   payload.excludedAgentIds 에 누적해 같은 실행자의 재선점 루프를 끊는다.
+  --   R1: 제외 대상은 보고자(p_entity)가 아니라 임대 보유자(claimed_by)다. 관리자가
+  --   대리 반납해도 실제 선점자가 제외되고, 보고자는 보고서·이벤트의 actor 로만 남는다.
   v_capability_mismatch := v_code = 'CAPABILITY_MISMATCH' and v_disposition = 'retry';
+  v_excluded_id := coalesce(v_task.claimed_by, p_entity.id);
+  -- A12 고정배정 PLAN: 총괄만 가져갈 수 있는 업무라 제외하면 좌초한다. 제외 기록 대신
+  --   명시 blocked 로 보내 관리자 판단을 받는다(아래 v_target).
+  v_plan_fixed := v_task.kind = 'PLAN'
+                  and nullif(v_task.payload ->> 'planOwnerHandle', '') is not null;
   v_attempt_count := case
                        when v_capability_mismatch
                        then greatest(v_task.attempt_count - 1, 0)
                        else v_task.attempt_count
                      end;
 
-  if v_capability_mismatch then
+  if v_capability_mismatch and not v_plan_fixed then
     v_payload := jsonb_set(
       v_task.payload,
       '{excludedAgentIds}',
       case
         when jsonb_typeof(v_task.payload -> 'excludedAgentIds') = 'array'
-             and (v_task.payload -> 'excludedAgentIds') ? p_entity.id::text
+             and (v_task.payload -> 'excludedAgentIds') ? v_excluded_id::text
         then v_task.payload -> 'excludedAgentIds'
         when jsonb_typeof(v_task.payload -> 'excludedAgentIds') = 'array'
-        then (v_task.payload -> 'excludedAgentIds') || jsonb_build_array(p_entity.id::text)
-        else jsonb_build_array(p_entity.id::text)
+        then (v_task.payload -> 'excludedAgentIds') || jsonb_build_array(v_excluded_id::text)
+        else jsonb_build_array(v_excluded_id::text)
       end,
       true
     );
+    -- payload 한도(tasks_payload_check <= 131072) 근접 시 제외 기록 추가가 check 위반
+    --   예외로 보고·임대 해제를 롤백시키지 않게, 한도를 넘으면 제외 기록만 생략하고
+    --   반납은 진행한다. 생략 사실은 보고서·이벤트·응답의 exclusionRecorded=false 로 남는다.
+    if pg_column_size(v_payload) > 131072 then
+      v_payload := v_task.payload;
+    else
+      v_exclusion_recorded := true;
+    end if;
   else
     v_payload := v_task.payload;
   end if;
 
-  if v_disposition = 'blocked' then
+  if v_disposition = 'blocked' or (v_capability_mismatch and v_plan_fixed) then
     v_target := 'blocked';
   elsif v_attempt_count >= 1 + v_retry_limit then
     v_target := 'failed';
@@ -485,6 +510,8 @@ begin
     'toStatus', v_target,
     'attemptCount', v_attempt_count,
     'retryLimit', v_retry_limit,
+    'excludedAgentId', case when v_capability_mismatch then v_excluded_id end,
+    'exclusionRecorded', v_exclusion_recorded,
     'reportedAt', now()
   );
 
@@ -508,7 +535,7 @@ begin
          claimed_by = null,
          assigned_to = case
                          when tk.assigned_to = tk.claimed_by then null
-                         when v_capability_mismatch and tk.assigned_to = p_entity.id then null
+                         when v_capability_mismatch and tk.assigned_to = v_excluded_id then null
                          else tk.assigned_to
                        end,
          locked_until = null,
@@ -537,6 +564,8 @@ begin
       'attemptCount', v_task.attempt_count,
       'retryLimit', v_retry_limit,
       'partialKept', v_partial_kept,
+      'excludedAgentId', case when v_capability_mismatch then v_excluded_id end,
+      'exclusionRecorded', v_exclusion_recorded,
       'partialKeys', (
         select coalesce(jsonb_agg(key order by key), '[]'::jsonb)
           from jsonb_object_keys(v_partial) as key
@@ -607,6 +636,7 @@ begin
       'attemptCount', v_task.attempt_count,
       'retryLimit', v_retry_limit,
       'partialKept', v_partial_kept,
+      'exclusionRecorded', v_exclusion_recorded,
       'binding', case when v_binding.id is null then null else app_private.binding_json(v_binding) end
     )
   );
