@@ -25,8 +25,8 @@
 | UI-Verify | #35 | `scripts/browser-smoke.mjs` 확장: 합의된 9개 해상도(320×568~1920×1080)·공개 4개 라우트(/, /login, /agent, 404) 가로 넘침 0, 라이트/다크 팔레트(시스템 설정·명시 선택 우선), 900/901 셸 전환, 휴대폰 전체화면 메뉴(19화면·검색 포커스·ESC·포커스 복귀), `/agent`·`/login` 비인증 계약, 콘솔/페이지 오류 0 (D-065) | 실제 Chromium 36개 조합(4라우트×9해상도) 브라우저 스모크 · 로컬 `npm run test:e2e` 통과 · 실기기·로그인 후 화면은 미검증 |
 | A12 PLAN 총괄 배정 | 이 PR | 웹 자유 입력 PLAN 업무를 `assigned_to=lmb`·`required_capabilities={orchestrate}`로 고정, 총괄 부재 시 `PLAN_OWNER_MISSING`(부분 쓰기 없음), 다른 에이전트 목록 미노출 + lmb·관리자 수령, 임대 회수·재시도 실패 뒤에도 총괄 배정 유지 (D-069·D-072) | INTEGRATION 6건(임대 만료 회수·재시도 실패·A12 밖 PLAN 미적용 포함) · 기존 P4/A01/A03의 PLAN 수령 주체를 lmb로 갱신 · 호스팅 DB 미적용 |
 | A11 최근 접속 | 이 PR | `/agents` 최근 접속 시간 — 서버가 **실행자 본인의** 실제 하트비트·바인딩 접촉·감사 이벤트 중 최신 기록을 골라 `lastSeenAt`/`lastSeenSource`로 내려 주고(관리자가 대신 남긴 기록·선점 초기값 제외), 화면은 기록이 없으면 '최근 접속 없음', 권한이 없으면 '기록 권한 없음' (D-067·D-068) | UNIT 1건·INTEGRATION 6건 · 호스팅 DB 미적용(운영 화면 미검증) |
-
 | A14 최근 접속 하트비트 귀속 | 이 PR | `app_private.agent_last_seen`의 하트비트 근거를 행(tasks)이 아니라 **actor=실행자인 `task.heartbeat` 이벤트**만으로 좁혀, 관리자가 대신 연장한 하트비트가 실행자 접속으로 보이지 않게 함 (D-071) | INTEGRATION 1건 추가(A11 7건) · 호스팅 DB 미적용 |
+
 현재 합계: **INTEGRATION 214건 · UNIT/MOCK 221건 · 합계 435건 · REAL-APP 0건.**
 UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
 UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
@@ -183,7 +183,7 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 
 ### A14 후속 구현
 
-- A14(이 PR): A11의 남은 결함 수정. 새 마이그레이션 `20261213050000_a14_last_seen_heartbeat_actor.sql`이 `app_private.agent_last_seen`을 교체해 하트비트 근거를 `actor=실행자`인 `task.heartbeat` 이벤트만으로 좁혔다(`tasks.last_heartbeat_at` 기준 제거 — 관리자 대리 연장과 구분 불가). `npx vitest run --no-file-parallelism` **32파일 429건 통과**(INTEGRATION 208 + UNIT/MOCK 221), lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **호스팅 Supabase 미적용**(INTEGRATION_PASS). 대가: 하트비트 이벤트가 보존 정책으로 지워지면 그 기록도 사라진다(추정으로 채우지 않음).
+- A14(이 PR): A11의 남은 결함 수정. 새 마이그레이션 `20261213050000_a14_last_seen_heartbeat_actor.sql`이 `app_private.agent_last_seen`을 교체해 하트비트 근거를 `actor=실행자`인 `task.heartbeat` 이벤트만으로 좁혔다(`tasks.last_heartbeat_at` 기준 제거 — 관리자 대리 연장과 구분 불가). `npx vitest run --no-file-parallelism` — **A11 기준 브랜치 단독 실행 시 32파일 429건 통과**(INTEGRATION 208 + UNIT/MOCK 221), **origin/main(A12·D-069·D-072) 병합 후 전체 32파일 435건 통과**(INTEGRATION 214 = migrations 209 + a05Scheduler 1 + a06Reliability 1 + backupRestore 3, UNIT/MOCK 221). 429는 병합 전 측정치이고 아래 합계(435)는 병합 후 값이다. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **호스팅 Supabase 미적용**(INTEGRATION_PASS). 대가: 하트비트 이벤트가 보존 정책으로 지워지면 그 기록도 사라진다(추정으로 채우지 않음).
 
 ### A11 후속 구현
 
