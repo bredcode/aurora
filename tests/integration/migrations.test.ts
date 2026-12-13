@@ -8104,6 +8104,32 @@ describe('A23 claim re-entry restriction guard', () => {
     expect(after.claimed_by).toBe(before.claimed_by)
   })
 
+  it('lets the agent re-enter the same lease after the restriction is lifted (A23 R2)', async () => {
+    const { taskId } = await claimedTaskWithToken('재접속 제한 해제 일감')
+    const before = await leaseOf(taskId)
+
+    // 제한 중에는 재접속이 거절되고(위 R1 직접 호출 테스트), 표식을 걷으면 같은 임대로
+    // 다시 들어갈 수 있어야 한다 — 거절이 임대를 깨뜨리거나 영구 차단으로 남지 않음을 고정한다.
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+    const denied = await claimTask(taskId, 'agent')
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+
+    await query(
+      `update app_private.tasks set payload = payload - 'restrictedToAdmin' where id = '${taskId}'`,
+    )
+    const again = await claimTask(taskId, 'agent')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect((again.data as { reconnected?: boolean }).reconnected).toBe(true)
+    expect(again.data.task.id).toBe(taskId)
+    expect(again.data.task.payload).not.toHaveProperty('restrictedToAdmin')
+
+    const after = await leaseOf(taskId)
+    expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
+    expect(after.version).toBe(before.version)
+    expect(after.claimed_by).toBe(before.claimed_by)
+  })
+
   it('lets the admin re-enter the same restricted lease with its payload', async () => {
     const taskId = await insertTaskA23('관리자 재접속', restrictedPayload)
     const first = await claimTask(taskId, 'admin')
