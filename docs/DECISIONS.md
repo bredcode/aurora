@@ -677,6 +677,18 @@
 
 ---
 
+## D-080 로그아웃은 상단 헤더와 `/settings` 카드의 같은 버튼으로 하고, 실패를 숨기지 않는다
+
+- **결정**: 공용 컴포넌트 `src/components/LogoutButton.tsx` 가 ① `useOperator().signOut()` 을 **한 번** 호출하고 ② `/login` 으로 이동한다. 상단 헤더(`AppShell` 의 `topbar-right`, 데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드가 같은 컴포넌트를 쓴다. 진행 중에는 ref 가드로 중복 호출을 막고 버튼을 비활성(`aria-busy`)으로 둔다. `useOperator` 의 `signOut` 은 `client.auth.signOut()` 이 돌려준 `error` 를 더 이상 삼키지 않고 던진다(공개 시그니처 `() => Promise<void>` 는 그대로) — 버튼이 실패를 `role="alert"` 문구로 보여 주고 세션은 그대로 둔다.
+- **이유**: 2026-12-13 일감 4d003607 — 지금은 `/login` 화면으로 직접 이동해야만 로그아웃할 수 있었고, 로그아웃 실패가 화면에 드러나지 않았다.
+- **영향**: `OperatorState.signOut` 을 직접 부르는 기존 호출부는 없다(`LoginPage`·`AgentPage` 는 `client.auth.signOut` 을 직접 쓴다) → 두 화면 동작 변화 없음. `/settings` 의 '로그인 화면' 링크는 유지한다(세션을 유지한 채 화면만 이동하는 링크라 역할이 다르다). 헤더 버튼은 좁은 폭(≤900px)에서 글자를 숨기고 아이콘만 보이며, 접근성 이름은 버튼의 `aria-label` 이 갖는다.
+- **테스트로 확인한 것**: UNIT `tests/unit/logout.test.tsx` 5건 — ① 헤더 버튼이 `signOut` 1회 후 `/login` 이동 ② 좁은 화면에서도 접근성 이름 유지 ③ 실패 시 안내 문구·세션 유지·미이동 ④ 진행 중 비활성·중복 클릭 1회 ⑤ `/settings` 카드 버튼 + 기존 '로그인 화면' 링크 유지. `tests/unit/adminShell.test.tsx` 2건 추가(데스크톱·휴대폰 헤더 버튼 → `signOut` 1회 + `/login`). 셸 테스트는 `useOperator` 를 모킹해 '셸은 RPC 를 부르지 않는다' 성질을 유지한다. 전체 `npx vitest run --no-file-parallelism` **40파일 521건 통과**. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
+- **확인하지 않은 것**: 실제 Android/iOS 기기의 헤더 폭·safe-area·가상 키보드 렌더는 미검증(jsdom + CSS 규칙으로만 확인). REAL-APP 아님.
+- **번호**: D-079 다음.
+- **상태**: UNIT_PASS (실기기 미검증)
+
+---
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |

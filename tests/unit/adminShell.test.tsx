@@ -25,6 +25,14 @@ vi.mock('../../src/lib/env', async (importOriginal) => {
 
 vi.mock('../../src/lib/supabase', () => ({ getSupabaseClient: vi.fn() }))
 
+/**
+ * A20: 셸은 이제 상단 헤더에 로그아웃 버튼을 둔다. 그 버튼은 `useOperator` 를
+ * 쓰지만, 셸 자체는 여전히 RPC 를 부르지 않아야 한다 — 그래서 훅을 그대로
+ * 모킹하고 '셸은 RPC 를 부르지 않는다'는 성질을 지킨다.
+ */
+const shellSignOut = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('../../src/lib/useOperator', () => ({ useOperator: () => ({ signOut: shellSignOut }) }))
+
 import { AppShell } from '../../src/app/AppShell'
 import { NAV_ITEMS, TOOL_ITEMS } from '../../src/app/navigation'
 
@@ -40,6 +48,7 @@ function renderShell(initial = '/home') {
           <Route path="approvals" element={<p>승인 본문</p>} />
           <Route path="settings" element={<p>설정 본문</p>} />
         </Route>
+        <Route path="login" element={<p>로그인 본문</p>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -333,5 +342,34 @@ describe('admin shell — phone tabs and fullscreen menu', () => {
     const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
     expect(within(dialog).getByRole('button', { name: /테마:/ })).toBeInTheDocument()
     expect(within(dialog).getAllByRole('link', { name: /설정/ }).some((l) => l.getAttribute('href') === '/settings')).toBe(true)
+  })
+})
+
+describe('admin shell — A20 로그아웃 버튼', () => {
+  it('데스크톱 상단 헤더의 로그아웃 버튼이 signOut 을 1회 부르고 /login 으로 이동한다', async () => {
+    shellSignOut.mockClear()
+    const user = userEvent.setup()
+    renderShell()
+
+    const button = screen.getByRole('button', { name: '로그아웃' })
+    expect(button).toHaveAttribute('type', 'button')
+    await user.click(button)
+
+    expect(shellSignOut).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('로그인 본문')).toBeInTheDocument()
+  })
+
+  it('휴대폰 상단 헤더에서도 같은 버튼이 보이고 동작한다', async () => {
+    shellSignOut.mockClear()
+    setPhoneViewport(true)
+    const user = userEvent.setup()
+    renderShell()
+
+    const button = screen.getByRole('button', { name: '로그아웃' })
+    expect(button).toBeInTheDocument()
+    await user.click(button)
+
+    expect(shellSignOut).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('로그인 본문')).toBeInTheDocument()
   })
 })

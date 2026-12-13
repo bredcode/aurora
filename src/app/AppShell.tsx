@@ -14,6 +14,7 @@ import {
   type IconProps,
 } from '../components/icons'
 import { resolvePublicEnv } from '../lib/env'
+import { LogoutButton } from '../components/LogoutButton'
 import {
   applyTheme,
   loadPreferences,
@@ -249,6 +250,7 @@ export function AppShell() {
             {isPhone ? (
               <Link className="topbar-bell" to="/notifications" aria-label="알림 센터"><IconBell size={20} /></Link>
             ) : null}
+            <LogoutButton className="btn btn--ghost topbar-logout" />
           </div>
         </header>
 
