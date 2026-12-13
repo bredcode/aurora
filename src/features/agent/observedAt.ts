@@ -1,5 +1,5 @@
 /**
- * 확인 시각(observedAt) 값 정규화 — D-076
+ * 확인 시각(observedAt) 값 정규화 — D-079
  *
  * 서버 계약은 그대로다: `resultPayload.observedAt`은 `YYYY-MM-DDTHH:MM`(브라우저 현지 시각)
  * 문자열 또는 null. 화면 입력만 사람이 타이핑하기 쉬운 텍스트(`YYYY-MM-DD HH:MM`)로 받고,

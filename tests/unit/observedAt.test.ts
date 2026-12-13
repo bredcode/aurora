@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { formatObservedAtInput, normalizeObservedAt, toObservedAtValue } from '../../src/features/agent/observedAt'
 
-describe('observedAt normalization (D-076)', () => {
+describe('observedAt normalization (D-079)', () => {
   it('accepts the text form people type and keeps the server format', () => {
     expect(normalizeObservedAt('2026-12-13 09:05')).toBe('2026-12-13T09:05')
     expect(normalizeObservedAt('2026-12-13T09:05')).toBe('2026-12-13T09:05')
