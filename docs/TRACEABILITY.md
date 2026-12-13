@@ -30,25 +30,21 @@
 | A17 확인 시각 입력 | 이 PR | `/agent` 확인 시각을 `datetime-local` 대신 텍스트 입력 + ‘지금’ 버튼으로 받고 `YYYY-MM-DDTHH:MM`으로 정규화 — 서버 `observedAt` 계약·RPC는 그대로 (D-079) | UNIT 9건 신규(전체 39파일 522건) · 실기기 미검증 |
 | A15 agent 읽기 전용 조회 | 이 PR | `agent` 역할이 보고서 목록·원본(`v1_list_reports`·`v1_get_report`), 통합 채팅 스레드 목록(`v1_list_threads`), 전체 일감 현황(`v1_list_tasks`)을 읽는다. `restrictedToAdmin: true` 표식이 있는 보고서·일감은 agent 응답에서 제외(원본은 NOT_FOUND)하고, **R1: 중첩 경로**(수정본·답변·연결 일감·선행 일감·스레드 요약·메시지 본문·agent 업무 피드)도 같은 기준으로 거름. **R2: 임대 문맥**(`v1_get_task_context`)의 restricted 선행 결과도 제외. 설정·승인·취소·바인딩·운영·백업·비상정지는 계속 관리자 전용. `/tasks`·`/reports`·`/chat` 화면만 agent 에게 열고 쓰기 조작은 감춤, 관계 없는 스레드는 FORBIDDEN 대신 읽기 전용 안내 (D-075) | INTEGRATION 11건 · UNIT 5건 · 호스팅 DB 미적용 |
 | A16 비밀번호 관리 | 이 PR | `/settings`의 '내 비밀번호 변경'(admin·agent·viewer 본인) + `/agents` 상세의 관리자 전용 에이전트 비밀번호 지정. 관리자 변경은 Edge Function `admin-update-password`(JWT 검증→service_role RPC 판정→`auth.admin.updateUserById`)로만 하고, 두 공개 RPC는 service_role 전용이며 감사 이벤트 `entity.password_change`를 남긴다 (D-076). 감사 기록이 실패하면 200 응답에 `audit:'failed'`·경고를 남겨 조용히 삼키지 않는다(R1) | UNIT/MOCK 33건·INTEGRATION 9건 · 호스팅 DB·Edge Function 미배포 · 실제 계정 비밀번호 변경·재로그인(REAL-APP) 미검증 |
+| A20 로그아웃 버튼 | 이 PR | 상단 헤더(데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드에 같은 로그아웃 버튼 — `signOut()` 1회 후 `/login` 이동, 진행 중 비활성(`aria-busy`)·중복 차단, 실패는 안내 문구로 보이고 세션은 남긴다. 기존 '로그인 화면' 링크 유지 (D-083) | UNIT 7건 신규(전체 40파일 529건) · 실기기 렌더 미검증 |
 | A18 payload.reviews 전문 표시 | 이 PR | `/agent` 업무 `payload`의 200자 잘림을 없애고 `TaskPayloadCard`로 리뷰를 풀별 본문 전문으로 보여 주며 JSON 전체·리뷰 복사·Markdown 사본 `## 리뷰` 제공 — 저장 형식 그대로 (D-077) | UNIT 5건 신규(전체 39파일 522건) · 외부 앱 수집 한계 미해결(위치·근거만) |
 | A19 쓰기 응답 마스킹 | 이 PR | 쓰기 응답(claim·claim_next·heartbeat·submit·실패 보고·검수)에서도 `restrictedToAdmin` 일감의 `payload`를 agent에게 내려 보내지 않는다 — `viewer_is_agent()` + `task_json`/`task_brief_json` 마스킹, agent의 id 수령은 `NOT_FOUND`, `claim_next` 후보 제외 (D-078) | INTEGRATION 8건 신규(전체 39파일 522건) · 호스팅 DB 미적용 |
-| A20 로그아웃 버튼 | 이 PR | 상단 헤더(데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드에 같은 로그아웃 버튼 — `signOut()` 1회 후 `/login` 이동, 진행 중 비활성(`aria-busy`)·중복 차단, 실패는 안내 문구로 보이고 세션은 남긴다. 기존 '로그인 화면' 링크 유지 (D-084) | UNIT 10건 신규(R1 3건 포함 · A21 병합 후 전체 40파일 544건) · 실기기 렌더 미검증 · 실제 Chromium 스모크 5라우트×9해상도 통과(R1) |
-| A21 코딩 풀·교차검증 | 이 PR | 뮤즈(js·kn)에 코딩 역량(`develop`·`code_change`·`pr_create`·`bug_fix`)을, 머스크(msk)에 뮤즈 리뷰 역량(`code_review_muse`)을 주어 코딩·리뷰 일감을 풀로 열고, `claim_task_eligible`이 리뷰 일감(`code_review_muse`·`code_review_cue`)에서 **그 코드를 쓴 실행자 본인**을 수령 단계에서 거절한다(선행·payload.fixTaskId·부모·같은 PR 최근 코딩 일감 순으로 작성자 판정, 관리자 예외) (D-082) | INTEGRATION 12건 신규 · 호스팅 DB 적용·실DB 시뮬레이션 별도 확인 |
-| A22 재생·claim 경쟁 마스킹 보완 | 이 PR | A19 후속 — 멱등 재생 응답(`idempotency_begin`)에서 현재 제한 상태를 재판정해 agent에게 `data.task.payload`·`data.tasks[].payload`를 가리고, `claim_task_impl`의 `for update` 직후 제한 여부를 재검사해 비관리자면 `NOT_FOUND`로 거절한다. 응답 구조·상태 전이·멱등성은 그대로 (D-083) | INTEGRATION 7건 신규(A22, 전체 39파일 529건) · 호스팅 DB 미적용 |
 
-현재 합계: **INTEGRATION 265건 · UNIT/MOCK 298건 · 합계 563건 · REAL-APP 0건.** (A20·A21·A22·P6 회의실 병합 후, 41파일)
+현재 합계: **INTEGRATION 246건 · UNIT/MOCK 276건 · 합계 522건 · REAL-APP 0건.** (A17·A18·A19, 39파일)
 A17(D-079) 측정: `npx vitest run --no-file-parallelism` **38파일 509건 통과**(A17 단독 시점 — `observedAt.test.ts` 4건·`observedAtField.test.tsx` 5건, R1 경고 동작 포함). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기 가상 키보드·터치 조작.
 A18(D-077) 측정: `npx vitest run --no-file-parallelism` **39파일 514건 통과**(A17 병합 후, `taskPayload.test.tsx` 5건 신규 — 4,500자 리뷰 전문 렌더·복사·Markdown 포함·예전 모양 호환). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 기기 320px 렌더, 외부 AI 앱의 4,000자 수집 한계(저장소 밖).
 A19(D-078) 측정: `npx vitest run --no-file-parallelism` **39파일 522건 통과**(A18 병합 후 — A19 INTEGRATION 8건 신규, INTEGRATION 246 · UNIT/MOCK 276). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 호스팅 DB 미적용.
-A20(D-084) 측정: `npx vitest run --no-file-parallelism` **41파일 563건 통과**(A22 병합 후·R2 반영 — `logout.test.tsx` 5건·`adminShell.test.tsx` 2건, R1에서 `logout.test.tsx` 3건 추가로 UNIT 10건 신규). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기의 헤더 폭·safe-area 렌더.
-A21(D-082) 측정: `npx vitest run --no-file-parallelism` **39파일 534건 통과**(A19 병합 후, A21 12건 신규 — 코딩 풀 수령, 작성자 본인 거절 3방향, 선행·fixTaskId·부모·같은 PR 최근 작성자 판정, 링크 없는 리뷰, VERIFY 리뷰, claim 거절·pick-next 건너뜀). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 호스팅 DB 판정(PGlite INTEGRATION 아님), 실제 에이전트 계정의 왕복.
-A22(D-083) 측정: `npx vitest run --no-file-parallelism` **39파일 541건 통과**(A21 병합 후 — A22 INTEGRATION 7건 신규, INTEGRATION 265 · UNIT/MOCK 276). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 7파일 통과. **확인 안 함**: 호스팅 DB 미적용, 동시 트랜잭션 경쟁 실측.
 UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
 UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
 UI-Verify(D-065) 측정: 단위 테스트는 늘지 않았고(414건 그대로), 브라우저 스모크가 실제 Chromium에서 **4개 라우트 × 9개 해상도 + 테마 4가지 경우 × 4개 라우트 + 휴대폰 메뉴**를 확인합니다. 로컬(Node 24.24.0, Chrome for Testing 159 headless shell) 실행 **약 20초**, 통과.
+A20(D-083) 측정: `npx vitest run --no-file-parallelism` **40파일 529건 통과**(A19 병합 후 — `logout.test.tsx` 5건·`adminShell.test.tsx` 2건 신규). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기의 헤더 폭·safe-area 렌더.
 UI-Compact(D-066) 측정: `npx vitest run` **32파일 421건 통과**(`compactRows.test.tsx` 6건 신규, `/memory` 1건 추가: 행에서 열기·Escape 닫기·포커스 복귀·행 교체·필터 보존·승인 해시는 상세에만 있음·보고서 시트 닫힘·이관 단위 시트 하나). 브라우저 스모크의 `checkCompact` 단계가 9개 해상도에서 PC 행 52~60px·휴대폰 행 64px 이상, 휴대폰 시트 폭 100%·높이 100dvh, PC 드로어 오른쪽 도킹·42vw 이하를 측정합니다. **확인 안 함**: 로그인 세션의 실제 데이터가 있는 관리자 화면, 실제 기기 가상 키보드·safe-area.
 UI-Verify가 확인하는 것과 **확인하지 않는 것**은 나눠 적습니다. **확인함**: ① 9개 해상도에서 `/`·`/login`·`/agent`·404 라우트의 문서·본문 가로 넘침(의도적 가로 스크롤러 내부 제외) ② 900px 이하에서 하단 탭 5개(`홈·대화·업무·승인·메뉴`)가 뷰포트 안에 있고 데스크톱 901px 이상에서는 사이드바가 마운트되고 하단 탭이 숨겨지는 셸 전환 ③ 시스템 라이트/다크와 명시 `data-theme` 선택이 `color-scheme`·`--ink` 토큰·실제 `body` 배경색(휘도)에서 함께 일치하고, 데스크톱 테마 버튼 3회 누름이 `시스템→라이트→다크→시스템`으로 따라감 ④ 휴대폰 전체화면 메뉴가 19개 화면을 모두 담고 검색창 포커스·배경 스크롤 잠금·ESC 닫기·트리거로 포커스 복귀 ⑤ `/agent` 단순 HTML 계약(내 상태·일반 텍스트 입력·label·비인증 3개 버튼 비활성)과 `/login` 비인증 계약(공개 설정 없음 표시·제출 비활성·label) ⑥ 전 과정 콘솔 오류·페이지 예외 0. **확인 안 함**: 실제 iOS/Android 기기의 가상 키보드·safe-area·URL 바 동작, 로그인한 세션의 관리자 화면(실DB 데이터), REAL-APP 왕복. 스모크는 `dist`를 정적 미리보기로 띄워 확인하며 서버·DB에 쓰지 않습니다.
-INTEGRATION은 `tests/integration` 5개 파일(`migrations` 251 · `passwordAdmin` 9 · `backupRestore` 3 · `a05Scheduler` 1 · `a06Reliability` 1) 265건, 나머지 35파일이 UNIT/MOCK 298건입니다(합계 41파일 563건 — A20·A21·A22·P6 병합 후).
+INTEGRATION은 `tests/integration` 5개 파일(`migrations` 232 · `passwordAdmin` 9 · `backupRestore` 3 · `a05Scheduler` 1 · `a06Reliability` 1) 246건, 나머지 34파일이 UNIT/MOCK 276건입니다(합계 39파일 522건 — A17·A18·A19 기준).
 여기의 CI·실제 Chromium 스모크·미리보기 결과는 그 PR의 Actions 기록이 원본이며, 이 문서는 실행 ID를 미리 만들지 않습니다.
 CI는 저장소의 `.github/workflows/ci.yml`이 PR과 `main` push에서 lint·typecheck·test·build·비밀
 스캔·스펙 해시를 실행합니다(`main` push 실행 `48747884471` 성공). 각 PR의 실행 기록은 그 PR의
@@ -127,12 +123,6 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 213 · INTEGRATION 201 · 합계 414 · **REAL-APP 0** |
 
 P6 모바일 후속(D-074, D15·D29/T23). `HomePage`의 긴급 수치·위젯 상세, `PageHeader`의 접이식 안내, `ChatPage`의 새 요청 진입을 `uiPages.test.tsx`에서 검증했다(UNIT/MOCK 3건 추가). `scripts/browser-smoke.mjs`는 모바일 분기 6개 폭에서 홈 바로가기 크기와 대화 이동·화면 안내 펼치기를 확인한다. 관리자 화면은 로컬 모의 응답으로 Chromium·WebKit에서 확인했다. 실기기 검증은 남아 있다.
-
-P6 회의실(D-080, D15·D26·D29/T23). `src/features/meeting/`에서 A11·A14 인력 관측과 A15 업무 목록을 ID로 연결한다. 조회 실패·임대 만료·단순 배정을 구분하며, 모바일에서 좌석과 상세 사이를 이동할 수 있다. UNIT/MOCK 근거는 `meetingRoom.test.ts`·`uiPages.test.tsx`다. INTEGRATION은 `migrations.test.ts`에서 전체 마이그레이션을 적용하고 관리자 RPC로 읽은 실제 선점 1건과 배정 1건을 각 좌석에 연결한다. 브라우저 라우트와 메뉴 근거는 `scripts/browser-smoke.mjs`다.
-
-P6 회의실 앱 아이콘(D-080 후속). 관리자 바인딩 조회로 피클·키링·부이·뮤즈·큐를 좌석에 연결한다. meetingRoom.test.ts에서 등록명·중복·종료·오류를 검증하고, uiPages.test.tsx와 migrations.test.ts에서 화면 및 RPC 간 인력 ID 연결을 확인한다.
-
-P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세·설정 비밀번호 폼, 계획·반복 일정 입력, 공통 동작 버튼의 줄바꿈과 간격을 조정했다. `uiPages.test.tsx`는 초안 복원과 서로 다른 업무 제목의 보존을 검사한다. `scripts/browser-smoke.mjs`는 모의 관리자 대화와 인력 상세를 열어 320~1920px에서 텍스트 줄 수·버튼 간격을 측정한다.
 
 ## A02 후속 구현 (검증 전)
 
@@ -243,14 +233,7 @@ P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세�
 
 ### A20 후속 구현
 
-- A20 R2(이 PR): 세션 로딩 전 클릭 경합에서도 저장된 세션의 계정 id를 `getSession()`으로 확인해 초안을 지운다. 회귀 1건 추가(UNIT 11건).
-- A20 R1(이 PR, `470a0c0`): 순서① 로그아웃 성공 뒤 이 계정의 로컬 초안을 `clearDraftsForUser`로 지우고(실패 시 유지), ② 헤더·설정 두 버튼이 함께 있어도 모듈 수준 가드로 `signOut` 1회. 회귀 3건 추가.
-- A20(이 PR): 로그아웃 버튼. 공용 `LogoutButton`(`src/components/LogoutButton.tsx`)을 상단 헤더 `topbar-right`(데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드에 두고, `useOperator().signOut()` 1회 → `/login` 이동. `useOperator.signOut` 은 auth 오류를 더 이상 삼키지 않고 던지며(공개 시그니처 동일), 버튼은 진행 중 비활성(`aria-busy`)·ref 가드로 중복 호출을 막고 실패는 `role="alert"` 문구로 보여 준다(세션 유지). 기존 '로그인 화면' 링크·LoginPage/AgentPage 로그아웃 경로는 그대로. `npx vitest run --no-file-parallelism` **40파일 521건 통과**(UNIT 7건 신규). **실기기 미검증**.
-
-### A22 후속 구현
-
-- A22(이 PR): A19 마스킹의 잔여 우회 2건 차단. `app_private.idempotency_begin`이 재생 응답을 돌려주기 전에 현재 제한 상태를 재판정해 agent에게 `data.task.payload`·`data.tasks[].payload`를 가리고(`mask_replayed_task_payload`·`mask_replay_task_json`), `app_private.claim_task_impl`이 `for update` 직후 제한 여부를 재검사해 비관리자면 `NOT_FOUND`로 거절한다(A19 선행 검사 유지). A22 제외 상태에서 두 우회를 재현했고(heartbeat 재생이 `constraints:['사전 민감 제약']`를 반환, `claim_task_impl` 직접 호출이 restricted 일감을 `claimed`로 수령), A22 적용 뒤 INTEGRATION 7건으로 고정했다. `npx vitest run --no-file-parallelism` **39파일 529건 통과**(INTEGRATION 253 + UNIT/MOCK 276), lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **호스팅 Supabase 미적용**(INTEGRATION_PASS).
-
+- A20(D-083, 이 PR): 로그아웃 버튼. 공용 `LogoutButton`(`src/components/LogoutButton.tsx`)을 상단 헤더 `topbar-right`(데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드에 두고, `useOperator().signOut()` 1회 → `/login` 이동. `useOperator.signOut` 은 auth 오류를 더 이상 삼키지 않고 던지며(공개 시그니처 동일), 버튼은 진행 중 비활성(`aria-busy`)·ref 가드로 중복 호출을 막고 실패는 `role="alert"` 문구로 보여 준다(세션 유지). 기존 '로그인 화면' 링크·LoginPage/AgentPage 로그아웃 경로는 그대로. `npx vitest run --no-file-parallelism` **40파일 521건 통과**(UNIT 7건 신규). **실기기 미검증**.
 
 ### A01 후속 구현 (검증 전)
 
