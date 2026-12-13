@@ -13,6 +13,15 @@
 --      (v1_list_reports 의 count·목록, v1_get_report 는 NOT_FOUND 로 존재도 숨김,
 --      v1_list_tasks 의 count·목록). 표식이 없는 기존 보고서·일감은 팀 공개로 본다.
 --      v1_list_threads 의 messageCount·lastMessageAt·lastMessage 도 같은 기준으로 거른다.
+--   3. R1: 그 표식이 **중첩된 경로**로도 새지 않게 한다(리뷰 지적 — restricted 항목의 간접 노출).
+--      직접 항목만 거르면 연결된 restricted 보고서·일감의 제목·요약·시각이 다시 보인다.
+--      · v1_get_report: revisions(수정본 summary·작성자·시각)·answers(원본 summary)·taskDetail,
+--        report_json 의 연결 일감(task.title)을 restricted 면 agent 응답에서 뺀다(answers 는 null).
+--      · v1_list_reports: report_json 의 연결 일감(task.title)도 같은 기준으로 가린다.
+--      · v1_list_tasks: dependsOn(선행 일감 제목·상태)과 waitingOn 집계에서 restricted 일감을 뺀다.
+--      · v1_list_threads: rootTask(제목·상태)·openTasks 집계·정렬용 lastMessageAt 에서 restricted 일감·보고서를 뺀다.
+--      · v1_list_thread_messages: 메시지 본문에 restrictedToAdmin 표식이 있으면 agent 에게서 뺀다.
+--      · v1_list_agent_tasks(기존 agent 업무 피드): restricted 일감은 agent 목록에 올리지 않는다.
 --
 -- 바꾸지 않는 것 (계속 admin 전용):
 --   설정(v1_get_settings, v1_set_notification_preferences), 승인·검수(v1_decide_approval,
@@ -21,12 +30,29 @@
 --   v1_import_legacy_batch), 운영·백업·보존·비상정지(v1_get_ops_summary, v1_list_backup_manifests,
 --   v1_record_backup_manifest, v1_apply_retention_policy, v1_emergency_stop,
 --   v1_clear_emergency_stop), 학습 제안 평가·승격·롤백, 이관 컷오버 승인·롤백.
---   채팅 메시지 본문(v1_list_thread_messages)은 기존 thread_visible 판정을 그대로 쓴다 —
---   대화 목록은 보이지만 본문은 그 대화에 관계된 실행자(작성자·수령·배정·원 개설)와 관리자만 읽는다.
---   v1_list_agent_tasks·claim·heartbeat·submit·report_task_failure·풀 라우팅 동작도 그대로다.
+--   채팅 메시지 본문(v1_list_thread_messages)은 기존 thread_visible 판정을 그대로 쓰되, 본문에
+--   restrictedToAdmin 표식이 있는 메시지는 agent 에게서 거른다 — 대화 목록은 보이지만 본문은
+--   그 대화에 관계된 실행자(작성자·수령·배정·원 개설)와 관리자만 읽는다.
+--   claim·heartbeat·submit·report_task_failure·풀 라우팅 동작도 그대로다(v1_list_agent_tasks 는
+--   restricted 일감만 agent 피드에서 빼고 나머지 필터·정렬은 그대로다).
 --
 -- 기존 마이그레이션 파일은 수정하지 않고 이 파일에서 함수만 교체한다. 호스팅 DB에는
 -- 적용하지 않는다(적용은 머지 후 별도 운영 절차).
+
+-- R1: restrictedToAdmin 표식을 한 곳에서 판정한다. 보고서 body·일감 payload·메시지 body 어디에
+-- 있든 같은 기준(`= true`)으로 본다. 값이 없거나 다른 값이면 팀 공개로 본다.
+create or replace function app_private.restricted_to_admin(p_payload jsonb)
+returns boolean
+language sql
+immutable
+set search_path = public
+as $$
+  select coalesce(p_payload -> 'restrictedToAdmin', 'false'::jsonb) = 'true'::jsonb;
+$$;
+
+revoke all on function app_private.restricted_to_admin(jsonb) from public;
+revoke all on function app_private.restricted_to_admin(jsonb) from anon;
+revoke all on function app_private.restricted_to_admin(jsonb) from authenticated;
 
 create or replace function public.v1_list_reports(
   p_kind text default null,
@@ -121,7 +147,14 @@ begin
   select coalesce(jsonb_agg(item order by created_at desc), '[]'::jsonb)
     into v_rows
     from (
-      select app_private.report_json(r) as item, r.created_at
+      select app_private.report_json(r) || case
+               -- R1: 연결 일감이 restricted 면 보고서 목록에서 그 일감 제목도 보이지 않게 한다.
+               when v_entity.role <> 'admin' and exists (
+                 select 1 from app_private.tasks t
+                  where t.id = r.task_id and app_private.restricted_to_admin(t.payload)
+               ) then jsonb_build_object('task', null)
+               else '{}'::jsonb
+             end as item, r.created_at
         from app_private.reports r
        where (v_kind is null or r.kind = v_kind)
          and (v_status is null or r.status = v_status)
@@ -171,6 +204,7 @@ declare
   v_entity app_private.entities;
   v_report app_private.reports;
   v_task app_private.tasks;
+  v_task_restricted boolean := false;
 begin
   v_entity := app_private.current_entity();
 
@@ -204,18 +238,25 @@ begin
 
   if v_report.task_id is not null then
     select * into v_task from app_private.tasks where id = v_report.task_id;
+    v_task_restricted := v_task.id is not null and app_private.restricted_to_admin(v_task.payload);
   end if;
 
   return app_private.json_response(
     true, 'OK', 'OK',
     jsonb_build_object(
-      'report', app_private.report_json(v_report) || jsonb_build_object(
+      -- R1: report_json 이 붙이는 연결 일감(task.title)도 restricted 면 가린다.
+      'report', (app_private.report_json(v_report) || case
+                   when v_entity.role <> 'admin' and v_task_restricted
+                     then jsonb_build_object('task', null)
+                   else '{}'::jsonb
+                 end) || jsonb_build_object(
         'body', v_report.body,
         'evidence', v_report.evidence,
         'metadata', v_report.metadata
       ),
+      -- R1: 연결 일감이 restricted 면 agent 에게는 상세 자체를 주지 않는다(제목·목표·상태 포함).
       'taskDetail', case
-        when v_task.id is null then null
+        when v_task.id is null or (v_entity.role <> 'admin' and v_task_restricted) then null
         else jsonb_build_object(
           'id', v_task.id,
           'title', v_task.title,
@@ -228,6 +269,7 @@ begin
           'verificationRound', v_task.verification_round
         )
       end,
+      -- R1: restricted 수정본은 agent 에게서 뺀다(목록 자체에서도 존재를 숨긴다).
       'revisions', coalesce((
         select jsonb_agg(jsonb_build_object(
                  'id', x.id, 'kind', x.kind, 'summary', x.summary,
@@ -236,13 +278,16 @@ begin
                ) order by x.created_at asc)
           from app_private.reports x
          where x.revision_of = v_report.id
+           and (v_entity.role = 'admin' or not app_private.restricted_to_admin(x.body))
       ), '[]'::jsonb),
+      -- R1: 원본이 restricted 면 agent 에게는 답변 요약도 주지 않는다.
       'answers', case
         when v_report.revision_of is null then null
         else (
           select jsonb_build_object('id', p.id, 'kind', p.kind, 'summary', p.summary, 'createdAt', p.created_at)
             from app_private.reports p
            where p.id = v_report.revision_of
+             and (v_entity.role = 'admin' or not app_private.restricted_to_admin(p.body))
         )
       end
     )
@@ -337,7 +382,26 @@ begin
   select coalesce(jsonb_agg(item order by status_rank, priority desc, created_at asc), '[]'::jsonb)
     into v_rows
     from (
-      select app_private.admin_task_json(t) as item,
+      select app_private.admin_task_json(t) || case
+               -- R1: 선행 일감(dependsOn)에 restricted 가 섞이면 agent 에게는 그 제목·상태와 집계를 숨긴다.
+               when v_entity.role <> 'admin' then jsonb_build_object(
+                 'dependsOn', coalesce((
+                   select jsonb_agg(jsonb_build_object('id', d.id, 'title', d.title, 'status', d.status)
+                                    order by d.created_at asc)
+                     from app_private.tasks d
+                    where d.id = any (t.depends_on)
+                      and not app_private.restricted_to_admin(d.payload)
+                 ), '[]'::jsonb),
+                 'waitingOn', (
+                   select count(*)::integer
+                     from app_private.tasks d
+                    where d.id = any (t.depends_on)
+                      and d.status <> 'done'
+                      and not app_private.restricted_to_admin(d.payload)
+                 )
+               )
+               else '{}'::jsonb
+             end as item,
              case t.status
                when 'waiting_approval' then 0
                when 'failed' then 1
@@ -462,16 +526,23 @@ begin
                  select count(*)::integer from app_private.tasks t
                   where t.thread_id = e.id
                     and t.status not in ('done', 'cancelled', 'failed')
+                    and (v_entity.role = 'admin' or not app_private.restricted_to_admin(t.payload))
                ),
                'rootTask', (
                  select jsonb_build_object('id', t.id, 'title', t.title, 'status', t.status)
                    from app_private.tasks t
                   where t.thread_id = e.id
+                    and (v_entity.role = 'admin' or not app_private.restricted_to_admin(t.payload))
                   order by t.created_at asc
                   limit 1
                )
              ) as item,
-             (select max(r.created_at) from app_private.reports r where r.thread_id = e.id) as last_message_at,
+             -- R1: 정렬 기준 시각도 restricted 보고서를 빼고 계산해 존재·시각이 새지 않게 한다.
+             (
+               select max(r.created_at) from app_private.reports r
+                where r.thread_id = e.id
+                  and (v_entity.role = 'admin' or not app_private.restricted_to_admin(r.body))
+             ) as last_message_at,
              e.created_at
         from app_private.entities e
        where e.kind = 'thread'
@@ -493,6 +564,170 @@ begin
       'nextOffset', case when v_offset + jsonb_array_length(v_rows) < v_total
                          then v_offset + v_limit else null end
     )
+  );
+end;
+$$;
+
+-- R1: 메시지 본문도 restrictedToAdmin 표식을 지킨다. 기존 A04 정의는 thread_visible 만 보았기
+-- 때문에, 대화를 볼 수 있는 agent 가 그 안의 관리자 전용 메시지 본문까지 읽을 수 있었다.
+-- 판정·응답 필드·정렬·limit 은 그대로 두고, non-admin 에서 restricted 메시지만 뺀다.
+create or replace function public.v1_list_thread_messages(
+  p_thread_id uuid,
+  p_limit integer default 50
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_entity app_private.entities;
+  v_thread app_private.entities;
+  v_limit integer := least(greatest(coalesce(p_limit, 50), 1), 100);
+  v_messages jsonb;
+begin
+  v_entity := app_private.current_entity();
+
+  if v_entity.id is null then
+    return app_private.json_response(false, 'UNAUTHENTICATED', '로그인이 필요합니다.');
+  end if;
+
+  if p_thread_id is null then
+    return app_private.json_response(
+      false,
+      'VALIDATION_ERROR',
+      '대화 ID가 필요합니다.',
+      jsonb_build_object('field', 'p_thread_id')
+    );
+  end if;
+
+  select e.* into v_thread from app_private.entities e
+   where e.id = p_thread_id and e.kind = 'thread';
+
+  if v_thread.id is null then
+    return app_private.json_response(
+      false,
+      'VALIDATION_ERROR',
+      '그 대화를 찾을 수 없습니다.',
+      jsonb_build_object('field', 'p_thread_id')
+    );
+  end if;
+
+  if not app_private.thread_visible(v_entity, v_thread.id) then
+    return app_private.json_response(
+      false,
+      'FORBIDDEN',
+      '이 대화를 읽을 권한이 없습니다.',
+      jsonb_build_object('reason', 'THREAD_NOT_VISIBLE')
+    );
+  end if;
+
+  select coalesce(jsonb_agg(m.message order by m.created_at asc), '[]'::jsonb)
+    into v_messages
+    from (
+      select case when r.kind = 'result' then app_private.message_json(r) ||
+          jsonb_build_object('threadId', v_thread.id, 'text', coalesce(r.body ->> 'body', r.summary))
+        else app_private.message_json(r) end as message, r.created_at
+        from app_private.reports r
+        left join app_private.tasks t on t.id = r.task_id
+       where ((r.thread_id = v_thread.id and r.kind in ('message', 'rebuttal', 'correction', 'verification'))
+          or (v_entity.role = 'admin' and t.thread_id = v_thread.id and t.kind = 'SYNTHESIZE'
+              and t.status = 'done' and r.kind = 'result' and r.status in ('submitted','verified')
+              and r.id = (select latest.id from app_private.reports latest where latest.task_id=t.id
+                  and latest.kind='result' order by latest.created_at desc, latest.id desc limit 1)))
+         and (v_entity.role = 'admin' or not app_private.restricted_to_admin(r.body))
+       order by r.created_at desc
+       limit v_limit
+    ) m;
+
+  return app_private.json_response(
+    true,
+    'OK',
+    'OK',
+    jsonb_build_object(
+      'thread', app_private.thread_json(v_thread),
+      'messages', v_messages,
+      'count', jsonb_array_length(v_messages)
+    )
+  );
+end;
+$$;
+
+-- R1: 기존 agent 업무 피드(v1_list_agent_tasks)도 restrictedToAdmin 일감을 올리지 않는다.
+-- 받을 수 있는 일감 판정·정렬·limit 은 그대로 두고, non-admin 에게 restricted 행만 뺀다.
+create or replace function public.v1_list_agent_tasks(p_status text default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_entity app_private.entities;
+  v_tasks jsonb;
+  v_statuses text[] := array[
+    'waiting_dependency', 'waiting_approval',
+    'open', 'claimed', 'submitted', 'done', 'blocked', 'cancelled', 'failed'
+  ];
+begin
+  v_entity := app_private.current_entity();
+
+  if v_entity.id is null then
+    return app_private.json_response(false, 'UNAUTHENTICATED', '로그인이 필요합니다.');
+  end if;
+
+  if v_entity.role not in ('admin', 'agent') then
+    return app_private.json_response(false, 'FORBIDDEN', '이 역할은 작업 목록을 조회할 수 없습니다.');
+  end if;
+
+  if p_status is not null and not (p_status = any (v_statuses)) then
+    return app_private.json_response(
+      false,
+      'VALIDATION_ERROR',
+      '알 수 없는 상태 값입니다.',
+      jsonb_build_object('field', 'p_status')
+    );
+  end if;
+
+  select coalesce(
+           jsonb_agg(
+             app_private.task_brief_json(t)
+             order by t.priority desc, t.created_at asc
+           ),
+           '[]'::jsonb
+         )
+    into v_tasks
+    from (
+      select tk.*
+        from app_private.tasks tk
+       where (p_status is null or tk.status = p_status)
+         and (v_entity.role = 'admin' or not app_private.restricted_to_admin(tk.payload))
+         and (
+           v_entity.role = 'admin'
+           or tk.claimed_by = v_entity.id
+           or (
+             tk.status = 'open'
+             and (tk.assigned_to is null or tk.assigned_to = v_entity.id)
+           )
+           or (
+             tk.status = 'submitted'
+             and tk.claimed_by = v_entity.id
+           )
+           or (
+             tk.status in ('waiting_dependency', 'waiting_approval')
+             and (tk.claimed_by = v_entity.id or tk.author_agent_id = v_entity.id)
+           )
+         )
+       order by tk.priority desc, tk.created_at asc
+       limit 50
+     ) t;
+
+  return app_private.json_response(
+    true,
+    'OK',
+    'OK',
+    jsonb_build_object('tasks', v_tasks, 'count', jsonb_array_length(v_tasks))
   );
 end;
 $$;

@@ -88,6 +88,11 @@ export function ChatPage() {
     { enabled: operator.canReadOperations && Boolean(activeThread) },
   )
 
+  // A15 R1: agent 는 대화 목록은 읽지만 본문은 그 대화 관계자만 읽는다. 관계 없는 대화를 열면
+  // 서버가 FORBIDDEN 을 돌려주는데, 이를 오류 배너로 띄우면 화면이 고장 난 것처럼 보인다.
+  // 읽기 전용 역할에게는 “본문 열람 권한 없음” 안내로 보여 준다.
+  const messagesBlocked = messages.error?.code === 'FORBIDDEN'
+
   const run = async (label: string, action: () => Promise<{ ok: boolean; message: string }>) => {
     setBusy(label)
     setMessage(null)
@@ -209,7 +214,7 @@ export function ChatPage() {
         }
       />
       <AdminGate operator={operator} allowAgent>
-        <ApiFailure error={threads.error ?? messages.error} />
+        <ApiFailure error={threads.error ?? (messagesBlocked ? null : messages.error)} />
         {message ? (
           <div className="notice notice--ok" role="status">
             {message}
@@ -352,6 +357,11 @@ export function ChatPage() {
 
             {!activeThread ? (
               <Empty>목록에서 스레드를 고르면 메시지가 표시됩니다.</Empty>
+            ) : messagesBlocked ? (
+              <Empty>
+                이 대화의 본문은 대화 관계자와 관리자만 볼 수 있습니다. 읽기 전용 역할에서는 목록의 요약만
+                보입니다.
+              </Empty>
             ) : messages.loading && !messages.data ? (
               <Loading label="메시지를 불러오는 중…" />
             ) : messages.data && messages.data.messages.length === 0 ? (

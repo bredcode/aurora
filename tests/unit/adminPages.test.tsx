@@ -1187,6 +1187,48 @@ describe('A15 agent read-only screens', () => {
     expect(screen.getByText(/답장·새 업무 요청은 관리자만/)).toBeInTheDocument()
   })
 
+  it('shows a read-only notice instead of a FORBIDDEN error when an agent opens a thread it cannot read', async () => {
+    setup(
+      {
+        v1_list_threads: () =>
+          envelope({
+            threads: [
+              {
+                id: 'th-locked',
+                title: '관계 없는 스레드',
+                status: 'active',
+                workspaceId: null,
+                createdAt: '2026-12-11T09:00:00Z',
+                messageCount: 1,
+                lastMessageAt: '2026-12-11T09:00:00Z',
+                lastMessage: '목록에 남은 요약',
+                openTasks: 0,
+                rootTask: null,
+              },
+            ],
+            count: 1,
+            total: 1,
+            offset: 0,
+            limit: 20,
+            nextOffset: null,
+          }),
+        v1_list_thread_messages: () => ({
+          ok: false,
+          code: 'FORBIDDEN',
+          message: '이 대화를 읽을 권한이 없습니다.',
+          data: null,
+          requestId: 'req-2',
+        }),
+      },
+      'agent',
+    )
+    renderPage(<ChatPage />)
+
+    expect(await screen.findByText(/본문은 대화 관계자와 관리자만/)).toBeInTheDocument()
+    expect(screen.queryByText('FORBIDDEN')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('keeps an admin-only screen closed to an agent', async () => {
     setup({}, 'agent')
     renderPage(<ApprovalsPage />)
