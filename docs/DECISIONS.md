@@ -665,6 +665,16 @@
 - **R1 리뷰 반영(PR #48, 큐·뮤즈 P1 2건)**: ① **멱등 재생 우회** — `v1_claim_next_task`가 저장된 응답을 restricted 재판정 없이 돌려줘, 일감을 받은 뒤 관리자가 표식을 붙이면 같은 request_id 재시도에서 예전 payload가 재생됐다. 이제 재생 직전에 현재 payload의 `restricted_to_admin`을 다시 보고 agent면 `NOT_FOUND`로 끝낸다(`v1_claim_task`는 게이트가 idempotency 기록보다 앞이라 이미 막힌다). ② **SECURITY DEFINER search_path** — 재정의한 `public.v1_claim_task`의 `search_path=public`을 `''`로 바꾸고 본문 참조를 스키마 한정으로 확인했다(AGENTS.md §4). 테스트 3건 추가(재생 우회·request_id 있는 restricted 수령 거절·idempotency 기록 없음·두 쓰기 RPC의 `search_path=""` 확인) → A19 8건, 전체 36파일 508건(INTEGRATION 246 · UNIT/MOCK 262).
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
+## D-079 /agent 확인 시각은 텍스트 입력 + ‘지금’ 버튼으로 받고 서버 형식으로 정규화한다
+
+- **결정**: `/agent` 결과 제출과 실패/부분 결과 보고의 ‘확인 시각’ 입력을 `input type="datetime-local"`에서 공용 컴포넌트 `ObservedAtField`(`src/features/agent/ObservedAtField.tsx`)로 바꾼다. 텍스트 입력(`YYYY-MM-DD HH:MM`, `2026/12/13 9:05`, `202612130905` 허용)과 `지금` 버튼을 제공하고, 값은 `normalizeObservedAt`(`src/features/agent/observedAt.ts`)이 `YYYY-MM-DDTHH:MM`으로 정규화해 초안·임시 저장·제출 payload에 넘긴다. 서버 필드명(`observedAt`)·형식(문자열/null)·RPC 계약은 바꾸지 않는다.
+- **이유**: 2026-12-13 13:15 KST 제보(머스크, task e08d58fc) — 확인 시각에 값이 입력되지 않아 `observedAt` 대신 비고 본문에 시각을 적어야 했다. 같은 날 13:40 KST 실제 브라우저(Chrome, aurora-2mc.pages.dev/agent)에서 재현: `datetime-local`에 `2026-12-13T13:40` 16자와 `202612131340` 12자를 입력했을 때 두 번 모두 “16 typed, none landed”·“12 typed, none landed”로 DOM 값이 비었다. 화면이 아니라 세그먼트 입력을 요구하는 `datetime-local`과 키보드·자동화 입력의 궁합 문제였고, 이 입력 방식은 외부 AI 앱이 붙는 `/agent`의 주 사용 경로를 막는다.
+- **테스트로 확인한 것**: UNIT `tests/unit/observedAt.test.ts` 4건(텍스트·슬래시·압축 형식 수용, 2월 30일·24시·60분 거절, 표시 변환, 현재 시각 형식), UNIT `tests/unit/observedAtField.test.tsx` 4건(당시 기준 — 타이핑→초안 반영, ‘지금’→현재 시각, 복원된 초안 표시·재렌더 유지, 무효값 처리). R1에서 무경고 복원 금지·경고 해제 2건이 더해져 5건이 됐다. `tests/unit/agentFlow.test.tsx`의 제출 시나리오에 `확인 시각` 입력 → `p_result.observedAt: '2026-12-13T09:05'` 단언을 추가했다. 전체 `npx vitest run --no-file-parallelism` **38파일 509건 통과**(A15·A16 병합 후 · INTEGRATION 238 · UNIT/MOCK 271). 서버 payload 형식은 기존과 같다(문자열/null, `resultPayloadFromDraft` 변경 없음).
+- **영향**: 같은 `/agent` 화면의 부분 결과 확인 시각(FailureReportCard)도 같은 컴포넌트를 써서 동작이 어긋나지 않는다. 기획 화면의 마감 시각(`PlanSubmitCard` `datetime-local`)은 이번 범위가 아니어서 그대로 두었다(후속 후보). 저장된 초안에 예전 형식 값이 있어도 입력란에 그대로 보이고, blur에서 정규화된다.
+- **번호**: D-074·D-075·D-076은 main에 머지된 A12·A15·A16이 사용해 D-079로 옮겼다(P70 A17 브랜치가 처음 적은 D-076과 번호가 겹쳐 main 병합 때 정정).
+- **확인하지 않은 것**: 실제 Android/iOS 기기 가상 키보드·터치 조작은 미검증(jsdom 컴포넌트 테스트와 CSS의 모바일 `min-height: 44px` 규칙으로만 확인). REAL-APP 아님.
+- **상태**: UNIT_PASS (실기기 미검증)
+
 ---
 
 ## 미결 — 사용자 결정이 필요한 항목
