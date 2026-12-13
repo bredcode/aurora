@@ -11,6 +11,7 @@
  */
 import type { TaskSummary } from '../../lib/auroraApi'
 import type { ResultDraft } from './draftStorage'
+import { payloadReviewEntries, reviewsMarkdown } from './taskPayload'
 
 export const AGENT_REPEAT_INSTRUCTIONS = `당신은 PERSONAL AI OS의 등록된 실행자입니다. 운영센터에서 허용된 개별 인증 수단으로 접속하세요. 관리자 계정/비밀키는 사용하지 않습니다.
 1. 내 업무 페이지에서 현재 지침과 활성 상태를 확인합니다.
@@ -81,6 +82,8 @@ export function buildTaskBriefMarkdown(task: TaskSummary): string {
     '',
     '## 허용 행동',
     bulletList(fields.allowedActions),
+    '',
+    reviewsMarkdown(payloadReviewEntries(task.payload)),
     '',
     '## 원본 payload',
     '```json',
