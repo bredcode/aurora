@@ -19,13 +19,30 @@ export function ReadScheduleCard({client}: {client: RpcClient}) {
   return <section className="card" aria-labelledby="read-schedule-title"><h2 id="read-schedule-title" className="card-title">읽기 전용 반복 일정</h2>
   <p className="help">시간 간격으로 업무만 생성합니다. 외부 AI 앱을 실행하지 않습니다. Cron 자동 실행 여부는 별도 운영 확인이 필요합니다.</p>
   <form className="form" onSubmit={e=>{e.preventDefault();void save()}}>
-    <label htmlFor="rs-title">업무 제목</label><input id="rs-title" className="input" required maxLength={160} value={title} onChange={e=>setTitle(e.target.value)}/>
-    <label htmlFor="rs-objective">읽기 전용 목표</label><textarea id="rs-objective" className="textarea" required maxLength={2000} value={objective} onChange={e=>setObjective(e.target.value)}/>
-    <label htmlFor="rs-interval">반복 간격 (분)</label><input id="rs-interval" className="input" type="number" min={60} max={43200} required value={interval} onChange={e=>setIntervalValue(e.target.value)}/>
-    <label htmlFor="rs-start">첫 실행 시각 (브라우저 현지)</label><input id="rs-start" className="input" type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/>
+    <div className="field">
+      <label className="label" htmlFor="rs-title">업무 제목</label>
+      <input id="rs-title" className="input" required maxLength={160} value={title} onChange={e=>setTitle(e.target.value)}/>
+    </div>
+    <div className="field">
+      <label className="label" htmlFor="rs-objective">읽기 전용 목표</label>
+      <textarea id="rs-objective" className="textarea" required maxLength={2000} value={objective} onChange={e=>setObjective(e.target.value)}/>
+    </div>
+    <div className="field">
+      <label className="label" htmlFor="rs-interval">반복 간격 (분)</label>
+      <input id="rs-interval" className="input" type="number" min={60} max={43200} required value={interval} onChange={e=>setIntervalValue(e.target.value)}/>
+    </div>
+    <div className="field">
+      <label className="label" htmlFor="rs-start">첫 실행 시각 (브라우저 현지)</label>
+      <input id="rs-start" className="input" type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/>
+    </div>
     <button type="submit" className="btn btn--primary" disabled={busy}>반복 일정 등록·활성화</button>
   </form>
-  <ul className="list">{items.map(x=><li key={x.scheduleId}>{x.title} · {x.enabled?'활성':'중지'} · 다음 {x.nextRunAt} · {x.intervalMinutes}분 <button type="button" className="btn" disabled={busy} onClick={()=>void save(x)}>{x.enabled?'중지':'재활성화'}</button></li>)}</ul>
+  <ul className="list">{items.map(x=>(
+    <li key={x.scheduleId} className="list-row">
+      <span>{x.title} · {x.enabled?'활성':'중지'} · 다음 {x.nextRunAt} · {x.intervalMinutes}분</span>
+      <button type="button" className="btn" disabled={busy} onClick={()=>void save(x)}>{x.enabled?'중지':'재활성화'}</button>
+    </li>
+  ))}</ul>
   <button type="button" className="btn" disabled={busy} onClick={()=>void tick()}>도래 일정 수동 점검</button>
   {note?<p role="status">{note}</p>:null}</section>
 }

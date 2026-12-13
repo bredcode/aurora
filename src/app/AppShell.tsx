@@ -44,7 +44,7 @@ const PHONE_QUERY = '(max-width: 900px)'
  * Desktop (> 900px) keeps a sidebar that can collapse to an icon rail; the
  * choice is remembered in this browser. A phone gets five bottom tabs — 홈,
  * 대화, 업무, 승인, 메뉴 — and the fifth opens the fullscreen menu that carries
- * the menu search, favourites, the 15 admin menus + 4 tools of §12.1 and the
+ * the menu search, favourites, the 15 admin menus plus tools of §12.1 and the
  * theme switch. `/settings` stays one tap away inside that menu.
  *
  * Two pieces of markup, not one pretending to be both: the phone menu is only

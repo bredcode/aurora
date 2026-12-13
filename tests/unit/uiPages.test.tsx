@@ -8,7 +8,7 @@
  * one status, and an approval says when it does not know the cost and offers a
  * refresh after a conflict.
  */
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,6 +32,7 @@ vi.mock('../../src/lib/env', async (importOriginal) => {
 vi.mock('../../src/lib/supabase', () => ({ getSupabaseClient: supabaseMock.getSupabaseClient }))
 
 import { HomePage } from '../../src/features/home/HomePage'
+import { MeetingRoomPage } from '../../src/features/meeting/MeetingRoomPage'
 import { ChatPage } from '../../src/features/chat/ChatPage'
 import { TasksPage } from '../../src/features/tasks/TasksPage'
 import { ApprovalsPage } from '../../src/features/approvals/ApprovalsPage'
@@ -54,7 +55,7 @@ function envelope<T>(data: T, overrides: Record<string, unknown> = {}) {
 
 type Handler = (args: Record<string, unknown>) => Record<string, unknown>
 
-function setup(handlers: Record<string, Handler>) {
+function setup(handlers: Record<string, Handler>, role = 'admin') {
   const client = {
     auth: {
       getSession: vi.fn().mockResolvedValue({ data: { session: makeSession() }, error: null }),
@@ -65,7 +66,7 @@ function setup(handlers: Record<string, Handler>) {
       if (fn === 'v1_whoami') {
         return {
           data: envelope({
-            entity: { id: 'entity-admin', role: 'admin', kind: 'human', name: '이명박', handle: 'admin', status: 'active' },
+            entity: { id: 'entity-admin', role, kind: 'human', name: '이명박', handle: 'admin', status: 'active' },
           }),
           error: null,
         }
@@ -169,6 +170,68 @@ const OPS = {
 beforeEach(() => {
   vi.clearAllMocks()
   window.localStorage.clear()
+})
+
+describe('meeting room', () => {
+  it('selects a seat on another page, shows its work, and refreshes on request', async () => {
+    const agents = Array.from({ length: 7 }, (_, i) => ({ id: String(i), name: `좌석 ${i}`, status: 'active' }))
+    const client = setup({
+      v1_list_agents: () => envelope({ agents }),
+      v1_list_bindings: () => envelope({ bindings: [{ agentId: '0', appName: '피클', lifecycle: 'active' }] }),
+      v1_list_tasks: ({ p_status }) => envelope(p_status === 'open' ? {
+        tasks: [{ id: 'new', title: '검토할 요약', kind: 'VERIFY', status: 'open', assignedTo: '0' }],
+        total: 1, nextOffset: null,
+      } : { tasks: [], total: 0, nextOffset: null }),
+    })
+    const user = userEvent.setup()
+    renderPage(<MeetingRoomPage />)
+    const panel = await screen.findByRole('region', { name: '선택한 에이전트' })
+    expect(within(panel).getByText('검토할 요약')).toBeVisible()
+    expect(within(panel).getByRole('img', { name: '피클' })).toHaveAttribute('src', '/app-icons/pickle.jpg')
+    const chair = screen.getByRole('button', { name: /좌석 0/ })
+    expect(within(chair).getByRole('img', { name: '피클' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '다음' }))
+    expect(within(panel).getByRole('heading', { name: '좌석 6' })).toBeVisible()
+    expect(within(panel).queryByRole('img')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(client.rpc.mock.calls.filter(([fn]) => fn === 'v1_list_agents')).toHaveLength(2))
+  })
+
+  it('does not request room data for a viewer', async () => {
+    const client = setup({}, 'viewer')
+    renderPage(<MeetingRoomPage />)
+    expect(await screen.findByText('viewer')).toBeVisible()
+    expect(client.rpc.mock.calls.map(([fn]) => fn)).not.toContain('v1_list_tasks')
+    expect(client.rpc.mock.calls.map(([fn]) => fn)).not.toContain('v1_list_agents')
+    expect(client.rpc.mock.calls.map(([fn]) => fn)).not.toContain('v1_list_bindings')
+  })
+
+  it('refreshes automatically only when enabled and visible', async () => {
+    const client = setup({
+      v1_list_agents: () => envelope({ agents: [] }),
+      v1_list_tasks: () => envelope({ tasks: [], total: 0, nextOffset: null }),
+    })
+    const user = userEvent.setup()
+    renderPage(<MeetingRoomPage />)
+    await screen.findByText('회의실에 표시할 등록 에이전트가 없습니다.')
+    const reads = () => client.rpc.mock.calls.filter(([fn]) => fn === 'v1_list_agents').length
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const visibility = vi.spyOn(document, 'visibilityState', 'get')
+    try {
+      await act(async () => { vi.advanceTimersByTime(60_000) })
+      expect(reads()).toBe(1)
+      visibility.mockReturnValue('hidden')
+      await user.click(screen.getByRole('checkbox', { name: '1분마다 갱신' }))
+      await act(async () => { vi.advanceTimersByTime(60_000) })
+      expect(reads()).toBe(1)
+      visibility.mockReturnValue('visible')
+      await act(async () => { vi.advanceTimersByTime(60_000) })
+      expect(reads()).toBe(2)
+    } finally {
+      visibility.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('UI-Pages /home priority', () => {
@@ -386,6 +449,7 @@ describe('UI-Pages /chat', () => {
   })
 
   it('switches one pane at a time for a phone and comes back to the list', async () => {
+    phoneViewport()
     setup(chatHandlers())
     const user = userEvent.setup()
     const { container } = renderPage(<ChatPage />)
@@ -402,6 +466,27 @@ describe('UI-Pages /chat', () => {
 
     await user.click(screen.getByRole('button', { name: '스레드 목록으로' }))
     expect(container.querySelector('.chat-layout')?.getAttribute('data-mobile-view')).toBe('list')
+  })
+
+  it('keeps a different linked task title and lets a phone reader fold a draft without losing it', async () => {
+    phoneViewport()
+    setup(chatHandlers())
+    const user = userEvent.setup()
+    renderPage(<ChatPage />)
+    await user.click(await screen.findByRole('button', { name: /A 대화/ }))
+    const detail = screen.getByRole('region', { name: 'A 대화' })
+    expect(within(detail).getByText('연결 업무 · A 업무')).toBeVisible()
+    const toggle = within(detail).getByText('답장 · 새 업무 요청', { selector: 'summary' })
+    const input = within(detail).getByLabelText(/답장/)
+    expect(input).not.toBeVisible()
+    await user.click(toggle)
+    await user.type(input, '작성 중')
+    await user.click(toggle)
+    expect(input).not.toBeVisible()
+    expect(within(toggle).getByText('초안 있음')).toBeVisible()
+    await user.click(toggle)
+    expect(input).toBeVisible()
+    expect(input).toHaveValue('작성 중')
   })
 
   it('offers a reply and a new-request mode without faking progress', async () => {

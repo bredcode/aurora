@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { auroraApi, type MessageKind, type ThreadMessage } from '../../lib/auroraApi'
+import { auroraApi, type MessageKind, type ThreadListItem, type ThreadMessage } from '../../lib/auroraApi'
 import { newRequestId, requestIdFor, stablePayload, type PendingRequest } from '../../lib/requestId'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { useMediaQuery } from '../../lib/useMediaQuery'
@@ -32,14 +32,35 @@ const EMPTY_REPLY: ReplyDraft = { text: '', kind: 'message', revisionOf: '' }
 
 type ComposerMode = 'reply' | 'request'
 
+function linkedTaskTitle(thread: ThreadListItem) {
+  const title = thread.rootTask?.title
+  return title && thread.title !== title && thread.title !== `업무 대화: ${title}` ? title : null
+}
+
+function ComposerPanel({ phone, hasDraft, children }: { phone: boolean; hasDraft: boolean; children: ReactNode }) {
+  const form = <div className="composer">{children}</div>
+  if (!phone) return form
+  return (
+    <details
+      className="composer-bar mobile-disclosure"
+      onToggle={({ currentTarget }) => {
+        // Opening a docked bar puts it back after the entire message list.
+        if (currentTarget.open) currentTarget.scrollIntoView?.({ block: 'start' })
+      }}
+    >
+      <summary>답장 · 새 업무 요청{hasDraft && <small>초안 있음</small>}</summary>
+      {form}
+    </details>
+  )
+}
+
 /**
  * `/chat` — one asynchronous conversation for the whole operation (§12.1).
  *
  * Desktop keeps the list and the thread side by side; `<= 900px` shows one pane
  * at a time (list, then thread, with 목록으로 back) because two 160px columns on a
- * phone are worse than a real screen change. The composer is sticky above the
- * bottom tabs and the home indicator, so a keyboard opening over the page does
- * not cover it.
+ * phone are worse than a real screen change. The closed composer stays above
+ * the bottom tabs. Its open form scrolls with the conversation.
  *
  * A new request goes through `v1_submit_user_input` (thread → message → PLAN
  * task). Replies use `v1_send_message`. The composer starts in 답장 for an
@@ -80,6 +101,7 @@ export function ChatPage() {
     return list.find((thread) => thread.id === selected) ?? list[0] ?? null
   }, [threads.data, selected])
 
+  const otherTaskTitle = activeThread && linkedTaskTitle(activeThread)
   const draftKey = activeThread?.id ?? 'new'
   const reply = drafts[draftKey] ?? EMPTY_REPLY
   const setReply = (next: ReplyDraft) => setDrafts((current) => ({ ...current, [draftKey]: next }))
@@ -322,12 +344,14 @@ export function ChatPage() {
                     aria-pressed={activeThread?.id === thread.id}
                   >
                     <span className="thread-title">{thread.title}</span>
-                    <span className="thread-meta">
-                      메시지 {thread.messageCount} · 열린 업무 {thread.openTasks} · {formatTime(thread.lastMessageAt)}
+                    <span className="thread-meta thread-facts">
+                      <span>메시지 {thread.messageCount}</span>
+                      <span>열린 업무 {thread.openTasks}</span>
+                      <time dateTime={thread.lastMessageAt ?? undefined}>{formatTime(thread.lastMessageAt)}</time>
                     </span>
                     <span className="thread-meta">
                       {thread.rootTask
-                        ? `업무 ${taskStatusLabel(thread.rootTask.status)} · ${thread.rootTask.title}`
+                        ? [`업무 ${taskStatusLabel(thread.rootTask.status)}`, linkedTaskTitle(thread)].filter(Boolean).join(' · ')
                         : '연결된 업무 없음'}
                     </span>
                     {thread.lastMessage ? <span className="thread-preview">{thread.lastMessage}</span> : null}
@@ -347,26 +371,29 @@ export function ChatPage() {
           </section>
 
           <section className="card chat-pane chat-pane--detail" aria-labelledby="thread-view-title">
-            <div className="card-head">
-              <div className="person-row">
-                <button
-                  type="button"
-                  className="btn btn--ghost chat-back"
-                  onClick={() => setMobileView('list')}
-                  aria-label="스레드 목록으로"
-                >
-                  ← 목록으로
-                </button>
-                <h2 id="thread-view-title" className="card-title">
-                  {activeThread ? activeThread.title : '대화를 선택하세요'}
-                </h2>
-              </div>
-              {activeThread?.rootTask ? (
-                <Badge tone="badge--wait">
-                  {taskStatusLabel(activeThread.rootTask.status)} · {activeThread.rootTask.title}
-                </Badge>
-              ) : null}
-            </div>
+            <header className="thread-head">
+              {(phone || activeThread?.rootTask) && (
+                <div className="thread-tools">
+                  {phone && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost chat-back"
+                      onClick={() => setMobileView('list')}
+                      aria-label="스레드 목록으로"
+                    >
+                      ← 목록으로
+                    </button>
+                  )}
+                  {activeThread?.rootTask && (
+                    <Badge tone="badge--wait">업무 {taskStatusLabel(activeThread.rootTask.status)}</Badge>
+                  )}
+                </div>
+              )}
+              <h2 id="thread-view-title" className="card-title">
+                {activeThread ? activeThread.title : '대화를 선택하세요'}
+              </h2>
+              {otherTaskTitle && <p className="card-meta">연결 업무 · {otherTaskTitle}</p>}
+            </header>
 
             {!activeThread ? (
               <Empty>목록에서 스레드를 고르면 메시지가 표시됩니다.</Empty>
@@ -386,7 +413,7 @@ export function ChatPage() {
                     <div className="timeline-head">
                       <strong>{messageKindLabel(item.kind)}</strong>
                       <span className="muted">
-                        {item.authorName ?? '알 수 없음'} · {formatTime(item.createdAt)}
+                        {item.authorName ?? '알 수 없음'} · <time dateTime={item.createdAt}>{formatTime(item.createdAt)}</time>
                       </span>
                     </div>
                     <p className="timeline-text">{item.text}</p>
@@ -414,7 +441,7 @@ export function ChatPage() {
             ) : null}
 
             {activeThread && operator.isAdmin ? (
-              <div className="composer composer-bar">
+              <ComposerPanel key={activeThread.id} phone={phone} hasDraft={Boolean(reply.text)}>
                 <div className="composer-mode" role="group" aria-label="보내기 방식">
                   <button
                     type="button"
@@ -524,7 +551,7 @@ export function ChatPage() {
                   </button>
                 </div>
                 <p className="subtle-note">작성 중인 내용은 이 대화에만 남습니다. 다른 스레드로 옮겨 가지 않습니다.</p>
-              </div>
+              </ComposerPanel>
             ) : null}
 
             {activeThread?.rootTask && !['done', 'cancelled', 'failed'].includes(activeThread.rootTask.status) ? (

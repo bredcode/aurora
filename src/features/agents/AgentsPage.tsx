@@ -111,6 +111,7 @@ export function AgentsPage() {
       <PageHeader
         eyebrow="연결 · AI 인력"
         title="AI 인력"
+        actions={<Link to="/meeting-room" className="btn">회의실 열기</Link>}
         lead="인격과 능력, 주·부업무, 연결 바인딩, 최근 업무와 성과 평가를 한 화면에서 봅니다. 능력 선언은 실제 실행 증거와 구분해 표시합니다."
       />
       <AdminGate operator={operator}>
@@ -329,17 +330,17 @@ export function AgentsPage() {
                   <AgentPasswordForm client={operator.client} agent={agentDetail.agent} />
                 ) : null}
 
-                <div className="btn-row">
+                <nav className="related-links" aria-label="관련 화면">
                   <Link className="btn" to="/chat">
                     스레드에서 대화
                   </Link>
-                  <Link className="btn btn--ghost" to="/apps">
+                  <Link className="btn" to="/apps">
                     바인딩·가용성
                   </Link>
-                  <Link className="btn btn--ghost" to="/learning">
+                  <Link className="btn" to="/learning">
                     학습·평가
                   </Link>
-                </div>
+                </nav>
               </>
             ) : null}
           </DetailSheet>

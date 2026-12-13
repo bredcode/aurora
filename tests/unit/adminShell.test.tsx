@@ -208,7 +208,7 @@ describe('admin shell — phone tabs and fullscreen menu', () => {
     expect(within(nav).getByRole('link', { name: '홈' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('opens the fullscreen menu with search, favourites, all 19 screens and the theme switch', async () => {
+  it('opens the fullscreen menu with search, favourites, all screens and the theme switch', async () => {
     const user = userEvent.setup()
     renderShell()
 

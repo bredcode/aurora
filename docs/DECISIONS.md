@@ -690,18 +690,31 @@
 
 ---
 
-## D-080 로그아웃은 상단 헤더와 `/settings` 카드의 같은 버튼으로 하고, 실패를 숨기지 않는다
+## D-080 회의실은 기존 조회 RPC에서 확인한 업무를 좌석별로 표시한다
 
-- **결정**: 공용 컴포넌트 `src/components/LogoutButton.tsx` 가 ① `useOperator().signOut()` 을 **한 번** 호출하고 ② `/login` 으로 이동한다. 상단 헤더(`AppShell` 의 `topbar-right`, 데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드가 같은 컴포넌트를 쓴다. 진행 중에는 ref 가드로 중복 호출을 막고 버튼을 비활성(`aria-busy`)으로 둔다. `useOperator` 의 `signOut` 은 `client.auth.signOut()` 이 돌려준 `error` 를 더 이상 삼키지 않고 던진다(공개 시그니처 `() => Promise<void>` 는 그대로) — 버튼이 실패를 `role="alert"` 문구로 보여 주고 세션은 그대로 둔다.
-- **이유**: 2026-12-13 일감 4d003607 — 지금은 `/login` 화면으로 직접 이동해야만 로그아웃할 수 있었고, 로그아웃 실패가 화면에 드러나지 않았다.
-- **영향**: `OperatorState.signOut` 을 직접 부르는 기존 호출부는 없다(`LoginPage`·`AgentPage` 는 `client.auth.signOut` 을 직접 쓴다) → 두 화면 동작 변화 없음. `/settings` 의 '로그인 화면' 링크는 유지한다(세션을 유지한 채 화면만 이동하는 링크라 역할이 다르다). 헤더 버튼은 좁은 폭(≤900px)에서 글자를 숨기고 아이콘만 보이며, 접근성 이름은 버튼의 `aria-label` 이 갖는다.
-- **테스트로 확인한 것**: UNIT `tests/unit/logout.test.tsx` 5건 — ① 헤더 버튼이 `signOut` 1회 후 `/login` 이동 ② 좁은 화면에서도 접근성 이름 유지 ③ 실패 시 안내 문구·세션 유지·미이동 ④ 진행 중 비활성·중복 클릭 1회 ⑤ `/settings` 카드 버튼 + 기존 '로그인 화면' 링크 유지. `tests/unit/adminShell.test.tsx` 2건 추가(데스크톱·휴대폰 헤더 버튼 → `signOut` 1회 + `/login`). 셸 테스트는 `useOperator` 를 모킹해 '셸은 RPC 를 부르지 않는다' 성질을 유지한다. 전체 `npx vitest run --no-file-parallelism` **40파일 521건 통과**. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
-- **R1 리뷰 반영(PR #51, 큐 P2 2건)**: ① **로그아웃 성공 시 로컬 초안 정리** — 결과 초안은 `localStorage`의 `aurora:draft:{userId}:{taskId}`에 계정별로 남고, 기존 LoginPage·AgentPage는 로그아웃 뒤 `clearDraftsForUser`를 불렀지만 새 공용 버튼은 부르지 않아 공유 브라우저에 미제출 초안이 남을 수 있었다. 이제 `signOut()` 전에 계정 id를 확보해 두었다가 **성공한 뒤** `clearDraftsForUser(userId)`를 부르고, 실패하면 세션과 초안을 그대로 둔다. ② **교차 버튼 중복 호출** — `/settings`에는 헤더 버튼과 카드 버튼이 함께 렌더되는데 중복 방지 ref가 인스턴스별이라 한쪽 처리 중 다른 쪽이 별도 `signOut`을 시작할 수 있었다. 실행 중 표시를 모듈 수준(`signingOut`)으로 옮겨 화면 전체에서 한 번만 실행한다. 회귀 테스트 3건 추가(`tests/unit/logout.test.tsx`) — 성공 시 그 계정 초안만 삭제·다른 계정 초안 유지, 실패 시 초안 유지, 두 버튼을 연속 클릭해도 `signOut` 1회. (`470a0c0`)
-- **확인하지 않은 것**: 실제 Android/iOS 기기의 헤더 폭·safe-area·가상 키보드 렌더는 미검증(jsdom + CSS 규칙으로만 확인). REAL-APP 아님.
-- **번호**: D-079 다음.
-- **상태**: UNIT_PASS (실기기 미검증)
+- **이유** — 관리자에게 각 에이전트가 가져간 업무, 배정을 받고 기다리는 업무, 최근 활동의 근거를 한 화면에서 제공한다.
+- **계약** — `/meeting-room`은 관리자 화면이다. A11·A14의 `public.v1_list_agents(100)`에서 인력과 최근 활동 기록을 읽고, A15의 `public.v1_list_tasks`에서 `claimed`와 `open`을 상태별로 100건씩 읽는다. 비공개 스키마의 테이블이나 A16 계정 관리 기능을 직접 호출하는 경로는 추가하지 않는다.
+- **판정** — 선점 상태는 `claimedBy`, 준비 상태의 배정은 `assignedTo`로 에이전트 ID에 연결한다. 조회 시각(기기 시계)에 이미 만료됐거나 만료 시각을 모르는 임대는 따로 표시한다. 시간은 KST다. 같은 업무가 두 번 관측되면 최신 `updatedAt`을 사용한다. 업무 조회는 여러 RPC이므로 호출 사이에 상태가 바뀔 수 있다.
+- **영향** — 운영 DB 변경 없이 기존 관리자 권한으로 조회한다. 최초 진입과 새로고침 때 읽으며, 사용자가 ‘1분마다 갱신’을 켜면 보이는 탭에서만 재조회한다. 연결이 실패하면 서버 오류와 재시도 동작을 제공한다.
+- **검증** — UNIT/MOCK에서 동명이인·임대 만료·미확인·중복·페이지네이션·오류·권한·좌석 전환·자동 갱신을 검증한다. 브라우저 스모크에는 회의실 딥링크·새로고침·휴대폰 메뉴를 추가했다.
+- **승인 상태** — 2026-12-13 사용자 요청으로 구현. 운영 반영은 PR 검토 후 승인 대상이다.
 
 ---
+
+### D-080 후속 — 좌석에 등록 앱 아이콘을 표시한다
+
+사용자 요청에 따라 좌석과 선택 상세에 같은 앱 아이콘을 표시한다. 관리자용 `public.v1_list_bindings`의 `agentId`와 `appName`으로 인력에 연결한다. 서버 순서에서 인식한 첫 앱을 대표로 쓰고, 상세에는 인식한 앱 이름을 중복 없이 표시한다. 사용자가 비활성화한 바인딩과 종료·비활성 생애주기는 제외한다. 등록이 없거나 조회할 수 없으면 이름 아바타로 업무 현황을 계속 표시한다.
+
+스토어 등록 아이콘은 `public/app-icons/`에 100×100 JPEG로 보관한다. [피클](https://apps.apple.com/kr/app/id6795790129) · [키링](https://apps.apple.com/kr/app/id6829167734) · [부이](https://apps.apple.com/kr/app/id6800661620) · [뮤즈](https://apps.apple.com/kr/app/id6760173601) · [큐](https://apps.apple.com/kr/app/id6808613358)
+
+검증은 바인딩 목록 RPC를 읽는 PGlite INTEGRATION과 좌석·상세 이미지를 확인하는 UNIT/MOCK으로 수행한다. 운영 반영은 사용자 PR 검토 대상이다.
+
+## D-081 대화 읽기와 폼 조작을 좁은 화면에서도 구분한다
+
+- **이유** — 긴 제목 옆의 ‘목록으로’가 320px에서 세 줄로 갈라지고, 휴대폰의 답장 폼이 메시지를 가렸다. 인력 상세와 설정에서는 비밀번호 확인 입력란과 저장 버튼이 맞닿았다.
+- **결정** — 공통 화면의 한글은 어절 단위로 줄을 바꾸고 한 줄보다 긴 URL·식별자는 영역 안에서 나눈다. 대화의 목록 복귀와 업무 상태는 제목 위에 둔다. 연결 업무 제목이 대화 제목과 다르면 전문을 별도로 표시한다. 휴대폰의 답장 폼은 접어서 읽고 펼쳐서 쓰며, 초안은 스레드에 귀속된다.
+- **영향** — 폼의 필드 사이에는 16px, 공통 버튼 그룹에는 12px를 둔다. 두 테마에서 주 동작은 단색 버튼으로 표시한다. 인력 상세의 비밀번호 폼과 관련 화면 이동은 별도 영역으로 두며, 승인·일정·계획 작성도 공통 간격을 사용한다. 데이터 조회·변경 계약은 기존과 같다.
+- **검증 및 승인** — 브라우저 스모크에서 모의 관리자 계정으로 대화의 실제 텍스트 줄 수, 긴 URL의 너비, 입력란·버튼 간 거리와 터치 높이를 측정한다. 초안 접기·복원은 UNIT/MOCK으로 검사한다. 사용자 요청으로 구현했으며 운영 반영은 PR 검토 후 결정한다.
 
 ## D-082 머스크·뮤즈 코딩 로드밸런싱과 자기 PR 리뷰 금지(교차검증)
 
@@ -712,6 +725,19 @@
 - **검증**: `INTEGRATION` — `tests/integration/migrations.test.ts` `A21 coding pool and cross review` 12건: ① 코딩 풀 일감이 msk·muse에게 `true`, 부이 역량 보유자에게 `false`, 관리자 `true` ② msk가 쓴 코드의 리뷰: msk `false`, 다른 코더 `true` ③ 뮤즈가 쓴 코드의 리뷰: 뮤즈 `false`, msk `true` ④ 자동 해제로 `depends_on`이 비워진 뒤 부모 코딩 일감으로 판정 ⑤ `payload.fixTaskId` 판정 ⑥ 같은 PR의 가장 최근 코딩 일감 판정 ⑦ 코딩 링크 없는 리뷰는 모두 수령 가능 ⑧ 리뷰 역량 VERIFY는 대상 실행자를 거절 ⑨ 리뷰 역량 없는 일반 VERIFY는 예전처럼 수령 가능 ⑩ `v1_claim_task`가 작성자에게 `FORBIDDEN`(`TASK_NOT_ELIGIBLE`)이고 일감은 `open` 유지, 다른 코더는 수령 성공 ⑪ `v1_claim_next_task`가 작성자에게는 건너뛰고 다른 코더에게 준다 ⑫ 코딩 일감이 pick-next로 뮤즈에게 간다. 전체 `npx vitest run --no-file-parallelism` **39파일 534건 통과**(INTEGRATION 258 · UNIT/MOCK 276). `npm run lint` 0오류(기존 경고 2) · `npm run typecheck` · `npm run build` · `npm run scan:dist`(7파일 비밀값 없음) 통과.
 - **확인하지 않은 것**: ① 이 커밋 시점의 CI 실행 기록(PR의 Actions가 원본) ② 뮤즈 계정이 GitHub `bredcode/aurora`에 실제 푸시·PR 생성할 수 있는지는 각 에이전트 환경의 `gh`/git 인증에 달려 있어 이 저장소에서 확인하지 못했다 ③ 실제 운영 에이전트의 수령 왕복(REAL-APP)은 미검증.
 - **상태**: INTEGRATION_PASS · UNIT_PASS
+
+## D-084 로그아웃은 상단 헤더와 `/settings` 카드의 같은 버튼으로 하고, 실패를 숨기지 않는다
+
+- **결정**: 공용 컴포넌트 `src/components/LogoutButton.tsx` 가 ① `useOperator().signOut()` 을 **한 번** 호출하고 ② `/login` 으로 이동한다. 상단 헤더(`AppShell` 의 `topbar-right`, 데스크톱·모바일 공통)와 `/settings` '계정·인증' 카드가 같은 컴포넌트를 쓴다. 진행 중에는 ref 가드로 중복 호출을 막고 버튼을 비활성(`aria-busy`)으로 둔다. `useOperator` 의 `signOut` 은 `client.auth.signOut()` 이 돌려준 `error` 를 더 이상 삼키지 않고 던진다(공개 시그니처 `() => Promise<void>` 는 그대로) — 버튼이 실패를 `role="alert"` 문구로 보여 주고 세션은 그대로 둔다.
+- **이유**: 2026-12-13 일감 4d003607 — 지금은 `/login` 화면으로 직접 이동해야만 로그아웃할 수 있었고, 로그아웃 실패가 화면에 드러나지 않았다.
+- **영향**: `OperatorState.signOut` 을 직접 부르는 기존 호출부는 없다(`LoginPage`·`AgentPage` 는 `client.auth.signOut` 을 직접 쓴다) → 두 화면 동작 변화 없음. `/settings` 의 '로그인 화면' 링크는 유지한다(세션을 유지한 채 화면만 이동하는 링크라 역할이 다르다). 헤더 버튼은 좁은 폭(≤900px)에서 글자를 숨기고 아이콘만 보이며, 접근성 이름은 버튼의 `aria-label` 이 갖는다.
+- **테스트로 확인한 것**: UNIT `tests/unit/logout.test.tsx` 5건 — ① 헤더 버튼이 `signOut` 1회 후 `/login` 이동 ② 좁은 화면에서도 접근성 이름 유지 ③ 실패 시 안내 문구·세션 유지·미이동 ④ 진행 중 비활성·중복 클릭 1회 ⑤ `/settings` 카드 버튼 + 기존 '로그인 화면' 링크 유지. `tests/unit/adminShell.test.tsx` 2건 추가(데스크톱·휴대폰 헤더 버튼 → `signOut` 1회 + `/login`). 셸 테스트는 `useOperator` 를 모킹해 '셸은 RPC 를 부르지 않는다' 성질을 유지한다. 전체 `npx vitest run --no-file-parallelism` **40파일 521건 통과**. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
+- **R1 리뷰 반영(PR #51, 큐 P2 2건)**: ① **로그아웃 성공 시 로컬 초안 정리** — 결과 초안은 `localStorage`의 `aurora:draft:{userId}:{taskId}`에 계정별로 남고, 기존 LoginPage·AgentPage는 로그아웃 뒤 `clearDraftsForUser`를 불렀지만 새 공용 버튼은 부르지 않아 공유 브라우저에 미제출 초안이 남을 수 있었다. 이제 `signOut()` 전에 계정 id를 확보해 두었다가 **성공한 뒤** `clearDraftsForUser(userId)`를 부르고, 실패하면 세션과 초안을 그대로 둔다. ② **교차 버튼 중복 호출** — `/settings`에는 헤더 버튼과 카드 버튼이 함께 렌더되는데 중복 방지 ref가 인스턴스별이라 한쪽 처리 중 다른 쪽이 별도 `signOut`을 시작할 수 있었다. 실행 중 표시를 모듈 수준(`signingOut`)으로 옮겨 화면 전체에서 한 번만 실행한다. 회귀 테스트 3건 추가(`tests/unit/logout.test.tsx`) — 성공 시 그 계정 초안만 삭제·다른 계정 초안 유지, 실패 시 초안 유지, 두 버튼을 연속 클릭해도 `signOut` 1회. (`470a0c0`)
+- **확인하지 않은 것**: 실제 Android/iOS 기기의 헤더 폭·safe-area·가상 키보드 렌더는 미검증(jsdom + CSS 규칙으로만 확인). REAL-APP 아님.
+- **번호**: D-080~D-082는 main에 머지된 A20(회의실)·회의실 앱 아이콘·A21이 사용해, 이 A20(로그아웃) 결정은 **D-084**로 옮긴다(PR #54의 A22가 D-083).
+- **상태**: UNIT_PASS (실기기 미검증)
+
+---
 
 ## 미결 — 사용자 결정이 필요한 항목
 

@@ -71,10 +71,11 @@ export function AgentPasswordForm({
   }
 
   return (
-    <section aria-labelledby="agent-password-title">
-      <h3 id="agent-password-title" className="card-title">
-        계정 비밀번호 <Badge tone="badge--muted">관리자</Badge>
-      </h3>
+    <section className="account-password-panel" aria-labelledby="agent-password-title">
+      <div className="card-head">
+        <h3 id="agent-password-title" className="card-title">계정 비밀번호</h3>
+        <Badge tone="badge--muted">관리자</Badge>
+      </div>
       <p className="card-meta">
         {agent.name}
         {agent.handle ? ` (@${agent.handle})` : ''} 계정의 새 비밀번호를 지정합니다. 에이전트 주소는 내부용이라 재설정
