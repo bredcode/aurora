@@ -27,10 +27,13 @@
 | A11 최근 접속 | 이 PR | `/agents` 최근 접속 시간 — 서버가 **실행자 본인의** 실제 하트비트·바인딩 접촉·감사 이벤트 중 최신 기록을 골라 `lastSeenAt`/`lastSeenSource`로 내려 주고(관리자가 대신 남긴 기록·선점 초기값 제외), 화면은 기록이 없으면 '최근 접속 없음', 권한이 없으면 '기록 권한 없음' (D-067·D-068) | UNIT 1건·INTEGRATION 6건 · 호스팅 DB 미적용(운영 화면 미검증) |
 | A13 기본 임대 60분 | #41 | `app_private.lease_interval_minutes` 기본값 20→60분(정책 `limit.lease_interval_minutes`·엔티티 `meta.limits` 우선순위는 그대로). 간격이 임대 최대보다 크면 `least`로 잘라 최초 선점의 `leaseExpiresAt`이 `leaseMaxAt`을 넘지 않게 함(큐 풀 지적 회귀 포함). 임대 최대(`limit.lease_max_minutes`)는 바꾸지 않음 — 선언 120분·기존 clamp로 실효 상한 100분 (D-070·D-073) | INTEGRATION 4건(상한 클램프 회귀 1건: 수정 전 실패·수정 후 통과) · 호스팅 DB 미적용 |
 | A14 최근 접속 하트비트 귀속 | 이 PR | `app_private.agent_last_seen`의 하트비트 근거를 행(tasks)이 아니라 **actor=실행자인 `task.heartbeat` 이벤트**만으로 좁혀, 관리자가 대신 연장한 하트비트가 실행자 접속으로 보이지 않게 함 (D-071) | INTEGRATION 1건 추가(A11 7건) · 호스팅 DB 미적용 |
+| A17 확인 시각 입력 | 이 PR | `/agent` 확인 시각을 `datetime-local` 대신 텍스트 입력 + ‘지금’ 버튼으로 받고 `YYYY-MM-DDTHH:MM`으로 정규화 — 서버 `observedAt` 계약·RPC는 그대로 (D-079) | UNIT 9건 신규(전체 38파일 509건) · 실기기 미검증 |
 | A15 agent 읽기 전용 조회 | 이 PR | `agent` 역할이 보고서 목록·원본(`v1_list_reports`·`v1_get_report`), 통합 채팅 스레드 목록(`v1_list_threads`), 전체 일감 현황(`v1_list_tasks`)을 읽는다. `restrictedToAdmin: true` 표식이 있는 보고서·일감은 agent 응답에서 제외(원본은 NOT_FOUND)하고, **R1: 중첩 경로**(수정본·답변·연결 일감·선행 일감·스레드 요약·메시지 본문·agent 업무 피드)도 같은 기준으로 거름. **R2: 임대 문맥**(`v1_get_task_context`)의 restricted 선행 결과도 제외. 설정·승인·취소·바인딩·운영·백업·비상정지는 계속 관리자 전용. `/tasks`·`/reports`·`/chat` 화면만 agent 에게 열고 쓰기 조작은 감춤, 관계 없는 스레드는 FORBIDDEN 대신 읽기 전용 안내 (D-075) | INTEGRATION 11건 · UNIT 5건 · 호스팅 DB 미적용 |
 | A16 비밀번호 관리 | 이 PR | `/settings`의 '내 비밀번호 변경'(admin·agent·viewer 본인) + `/agents` 상세의 관리자 전용 에이전트 비밀번호 지정. 관리자 변경은 Edge Function `admin-update-password`(JWT 검증→service_role RPC 판정→`auth.admin.updateUserById`)로만 하고, 두 공개 RPC는 service_role 전용이며 감사 이벤트 `entity.password_change`를 남긴다 (D-076). 감사 기록이 실패하면 200 응답에 `audit:'failed'`·경고를 남겨 조용히 삼키지 않는다(R1) | UNIT/MOCK 33건·INTEGRATION 9건 · 호스팅 DB·Edge Function 미배포 · 실제 계정 비밀번호 변경·재로그인(REAL-APP) 미검증 |
 
-현재 합계: **INTEGRATION 238건 · UNIT/MOCK 262건 · 합계 500건 · REAL-APP 0건.** (A16 반영, 36파일)
+현재 합계: **INTEGRATION 238건 · UNIT/MOCK 271건 · 합계 509건 · REAL-APP 0건.** (A17, 38파일)
+A17(D-079) 측정: `npx vitest run --no-file-parallelism` **38파일 509건 통과**(A15·A16 병합 후, `observedAt.test.ts` 4건·`observedAtField.test.tsx` 5건 — R1 경고 동작 포함). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기 가상 키보드·터치 조작.
+
 UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
 UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
 UI-Verify(D-065) 측정: 단위 테스트는 늘지 않았고(414건 그대로), 브라우저 스모크가 실제 Chromium에서 **4개 라우트 × 9개 해상도 + 테마 4가지 경우 × 4개 라우트 + 휴대폰 메뉴**를 확인합니다. 로컬(Node 24.24.0, Chrome for Testing 159 headless shell) 실행 **약 20초**, 통과.
@@ -206,6 +209,9 @@ P6 회의실(D-080, D15·D26·D29/T23). `src/features/meeting/`에서 A11·A14 �
 - A12 리뷰 반영(D-072, PR #40 Codex P1 2건): ① 임대 회수·실패 재시도 경로가 `assigned_to=claimed_by`를 null로 되돌려 총괄 고정 배정이 사라지던 문제를 트리거 `tasks_keep_plan_owner`로 보존 ② `submit_user_input_impl`의 `search_path`를 `public`→`''`로 고정(AGENTS.md §4). 수정 전 두 시나리오 테스트가 `assigned_to = null`로 실패하고 수정 후 통과함을 확인. 전체 `npx vitest run --no-file-parallelism` **32파일 434건 통과**(A12 6건), lint 오류 0·typecheck·build·scan:dist 통과. 여전히 호스팅 DB 미적용.
 
 
+### A17 후속 구현
+
+- A17(이 PR): `/agent` 확인 시각 입력. `input type="datetime-local"`에 키보드·자동화 입력이 들어가지 않는 것을 실제 브라우저에서 재현(2026-12-13 13:40 KST)하고, 공용 `ObservedAtField`(텍스트 입력 + ‘지금’ 버튼)와 `normalizeObservedAt`으로 바꿨다. 서버 `observedAt` 형식·`v1_submit_task_result` 계약은 그대로다. `npx vitest run --no-file-parallelism` **38파일 509건 통과**(A15·A16 병합 후 · INTEGRATION 238 + UNIT/MOCK 271), lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **실기기·REAL-APP 미검증**. 기획 화면 마감(`PlanSubmitCard`의 `datetime-local`)은 범위 밖으로 남겨 두었다.
 ### A16 후속 구현
 
 - A16(이 PR): 관리자 화면의 비밀번호 관리(결정 D-076). ① `/settings`의 '내 비밀번호 변경' 카드는 `AdminGate` 밖에 있어 admin·agent·viewer 모두 **자기** 비밀번호를 `supabase.auth.updateUser({ password })`로 바꾼다. ② `/agents` 상세의 관리자 전용 '계정 비밀번호' 폼은 Edge Function `admin-update-password`(`supabase/functions/admin-update-password`)를 호출하고, 함수가 호출자 JWT를 GoTrue로 검증한 뒤 service_role로 `public.v1_admin_authorize_password_target`·`public.v1_record_entity_password_change`(새 마이그레이션 `20261213070000_a16_admin_password_provisioning.sql`)를 호출한다. 판정은 ① 호출자 `role='admin'` ② 대상 `kind='agent'` ③ 대상 `auth_user_id` 연결 여부이며, 그 외는 `FORBIDDEN`/`TARGET_*`로 거절한다. 두 RPC는 public/anon/authenticated에서 execute를 회수하고 service_role에만 준다 — 브라우저·agent 세션의 직접 호출은 실행 권한이 없거나 403이다. 감사 이벤트 `entity.password_change`에는 `{outcome, via, actorRole, targetKind}`만 넣고 비밀번호·이메일은 넣지 않는다(D-075).
