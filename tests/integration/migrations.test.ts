@@ -8060,13 +8060,15 @@ describe('A23 claim re-entry restriction guard', () => {
     return rows[0]
   }
 
-  it('rejects an agent re-entry once the lease becomes restricted and leaves the lease untouched', async () => {
+  it('rejects an agent re-entry through v1_claim_task once the lease becomes restricted and leaves the lease untouched', async () => {
     const { taskId } = await claimedTaskWithToken('재접속 제한 일감')
     const before = await leaseOf(taskId)
 
     // A19 선행 검사와 잠금 사이에 관리자가 표식을 붙인 경쟁의 종료 상태.
     await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
 
+    // 이 경로는 v1_claim_task 의 A19 선행 검사에서 거절된다(구현의 잠금 후 재검사보다 앞).
+    // 잠금 후 재검사 자체는 아래 claim_task_impl 직접 호출 테스트가 고정한다.
     const again = await claimTask(taskId, 'agent')
     expect(again.ok).toBe(false)
     expect(again.code).toBe('NOT_FOUND')
@@ -8075,7 +8077,31 @@ describe('A23 claim re-entry restriction guard', () => {
     const after = await leaseOf(taskId)
     expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
     expect(after.version).toBe(before.version)
-    expect(after.claimed_by).toBeTruthy()
+    expect(after.claimed_by).toBe(before.claimed_by)
+  })
+
+  it('rejects an agent re-entry inside claim_task_impl after the lease becomes restricted (A23 R1)', async () => {
+    const { taskId } = await claimedTaskWithToken('재접속 직접 호출 일감')
+    const before = await leaseOf(taskId)
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+
+    // A19 선행 검사를 지나 잠금을 잡은 뒤의 재접속 분기를 직접 실행한다. 재접속 조회의
+    // `for update` 와 잠금 뒤 재검사가 빠지면 이 호출이 OK/reconnected=true 로 돌아온다.
+    await db.exec(`set request.jwt.claim.sub = '${AGENT_UID}';`)
+    const rows = await query<{ r: Envelope }>(
+      `select app_private.claim_task_impl(app_private.current_entity(), '${taskId}') as r`,
+    )
+    await db.exec(`set request.jwt.claim.sub = '';`)
+
+    expect(rows[0].r.ok).toBe(false)
+    expect(rows[0].r.code).toBe('NOT_FOUND')
+    expect((rows[0].r.data as { field?: string }).field).toBe('p_task_id')
+    expect(JSON.stringify(rows[0].r)).not.toContain('관리자 전용')
+
+    const after = await leaseOf(taskId)
+    expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
+    expect(after.version).toBe(before.version)
+    expect(after.claimed_by).toBe(before.claimed_by)
   })
 
   it('lets the admin re-enter the same restricted lease with its payload', async () => {
