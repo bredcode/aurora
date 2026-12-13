@@ -600,6 +600,13 @@
 - **명세 차이**: `MASTER_SPEC.md` §8의 "기본 임대 20분" 서술은 이번에도 고치지 않았다(AGENTS.md §6: 원문 유지·변경은 별도 승인). 현재 코드(마이그레이션)는 기본 60분, 명세는 20분이며, 명세 변경은 사용자 승인 후 별도 PR이 필요하다.
 - **확인하지 않은 것**: 호스팅 Supabase 미적용 → 운영 DB에서 간격>상한 조합의 실제 동작은 미검증. REAL-APP 아님.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+## D-074 모바일 홈의 첫 화면에 긴급 건수와 업무 상태를 함께 표시
+
+- **이유** — 390×844 Chromium에서 실패 1건·승인 1건·긴급 알림 2건을 담은 동일한 관리자 fixture로 측정했다. 기존 홈의 첫 업무 상태 숫자는 위에서 805 CSS px 지점에 있어 하단 탭에 가렸다.
+- **결정** — 기존 900px 분기 안에서 홈 제목 옆에 새 업무 요청을 놓고, 긴급 항목 세 종류와 업무 상태 네 가지를 바로 표시한다. 집계 상세에는 관측 시각과 산출 근거를 둔다. 기존 위젯은 설정에 저장된 순서대로 요약 행을 제공하며, 행을 열면 본문·출처·원본 링크를 볼 수 있다. 공통 관리자 헤더의 긴 설명은 ‘화면 안내’로 열고, 홈에서 새 업무 요청을 누르면 대화의 작성 양식이 펼쳐진다.
+- **영향** — 관리자 화면의 탐색과 배치가 바뀐다. 서버 집계, 업무 접수 및 승인 절차는 기존 RPC를 사용한다. 집계를 읽지 못한 경우 수치 칸에는 ‘—’를 표시한다.
+- **검증** — 변경 후 같은 fixture의 첫 업무 상태 숫자는 357 CSS px에 표시된다. Chromium·WebKit에서 320·390·430·768·900px로 집계 상세, 실패 위젯, 개별 업무 열기·닫기, 새 요청 작성까지 확인했다. 정적 빌드의 9개 해상도 Chromium 스모크와 모바일 전용 UNIT/MOCK 회귀를 함께 실행한다.
+- **승인 상태** — 2026-12-13 사용자 요청으로 구현. 운영 반영은 PR 검토 후 승인 대상이다.
 
 ---
 
@@ -607,7 +614,7 @@
 
 - **결정**: `/agent` 결과 제출과 실패/부분 결과 보고의 ‘확인 시각’ 입력을 `input type="datetime-local"`에서 공용 컴포넌트 `ObservedAtField`(`src/features/agent/ObservedAtField.tsx`)로 바꾼다. 텍스트 입력(`YYYY-MM-DD HH:MM`, `2026/12/13 9:05`, `202612130905` 허용)과 `지금` 버튼을 제공하고, 값은 `normalizeObservedAt`(`src/features/agent/observedAt.ts`)이 `YYYY-MM-DDTHH:MM`으로 정규화해 초안·임시 저장·제출 payload에 넘긴다. 서버 필드명(`observedAt`)·형식(문자열/null)·RPC 계약은 바꾸지 않는다.
 - **이유**: 2026-12-13 13:15 KST 제보(머스크, task e08d58fc) — 확인 시각에 값이 입력되지 않아 `observedAt` 대신 비고 본문에 시각을 적어야 했다. 같은 날 13:40 KST 실제 브라우저(Chrome, aurora-2mc.pages.dev/agent)에서 재현: `datetime-local`에 `2026-12-13T13:40` 16자와 `202612131340` 12자를 입력했을 때 두 번 모두 “16 typed, none landed”·“12 typed, none landed”로 DOM 값이 비었다. 화면이 아니라 세그먼트 입력을 요구하는 `datetime-local`과 키보드·자동화 입력의 궁합 문제였고, 이 입력 방식은 외부 AI 앱이 붙는 `/agent`의 주 사용 경로를 막는다.
-- **테스트로 확인한 것**: UNIT `tests/unit/observedAt.test.ts` 4건(텍스트·슬래시·압축 형식 수용, 2월 30일·24시·60분 거절, 표시 변환, 현재 시각 형식), UNIT `tests/unit/observedAtField.test.tsx` 4건(타이핑→초안 반영, ‘지금’→현재 시각, 복원된 초안 표시·재렌더 유지, 알아볼 수 없는 값은 blur에서 마지막 유효값으로 복귀). `tests/unit/agentFlow.test.tsx`의 제출 시나리오에 `확인 시각` 입력 → `p_result.observedAt: '2026-12-13T09:05'` 단언을 추가했다. 전체 `npx vitest run --no-file-parallelism` **34파일 447건 통과**(INTEGRATION 218 · UNIT/MOCK 229). 서버 payload 형식은 기존과 같다(문자열/null, `resultPayloadFromDraft` 변경 없음).
+- **테스트로 확인한 것**: UNIT `tests/unit/observedAt.test.ts` 4건(텍스트·슬래시·압축 형식 수용, 2월 30일·24시·60분 거절, 표시 변환, 현재 시각 형식), UNIT `tests/unit/observedAtField.test.tsx` 4건(타이핑→초안 반영, ‘지금’→현재 시각, 복원된 초안 표시·재렌더 유지, 알아볼 수 없는 값은 blur에서 마지막 유효값으로 복귀). `tests/unit/agentFlow.test.tsx`의 제출 시나리오에 `확인 시각` 입력 → `p_result.observedAt: '2026-12-13T09:05'` 단언을 추가했다. 전체 `npx vitest run --no-file-parallelism` **34파일 450건 통과**(INTEGRATION 218 · UNIT/MOCK 232). 서버 payload 형식은 기존과 같다(문자열/null, `resultPayloadFromDraft` 변경 없음).
 - **영향**: 같은 `/agent` 화면의 부분 결과 확인 시각(FailureReportCard)도 같은 컴포넌트를 써서 동작이 어긋나지 않는다. 기획 화면의 마감 시각(`PlanSubmitCard` `datetime-local`)은 이번 범위가 아니어서 그대로 두었다(후속 후보). 저장된 초안에 예전 형식 값이 있어도 입력란에 그대로 보이고, blur에서 정규화된다.
 - **번호**: D-074·D-075는 열려 있는 PR #44·#45가 사용 중이라 충돌을 피해 D-076으로 적는다.
 - **확인하지 않은 것**: 실제 Android/iOS 기기 가상 키보드·터치 조작은 미검증(jsdom 컴포넌트 테스트와 CSS의 모바일 `min-height: 44px` 규칙으로만 확인). REAL-APP 아님.
