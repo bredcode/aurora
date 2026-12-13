@@ -269,3 +269,13 @@ export function IconStar({ size = 24, className, filled = false }: IconProps & {
     </svg>
   )
 }
+
+export function IconLogout({ size = 24, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M14.5 4.2h2.3a1.5 1.5 0 0 1 1.5 1.5v12.6a1.5 1.5 0 0 1-1.5 1.5h-2.3" />
+      <path d="m9.6 8.2-3.8 3.8 3.8 3.8" />
+      <path d="M6.4 12h8.4" />
+    </svg>
+  )
+}
