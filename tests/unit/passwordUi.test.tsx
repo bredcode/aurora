@@ -188,6 +188,41 @@ describe('관리자 에이전트 비밀번호 지정', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('배포되지 않았습니다')
   })
+
+  it('감사 기록이 남지 않았으면 성공 안내와 함께 경고를 보여 준다', async () => {
+    const warning = '비밀번호는 바뀌었지만 감사 기록을 남기지 못했습니다. 관리자에게 알려 확인해 주세요.'
+    const invoke = vi.fn().mockResolvedValue({
+      data: { ok: true, target: { id: agent.id }, audit: 'failed', warning },
+      error: null,
+    })
+    const client = { functions: { invoke } } as unknown as SupabaseClient
+    const user = userEvent.setup()
+
+    render(<AgentPasswordForm client={client} agent={agent} />)
+    await user.type(screen.getByLabelText(/^새 비밀번호 \*$/), 'agent-pass-123')
+    await user.type(screen.getByLabelText(/새 비밀번호 확인/), 'agent-pass-123')
+    await user.click(screen.getByRole('button', { name: '이 계정의 비밀번호 지정' }))
+
+    await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(2))
+    const statuses = screen.getAllByRole('status').map((node) => node.textContent ?? '')
+    expect(statuses.some((text) => text.includes('비밀번호를 새 값으로 지정했습니다'))).toBe(true)
+    expect(statuses.some((text) => text.includes('감사 기록을 남기지 못했습니다'))).toBe(true)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('함수 호출이 예외로 끝나도 조용히 넘기지 않고 오류를 보여 준다', async () => {
+    const invoke = vi.fn().mockRejectedValue(new Error('network down'))
+    const client = { functions: { invoke } } as unknown as SupabaseClient
+    const user = userEvent.setup()
+
+    render(<AgentPasswordForm client={client} agent={agent} />)
+    await user.type(screen.getByLabelText(/^새 비밀번호 \*$/), 'agent-pass-123')
+    await user.type(screen.getByLabelText(/새 비밀번호 확인/), 'agent-pass-123')
+    await user.click(screen.getByRole('button', { name: '이 계정의 비밀번호 지정' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('network down')
+    expect(screen.queryByRole('status')).toBeNull()
+  })
 })
 
 describe('/agents 권한 경계', () => {

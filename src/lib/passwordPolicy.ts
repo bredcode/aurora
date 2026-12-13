@@ -31,11 +31,13 @@ export function mapPasswordUpdateError(message: string): string {
   if (m.includes('should be different') || m.includes('same password')) {
     return '지금 쓰는 비밀번호와 다른 값을 입력해 주세요.'
   }
-  if (m.includes('at least') || m.includes('weak') || m.includes('password')) {
-    return `비밀번호가 서버 정책을 통과하지 못했습니다: ${message}`
-  }
+  // 재시도 안내가 정책 안내보다 먼저다. "Password rate limit exceeded"처럼 두 단어가
+  // 함께 있는 오류를 정책 오류로 오분류하면 사용자가 같은 값을 다시 넣게 된다.
   if (m.includes('rate') || m.includes('too many')) {
     return '시도가 너무 많습니다. 잠시 후 다시 시도하세요.'
+  }
+  if (m.includes('at least') || m.includes('weak') || m.includes('password')) {
+    return `비밀번호가 서버 정책을 통과하지 못했습니다: ${message}`
   }
   if (m.includes('fetch') || m.includes('network')) {
     return '네트워크 때문에 변경하지 못했습니다. 연결을 확인하고 다시 시도하세요.'

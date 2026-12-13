@@ -52,7 +52,8 @@ describe('admin-update-password handler (MOCK)', () => {
     const answer = await handleAdminPasswordRequest(makeRequest(), deps)
 
     expect(answer.status).toBe(200)
-    expect(answer.body).toMatchObject({ ok: true, target: { id: TARGET_ENTITY } })
+    expect(answer.body).toMatchObject({ ok: true, target: { id: TARGET_ENTITY }, audit: 'recorded' })
+    expect(answer.body.warning).toBeUndefined()
     expect(deps.authorize).toHaveBeenCalledWith(CALLER_UID, TARGET_ENTITY)
     expect(deps.setPassword).toHaveBeenCalledWith(TARGET_AUTH_UID, 'correct-horse-9')
     expect(deps.record).toHaveBeenCalledWith(CALLER_UID, TARGET_ENTITY, 'success')
@@ -163,7 +164,48 @@ describe('admin-update-password handler (MOCK)', () => {
 
     expect(answer.status).toBe(502)
     expect(answer.body.code).toBe('PASSWORD_UPDATE_FAILED')
+    expect(answer.body.audit).toBe('recorded')
     expect(deps.record).toHaveBeenCalledWith(CALLER_UID, TARGET_ENTITY, 'failed')
+  })
+
+  it('감사 기록이 실패하면 조용히 삼키지 않고 200·ok와 함께 audit 실패와 경고를 알린다', async () => {
+    const log = vi.fn()
+    const deps = makeDeps({
+      record: vi.fn(async () => {
+        throw new Error('events insert failed')
+      }),
+      log,
+    })
+    const answer = await handleAdminPasswordRequest(makeRequest(), deps)
+
+    // 비밀번호는 이미 바뀌었으므로 성공을 뒤집지 않는다.
+    expect(answer.status).toBe(200)
+    expect(answer.body.ok).toBe(true)
+    // 그러나 감사 공백은 숨기지 않는다.
+    expect(answer.body.audit).toBe('failed')
+    expect(String(answer.body.warning)).toContain('감사 기록')
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(String(log.mock.calls[0][0])).toContain('outcome=success')
+    // 응답에 비밀번호가 섞이지 않는다.
+    expect(JSON.stringify(answer.body)).not.toContain('correct-horse-9')
+  })
+
+  it('실패 기록도 실패하면 502 응답에 audit 실패를 남긴다', async () => {
+    const log = vi.fn()
+    const deps = makeDeps({
+      setPassword: vi.fn(async () => {
+        throw new Error('Auth admin unavailable')
+      }),
+      record: vi.fn(async () => {
+        throw new Error('events insert failed')
+      }),
+      log,
+    })
+    const answer = await handleAdminPasswordRequest(makeRequest(), deps)
+
+    expect(answer.status).toBe(502)
+    expect(answer.body.audit).toBe('failed')
+    expect(log).toHaveBeenCalledTimes(1)
   })
 
   it('감사 기록이 실패해도 이미 바뀐 비밀번호를 실패로 표시하지 않는다', async () => {
@@ -171,6 +213,7 @@ describe('admin-update-password handler (MOCK)', () => {
       record: vi.fn(async () => {
         throw new Error('events insert failed')
       }),
+      log: vi.fn(),
     })
     const answer = await handleAdminPasswordRequest(makeRequest(), deps)
 

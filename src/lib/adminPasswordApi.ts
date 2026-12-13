@@ -16,12 +16,16 @@ export interface AgentPasswordResult {
   code: string
   message: string
   targetId: string | null
+  /** 서버 감사 기록 결과. 함수가 아직 이 필드를 돌려주지 않으면 'unknown'. */
+  audit: 'recorded' | 'failed' | 'unknown'
+  /** 감사 기록이 남지 않았을 때 서버가 주는 경고. 없으면 null. */
+  warning: string | null
 }
 
 const FUNCTION_NAME = 'admin-update-password'
 
 function failure(code: string, message: string): AgentPasswordResult {
-  return { ok: false, code, message, targetId: null }
+  return { ok: false, code, message, targetId: null, audit: 'unknown', warning: null }
 }
 
 /**
@@ -66,7 +70,14 @@ export async function updateAgentPassword(
     )
   }
 
-  const body = (data ?? {}) as { ok?: unknown; code?: unknown; message?: unknown; target?: { id?: unknown } }
+  const body = (data ?? {}) as {
+    ok?: unknown
+    code?: unknown
+    message?: unknown
+    audit?: unknown
+    warning?: unknown
+    target?: { id?: unknown }
+  }
   if (body.ok !== true) {
     return failure(
       typeof body.code === 'string' ? body.code : 'UNKNOWN',
@@ -74,10 +85,14 @@ export async function updateAgentPassword(
     )
   }
 
+  const audit = body.audit === 'recorded' || body.audit === 'failed' ? body.audit : 'unknown'
   return {
     ok: true,
     code: 'OK',
     message: '비밀번호를 바꿨습니다.',
     targetId: typeof body.target?.id === 'string' ? body.target.id : null,
+    audit,
+    // 감사 기록 실패를 성공 안내에 섮어 넣지 않고 따로 전달해 화면이 경고로 보이게 한다.
+    warning: typeof body.warning === 'string' && body.warning.length > 0 ? body.warning : null,
   }
 }

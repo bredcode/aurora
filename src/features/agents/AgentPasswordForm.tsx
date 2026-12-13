@@ -26,23 +26,27 @@ export function AgentPasswordForm({
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!client) {
       setNotice(null)
+      setWarning(null)
       setError('Supabase 클라이언트가 없어 요청을 보낼 수 없습니다. 공개 설정을 확인하세요.')
       return
     }
     const invalid = validateNewPassword(password, confirm)
     if (invalid) {
       setNotice(null)
+      setWarning(null)
       setError(invalid)
       return
     }
     setBusy(true)
     setNotice(null)
+    setWarning(null)
     setError(null)
     try {
       const result = await updateAgentPassword(client, { entityId: agent.id, password })
@@ -50,9 +54,17 @@ export function AgentPasswordForm({
         setPassword('')
         setConfirm('')
         setNotice(`${agent.name} 계정의 비밀번호를 새 값으로 지정했습니다. 그 계정은 다음 로그인부터 새 비밀번호를 씁니다.`)
+        // 비밀번호는 바뀌었지만 감사 기록이 남지 않은 경우를 성공 안내만으로 감추지 않는다.
+        if (result.audit === 'failed') {
+          setWarning(result.warning ?? '비밀번호는 바뀌었지만 감사 기록을 남기지 못했습니다.')
+        }
       } else {
         setError(`${result.message} (${result.code})`)
       }
+    } catch (cause) {
+      setError(
+        `비밀번호를 바꾸지 못했습니다: ${cause instanceof Error ? cause.message : '알 수 없는 오류'}`,
+      )
     } finally {
       setBusy(false)
     }
@@ -73,6 +85,11 @@ export function AgentPasswordForm({
       {notice ? (
         <div className="notice notice--ok" role="status">
           {notice}
+        </div>
+      ) : null}
+      {warning ? (
+        <div className="notice notice--warn" role="status">
+          {warning}
         </div>
       ) : null}
       {error ? (

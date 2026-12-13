@@ -36,8 +36,13 @@ export interface PasswordChangeDeps {
   authorize(callerAuthUserId: string, entityId: string): Promise<string>
   /** service_role로 대상 계정의 비밀번호를 바꾼다. */
   setPassword(targetAuthUserId: string, password: string): Promise<void>
-  /** 감사 기록. 실패해도 비밀번호 변경 결과를 되돌리지 않는다(호출자가 best-effort로 다룬다). */
+  /**
+   * 감사 기록. 실패해도 비밀번호 변경 결과를 되돌리지 않는다(호출자가 best-effort로 다룬다).
+   * 다만 실패를 조용히 삼키지 않는다 — 서버 로그와 응답(`audit: 'failed'`)에 남긴다.
+   */
   record(callerAuthUserId: string, entityId: string, outcome: 'success' | 'failed'): Promise<void>
+  /** 서버 로그. 기본값은 `console.error`. 테스트가 기록을 검사할 수 있게 주입할 수 있다. */
+  log?(message: string): void
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -76,7 +81,30 @@ export function validatePasswordInput(value: unknown): { password: string } | { 
  * 응답 상태:
  * - 200 성공 · 400 잘못된 본문 · 401 로그인 필요 · 403 관리자 아님
  * - 405 POST 아님 · 422 정책 위반(비밀번호·대상) · 502 Auth 변경 실패
+ *
+ * 감사 기록은 200·502 모두 `audit` 필드로 결과를 알린다. 기록이 실패하면
+ * `audit: 'failed'` 와 경고 문구를 함께 돌려주고 서버 로그에 남긴다 — 비밀번호는
+ * 이미 바뀌었으므로 성공을 실패로 뒤집지는 않지만, 감사 공백을 숨기지도 않는다.
  */
+
+/** 감사 기록 결과. `failed` 는 기록이 남지 않았다는 뜻이며 응답에 그대로 실린다. */
+export type AuditStatus = 'recorded' | 'failed'
+
+async function recordAudit(
+  deps: PasswordChangeDeps,
+  callerAuthUserId: string,
+  entityId: string,
+  outcome: 'success' | 'failed',
+): Promise<AuditStatus> {
+  try {
+    await deps.record(callerAuthUserId, entityId, outcome)
+    return 'recorded'
+  } catch (error) {
+    const log = deps.log ?? ((message: string) => console.error(message))
+    log(`admin-update-password: 감사 기록 실패 (outcome=${outcome}) — ${messageOf(error)}`)
+    return 'failed'
+  }
+}
 export async function handleAdminPasswordRequest(
   request: HandlerRequest,
   deps: PasswordChangeDeps,
@@ -137,15 +165,32 @@ export async function handleAdminPasswordRequest(
   try {
     await deps.setPassword(targetAuthUserId, validated.password)
   } catch {
-    await deps.record(caller.id, entityId, 'failed').catch(() => undefined)
-    return fail(502, 'PASSWORD_UPDATE_FAILED', '비밀번호를 바꾸지 못했습니다. 서버 로그를 확인하세요.')
+    const audit = await recordAudit(deps, caller.id, entityId, 'failed')
+    return {
+      status: 502,
+      body: {
+        ...fail(502, 'PASSWORD_UPDATE_FAILED', '비밀번호를 바꾸지 못했습니다. 서버 로그를 확인하세요.').body,
+        audit,
+      },
+    }
   }
 
-  await deps.record(caller.id, entityId, 'success').catch(() => undefined)
+  const audit = await recordAudit(deps, caller.id, entityId, 'success')
 
   return {
     status: 200,
-    body: { ok: true, target: { id: entityId }, changedAt: new Date().toISOString() },
+    body: {
+      ok: true,
+      target: { id: entityId },
+      changedAt: new Date().toISOString(),
+      audit,
+      ...(audit === 'failed'
+        ? {
+            warning:
+              '비밀번호는 바뀌었지만 감사 기록을 남기지 못했습니다. 관리자에게 알려 확인해 주세요.',
+          }
+        : {}),
+    },
   }
 }
 
