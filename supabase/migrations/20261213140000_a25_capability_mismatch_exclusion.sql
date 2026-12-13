@@ -236,6 +236,7 @@ declare
   v_payload jsonb;
   v_excluded_id uuid;
   v_plan_fixed boolean := false;
+  v_plan_owner_id uuid;
   v_exclusion_recorded boolean := false;
 begin
   if p_entity.role not in ('admin', 'agent') then
@@ -431,8 +432,22 @@ begin
   v_excluded_id := coalesce(v_task.claimed_by, p_entity.id);
   -- A12 고정배정 PLAN: 총괄만 가져갈 수 있는 업무라 제외하면 좌초한다. 제외 기록 대신
   --   명시 blocked 로 보내 관리자 판단을 받는다(아래 v_target).
+  -- R2: blocked 로 보낼 때 고정 배정도 함께 보존한다. A12 트리거
+  --   (tasks_keep_plan_owner)는 open 으로 돌아갈 때만 배정을 되돌리므로, 여기서
+  --   assigned_to 를 지우면 관리자가 v1_review_task(reopen)로 다시 열어도 배정
+  --   없는 PLAN 이 되어 아무 orchestrate 에이전트나 가져갈 수 있게 된다.
   v_plan_fixed := v_task.kind = 'PLAN'
                   and nullif(v_task.payload ->> 'planOwnerHandle', '') is not null;
+  if v_capability_mismatch and v_plan_fixed then
+    select e.id
+      into v_plan_owner_id
+      from app_private.entities e
+     where e.kind = 'agent'
+       and e.handle = v_task.payload ->> 'planOwnerHandle'
+       and e.status = 'active'
+     order by e.created_at
+     limit 1;
+  end if;
   v_attempt_count := case
                        when v_capability_mismatch
                        then greatest(v_task.attempt_count - 1, 0)
@@ -534,6 +549,8 @@ begin
          payload = v_payload,
          claimed_by = null,
          assigned_to = case
+                         when v_capability_mismatch and v_plan_fixed
+                           then coalesce(v_plan_owner_id, tk.assigned_to)
                          when tk.assigned_to = tk.claimed_by then null
                          when v_capability_mismatch and tk.assigned_to = v_excluded_id then null
                          else tk.assigned_to

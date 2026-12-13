@@ -8439,7 +8439,7 @@ describe('A25 capability mismatch exclusion', () => {
     expect(refused.ok).toBe(false)
   })
 
-  it('blocks a fixed-owner PLAN task instead of stranding it open (R1)', async () => {
+  it('blocks a fixed-owner PLAN task instead of stranding it open (R1·R2)', async () => {
     const agentEntity = await entityIdOf(AGENT_UID)
     const taskId = await createTask('A25 PLAN 고정배정')
     await query(
@@ -8460,6 +8460,16 @@ describe('A25 capability mismatch exclusion', () => {
     const row = await taskRow(taskId)
     expect(row.status).toBe('blocked')
     expect(row.payload.excludedAgentIds).toBeUndefined()
+    // R2: blocked 로 보내도 고정 배정은 남는다. A12 트리거는 open 복귀 때만
+    // 배정을 되돌리므로, 여기서 지우면 reopen 뒤 배정 없는 PLAN 이 된다.
+    expect(row.assigned_to).toBe(agentEntity)
+
+    const reopened = await call('admin', 'public.v1_review_task', `'${taskId}', 'reopen'`)
+    expect(reopened.ok, JSON.stringify(reopened)).toBe(true)
+    const reopenedRow = await taskRow(taskId)
+    expect(reopenedRow.status).toBe('open')
+    expect(reopenedRow.assigned_to).toBe(agentEntity)
+    expect(await eligible(AGENT2_UID, taskId)).toBe(false)
 
     // 레거시 좌초 상태(제외 목록에 총괄이 든 open PLAN)도 총괄은 수령할 수 있다.
     await query(
