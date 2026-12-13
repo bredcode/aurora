@@ -16,6 +16,7 @@ import {
   PageHeader,
 } from '../admin/ui'
 import { formatPercent, taskStatusLabel, taskStatusBadge } from '../admin/labels'
+import { AgentPasswordForm } from './AgentPasswordForm'
 
 const LAST_SEEN_SOURCE_LABELS: Record<string, string> = {
   heartbeat: '하트비트',
@@ -323,6 +324,10 @@ export function AgentsPage() {
                     ))}
                   </ul>
                 )}
+
+                {operator.isAdmin ? (
+                  <AgentPasswordForm client={operator.client} agent={agentDetail.agent} />
+                ) : null}
 
                 <div className="btn-row">
                   <Link className="btn" to="/chat">
