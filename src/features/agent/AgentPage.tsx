@@ -24,6 +24,7 @@ import {
 import { BindingStatusCard } from './BindingStatusCard'
 import { CollaborationCard } from './CollaborationCard'
 import { FailureReportCard } from './FailureReportCard'
+import { TaskPayloadCard } from './TaskPayloadCard'
 import { RepeatInstructionCard } from './RepeatInstructionCard'
 import { PlanSubmitCard, clearPlanDraft } from './PlanSubmitCard'
 import { TaskContextCard } from './TaskContextCard'
@@ -40,6 +41,7 @@ import {
   type FailureDraft,
 } from './failureDraft'
 import { formatTime } from './agentLabels'
+import { payloadReviewEntries } from './taskPayload'
 
 export interface AgentPageProps {
   /**
@@ -1046,13 +1048,18 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                 <dd>{taskFields.allowedActions.join(' · ') || '없음'}</dd>
                 <dt>payload</dt>
                 <dd>
-                  <span className="code-inline">
-                    {Object.keys(selectedTask.payload ?? {}).length === 0
-                      ? '{}'
-                      : JSON.stringify(selectedTask.payload).slice(0, 200)}
-                  </span>
+                  {Object.keys(selectedTask.payload ?? {}).length === 0 ? (
+                    '{}'
+                  ) : (
+                    <span>
+                      키 {Object.keys(selectedTask.payload ?? {}).length}개 · 리뷰{' '}
+                      {payloadReviewEntries(selectedTask.payload).length}건 — 아래 ‘업무 payload 원본’에서 전문을
+                      확인·복사할 수 있습니다.
+                    </span>
+                  )}
                 </dd>
               </dl>
+              <TaskPayloadCard payload={selectedTask.payload} />
               <div className="btn-row">
                 <button
                   type="button"
