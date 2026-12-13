@@ -190,6 +190,28 @@ async function checkHomeContract(){
   const heading = await evaluate('document.querySelector("#home-title").textContent.trim()')
   assert.ok(heading.length > 0, 'home heading is empty')
 }
+
+async function checkMobileEntryPoints() {
+  for (const viewport of VIEWPORTS.filter(({ width }) => width <= PHONE_BREAKPOINT)) {
+    step = 'mobile entry points ' + viewport.width
+    await setViewport(viewport)
+    await open('/home', '#home-title')
+    const header = await evaluate(`(() => {
+      const head = document.querySelector('.home-head')
+      const action = head.querySelector('a[href="/chat?compose=new"]')
+      return { height: head.offsetHeight, tap: action?.offsetHeight ?? 0 }
+    })()`)
+    assert.ok(header.height <= 90, step + ': the home heading and action take more than two rows')
+    assert.ok(header.tap >= 44, step + ': new request must be reachable as a touch target')
+    await click('.home-head a')
+    await settle('/chat', '#page-title')
+    assert.equal(await evaluate('location.search'), '?compose=new')
+    assert.equal(await evaluate('document.querySelector("#page-guide").offsetHeight'), 0)
+    await click('.guide-toggle')
+    assert.ok(await evaluate('document.querySelector("#page-guide a").getBoundingClientRect().height > 0'))
+  }
+  console.log('PASS mobile home action and expandable chat guide at all six mobile widths')
+}
 async function checkLoginContract(){
   const form = await evaluate(`(() => {
     const submit = document.querySelector('form button[type=submit]')
@@ -534,6 +556,7 @@ try{
   await cdp('Page.enable');await cdp('Runtime.enable');await cdp('Log.enable')
   await checkRoutes()
   await checkMatrix()
+  await checkMobileEntryPoints()
   await checkThemes()
   await checkPhoneMenu()
   await checkCompact()
