@@ -8040,3 +8040,151 @@ describe('A22 restricted replay guard', () => {
     }
   })
 })
+
+describe('A23 claim re-entry restriction guard', () => {
+  const restrictedPayload = `'{"objective":"관리자 전용 목표","constraints":["관리자 전용 제약"],"restrictedToAdmin":true}'::jsonb`
+
+  async function insertTaskA23(title: string, payload = `'{}'::jsonb`): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload, created_at, updated_at)
+       values ('${title}', 'EXECUTE', 'open', 50, ${payload}, now(), now())
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  async function leaseOf(taskId: string): Promise<{ locked_until: string; version: number; claimed_by: string | null }> {
+    const rows = await query<{ locked_until: string; version: number; claimed_by: string | null }>(
+      `select locked_until, version, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    return rows[0]
+  }
+
+  it('rejects an agent re-entry through v1_claim_task once the lease becomes restricted and leaves the lease untouched', async () => {
+    const { taskId } = await claimedTaskWithToken('재접속 제한 일감')
+    const before = await leaseOf(taskId)
+
+    // A19 선행 검사와 잠금 사이에 관리자가 표식을 붙인 경쟁의 종료 상태.
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+
+    // 이 경로는 v1_claim_task 의 A19 선행 검사에서 거절된다(구현의 잠금 후 재검사보다 앞).
+    // 잠금 후 재검사 자체는 아래 claim_task_impl 직접 호출 테스트가 고정한다.
+    const again = await claimTask(taskId, 'agent')
+    expect(again.ok).toBe(false)
+    expect(again.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(again)).not.toContain('관리자 전용')
+
+    const after = await leaseOf(taskId)
+    expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
+    expect(after.version).toBe(before.version)
+    expect(after.claimed_by).toBe(before.claimed_by)
+  })
+
+  it('rejects an agent re-entry inside claim_task_impl after the lease becomes restricted (A23 R1)', async () => {
+    const { taskId } = await claimedTaskWithToken('재접속 직접 호출 일감')
+    const before = await leaseOf(taskId)
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+
+    // A19 선행 검사를 지나 잠금을 잡은 뒤의 재접속 분기를 직접 실행한다. 재접속 조회의
+    // `for update` 와 잠금 뒤 재검사가 빠지면 이 호출이 OK/reconnected=true 로 돌아온다.
+    await db.exec(`set request.jwt.claim.sub = '${AGENT_UID}';`)
+    const rows = await query<{ r: Envelope }>(
+      `select app_private.claim_task_impl(app_private.current_entity(), '${taskId}') as r`,
+    )
+    await db.exec(`set request.jwt.claim.sub = '';`)
+
+    expect(rows[0].r.ok).toBe(false)
+    expect(rows[0].r.code).toBe('NOT_FOUND')
+    expect((rows[0].r.data as { field?: string }).field).toBe('p_task_id')
+    expect(JSON.stringify(rows[0].r)).not.toContain('관리자 전용')
+
+    const after = await leaseOf(taskId)
+    expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
+    expect(after.version).toBe(before.version)
+    expect(after.claimed_by).toBe(before.claimed_by)
+  })
+
+  it('lets the agent re-enter the same lease after the restriction is lifted (A23 R2)', async () => {
+    const { taskId } = await claimedTaskWithToken('재접속 제한 해제 일감')
+    const before = await leaseOf(taskId)
+
+    // 제한 중에는 재접속이 거절되고(위 R1 직접 호출 테스트), 표식을 걷으면 같은 임대로
+    // 다시 들어갈 수 있어야 한다 — 거절이 임대를 깨뜨리거나 영구 차단으로 남지 않음을 고정한다.
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+    const denied = await claimTask(taskId, 'agent')
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+
+    await query(
+      `update app_private.tasks set payload = payload - 'restrictedToAdmin' where id = '${taskId}'`,
+    )
+    const again = await claimTask(taskId, 'agent')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect((again.data as { reconnected?: boolean }).reconnected).toBe(true)
+    expect(again.data.task.id).toBe(taskId)
+    expect(again.data.task.payload).not.toHaveProperty('restrictedToAdmin')
+
+    const after = await leaseOf(taskId)
+    expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
+    expect(after.version).toBe(before.version)
+    expect(after.claimed_by).toBe(before.claimed_by)
+  })
+
+  it('lets the admin re-enter the same restricted lease with its payload', async () => {
+    const taskId = await insertTaskA23('관리자 재접속', restrictedPayload)
+    const first = await claimTask(taskId, 'admin')
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+
+    const again = await claimTask(taskId, 'admin')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect((again.data as { reconnected?: boolean }).reconnected).toBe(true)
+    expect(again.data.task.payload).toMatchObject({
+      restrictedToAdmin: true,
+      constraints: ['관리자 전용 제약'],
+    })
+  })
+
+  it('keeps a non-restricted re-entry response the same', async () => {
+    const taskId = await createTask('공개 재접속')
+    const first = await claimTask(taskId, 'agent')
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    const before = await leaseOf(taskId)
+
+    const again = await claimTask(taskId, 'agent')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect((again.data as { reconnected?: boolean }).reconnected).toBe(true)
+    expect(again.data.task.id).toBe(taskId)
+    expect(again.data.leaseExpiresAt).toBe(first.data.leaseExpiresAt)
+    expect(again.data.task.payload).toEqual({})
+
+    const after = await leaseOf(taskId)
+    expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
+    expect(after.version).toBe(before.version)
+  })
+
+  it('keeps the A22 post-lock rejection for a new claim of a restricted task', async () => {
+    const taskId = await insertTaskA23('새 선점 제한 일감', restrictedPayload)
+    await db.exec(`set request.jwt.claim.sub = '${AGENT_UID}';`)
+    const rows = await query<{ r: Envelope }>(
+      `select app_private.claim_task_impl(app_private.current_entity(), '${taskId}') as r`,
+    )
+    await db.exec(`set request.jwt.claim.sub = '';`)
+
+    expect(rows[0].r.ok).toBe(false)
+    expect(rows[0].r.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(rows[0].r)).not.toContain('관리자 전용')
+
+    const stored = await leaseOf(taskId)
+    expect(stored.claimed_by).toBeNull()
+  })
+
+  it('keeps a fixed search_path on the redefined claim_task_impl', async () => {
+    const rows = await query<{ config: string[] | null }>(
+      `select p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private' and p.proname = 'claim_task_impl'`,
+    )
+    expect(rows.length).toBe(1)
+    expect(rows[0].config ?? []).toContain('search_path=""')
+  })
+})

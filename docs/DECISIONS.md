@@ -711,6 +711,8 @@
 
 **R1(후속 PR)** — `v1_list_bindings`는 `p_limit`만 받고 offset·total이 없어 100건을 넘으면 조용히 잘린다. DB 계약을 바꾸지 않고, 응답이 100건이면 `appsTruncated`로 화면에 경고를 띄운다(100/99건 UNIT 테스트 2건). 실제 페이지 조회는 RPC 변경이 필요해 후속 후보로 남긴다.
 
+**R2(2026-12-13)** — R2 리뷰(큐)는 R1과 같은 PR #49 기준 지적을 다시 냈다. 지적 4(바인딩 100건 상한)는 R1의 `appsTruncated` 고지와 100/99건 테스트가 후속 PR 브랜치에 그대로 있어 추가 코드 변경이 없다. 지적 3(문서·테스트 수치)은 main의 A23·D-085 병합(`371492e`, PR #55)과 단계 표 합계 줄이 충돌해, 병합 후 실측 **41파일 572건(INTEGRATION 273 · UNIT/MOCK 299)** 으로 재정합했다. 지적 1(충돌 잔여물)·2(양측 보존)은 R2에서도 문제가 없다.
+
 ## D-081 대화 읽기와 폼 조작을 좁은 화면에서도 구분한다
 
 - **이유** — 긴 제목 옆의 ‘목록으로’가 320px에서 세 줄로 갈라지고, 휴대폰의 답장 폼이 메시지를 가렸다. 인력 상세와 설정에서는 비밀번호 확인 입력란과 저장 버튼이 맞닿았다.
@@ -751,6 +753,19 @@
 - **번호**: D-080~D-082는 main에 머지된 A20(회의실)·회의실 앱 아이콘·A21이 사용해, 이 A20(로그아웃) 결정은 **D-084**로 옮긴다(PR #54의 A22가 D-083).
 - **상태**: UNIT_PASS (실기기 미검증)
 
+
+---
+
+## D-085 임대 재접속 분기도 잠금 뒤 제한 여부를 재검사한다 (A22 후속)
+
+- **결정**: 새 마이그레이션 `20261213130000_a23_claim_reentry_restriction_guard.sql`에서 `app_private.claim_task_impl`의 **기존 임대 재접속 분기**를 `for update`로 최신 행을 잠근 뒤 판정하게 하고, 비관리자(agent)이고 그 행의 payload에 `restrictedToAdmin`이 있으면 A19·A22와 같은 `NOT_FOUND`(존재 숨김)를 돌려준다. 비-restricted 재접속 응답(`reconnected=true`·`task`·`leaseExpiresAt`·`limits`)과 관리자의 제한 일감 재접속은 이전과 같다.
+- **이유**: 2026-12-13 일감 7b714b83(A22 후속). A19는 `v1_claim_task` 입구에서 표식을 잠금 없이 먼저 걸러 내고, A22는 새 선점 경로의 `for update` 직후 재검사하지만, 재접속 분기는 그 재검사보다 앞에서 `OK/reconnected=true`를 반환했다. 선행 검사~잠금 사이에 관리자가 표식을 붙이면 agent에게 재접속 OK가 돌아가 '제한 일감은 agent에게 NOT_FOUND' 정책이 경쟁에서 일관되지 않았다(payload는 `task_json` 마스킹으로 null이라 정보 유출은 아니다).
+- **왜 `for update`인가**: 잠금 없이 읽으면 판정과 반환 사이에 표식이 바뀔 수 있다. 재접속 조회에서 최신 행을 잠그면 그 뒤로는 관리자의 payload 변경이 대기하므로, 판정과 응답이 같은 행 상태를 본다.
+- **테스트로 확인한 것**: INTEGRATION 7건 신규(`A23 claim re-entry restriction guard`) — ① 임대 중 표식이 붙은 뒤 `v1_claim_task` 경로의 agent 재접속은 `NOT_FOUND`이고 임대(`locked_until`·`version`·`claimed_by`)가 그대로(이 경로는 A19 선행 검사에서 먼저 거절되므로 새 분기의 증거는 아니다) ② 같은 일감에 admin 재접속은 `reconnected=true`·restricted payload 그대로 ③ 비-restricted 재접속 응답 필드·값(`leaseExpiresAt`, `payload {}`, version 불변) 동일 ④ A22의 새 선점 잠금 후 거절 회귀 없음 ⑤ 재정의 함수 `search_path=""` 유지 ⑥ **R1(직접 호출)** agent로 임대한 일감에 표식을 붙인 뒤 `app_private.claim_task_impl(app_private.current_entity(), taskId)`를 직접 호출하면 `NOT_FOUND`(`data.field='p_task_id'`)이고 임대(`locked_until`·`version`·`claimed_by`)가 전후 동일 — A19 선행 검사를 우회해 잠금 뒤 재검사 자체를 실행한다. 가드 조건을 끄면 ⑥만 실패하고 ①은 통과하는 것을 확인했다(뮤테이션). ⑦ **R2(제한 해제 후 재접속)** 제한 중 거절된 agent가 표식이 걷힌 뒤 같은 임대(`locked_until`·`version`·`claimed_by` 불변)로 `reconnected=true` 재접속함을 고정 — 거절이 임대를 깨뜨리거나 영구 차단으로 남지 않는다. 전체 `npx vitest run --no-file-parallelism` **41파일 570건 통과**(INTEGRATION 273 · UNIT/MOCK 297, origin/main `8683dee` 병합 후).
+- **경합 테스트의 한계(정직하게)**: PGlite는 단일 연결이라 두 트랜잭션을 실제로 겹쳐 잠금 대기를 재현할 수 없다. 이번 테스트는 경쟁의 **종료 상태**(임대 중 표식이 붙은 행에 대한 재접속)를 `claim_task_impl` 직접 호출로 재현해 `for update` 뒤 재검사가 거절함을 고정했다(R1 ⑥). 두 연결의 실제 겹침은 호스팅 PostgreSQL에서 별도 확인이 필요하다(미검증).
+- **번호**: D-080~D-083은 main에 머지된 P6 회의실·A21·A22가 사용하고, D-084는 열린 PR #51(로그아웃)이 사용해 이 후속은 **A23·D-085**로 적는다. 마이그레이션 타임스탬프도 A22의 `20261213120000` 뒤인 `20261213130000`이다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(파일만 올림). 실제 두 연결 경합 미실측. REAL-APP 아님.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
 ---
 
