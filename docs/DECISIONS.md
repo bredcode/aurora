@@ -696,11 +696,22 @@
 - **이유**: 2026-12-13 일감 4d003607 — 지금은 `/login` 화면으로 직접 이동해야만 로그아웃할 수 있었고, 로그아웃 실패가 화면에 드러나지 않았다.
 - **영향**: `OperatorState.signOut` 을 직접 부르는 기존 호출부는 없다(`LoginPage`·`AgentPage` 는 `client.auth.signOut` 을 직접 쓴다) → 두 화면 동작 변화 없음. `/settings` 의 '로그인 화면' 링크는 유지한다(세션을 유지한 채 화면만 이동하는 링크라 역할이 다르다). 헤더 버튼은 좁은 폭(≤900px)에서 글자를 숨기고 아이콘만 보이며, 접근성 이름은 버튼의 `aria-label` 이 갖는다.
 - **테스트로 확인한 것**: UNIT `tests/unit/logout.test.tsx` 5건 — ① 헤더 버튼이 `signOut` 1회 후 `/login` 이동 ② 좁은 화면에서도 접근성 이름 유지 ③ 실패 시 안내 문구·세션 유지·미이동 ④ 진행 중 비활성·중복 클릭 1회 ⑤ `/settings` 카드 버튼 + 기존 '로그인 화면' 링크 유지. `tests/unit/adminShell.test.tsx` 2건 추가(데스크톱·휴대폰 헤더 버튼 → `signOut` 1회 + `/login`). 셸 테스트는 `useOperator` 를 모킹해 '셸은 RPC 를 부르지 않는다' 성질을 유지한다. 전체 `npx vitest run --no-file-parallelism` **40파일 521건 통과**. lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
+- **R1 리뷰 반영(PR #51, 큐 P2 2건)**: ① **로그아웃 성공 시 로컬 초안 정리** — 결과 초안은 `localStorage`의 `aurora:draft:{userId}:{taskId}`에 계정별로 남고, 기존 LoginPage·AgentPage는 로그아웃 뒤 `clearDraftsForUser`를 불렀지만 새 공용 버튼은 부르지 않아 공유 브라우저에 미제출 초안이 남을 수 있었다. 이제 `signOut()` 전에 계정 id를 확보해 두었다가 **성공한 뒤** `clearDraftsForUser(userId)`를 부르고, 실패하면 세션과 초안을 그대로 둔다. ② **교차 버튼 중복 호출** — `/settings`에는 헤더 버튼과 카드 버튼이 함께 렌더되는데 중복 방지 ref가 인스턴스별이라 한쪽 처리 중 다른 쪽이 별도 `signOut`을 시작할 수 있었다. 실행 중 표시를 모듈 수준(`signingOut`)으로 옮겨 화면 전체에서 한 번만 실행한다. 회귀 테스트 3건 추가(`tests/unit/logout.test.tsx`) — 성공 시 그 계정 초안만 삭제·다른 계정 초안 유지, 실패 시 초안 유지, 두 버튼을 연속 클릭해도 `signOut` 1회. (`470a0c0`)
 - **확인하지 않은 것**: 실제 Android/iOS 기기의 헤더 폭·safe-area·가상 키보드 렌더는 미검증(jsdom + CSS 규칙으로만 확인). REAL-APP 아님.
 - **번호**: D-079 다음.
 - **상태**: UNIT_PASS (실기기 미검증)
 
 ---
+
+## D-082 머스크·뮤즈 코딩 로드밸런싱과 자기 PR 리뷰 금지(교차검증)
+
+- **결정**: (1) **코딩 역량을 뮤즈에게도 준다.** `entities.meta.capabilities`에서 `js`(잡스)·`kn`(코난)에 `develop`·`code_change`·`pr_create`·`bug_fix`를 더하고, `msk`(머스크)에 `code_review_muse`를 더한다. 같은 값을 각자의 바인딩 `meta.capabilities`에도 맞춘다. 부이(`jhd`·`jjh`)·큐·키링의 역량은 건드리지 않으므로 코딩·뮤즈 리뷰를 가져갈 수 없다. (2) **판정은 한 곳, `app_private.claim_task_eligible`.** 리뷰 역량(`code_review_muse`·`code_review_cue`)을 요구하는 일감은 **리뷰 대상 코드를 쓴 실행자 본인**이 수령할 수 없다(`false`). 작성자는 ① 선행(`depends_on`) 중 코딩 역량 일감 전부의 `claimed_by`/`assigned_to` ② 없으면 `payload.fixTaskId`·`codingTaskId`·`targetTaskId`가 가리키는 코딩 일감 ③ 없으면 부모 일감이 코딩 일감일 때 그 실행자 ④ 없으면 같은 `payload.prNumber`의 가장 최근 코딩 일감 실행자 순으로 찾는다. 관리자(`role='admin'`)는 사람의 최종 판단이라 예외다(기존 규칙과 같다). (3) 새 헬퍼 5개(`coding_capabilities`·`review_capabilities`·`is_coding_task`·`is_cross_review_task`·`review_coding_authors`)와 `payload->>'prNumber'` 인덱스를 같은 마이그레이션에 둔다. 테이블 구조·RLS·공개 RPC 표면은 바꾸지 않는다.
+- **이유**: 2026-12-13 사용자 지시 — "뮤즈들도 코딩하게하자 두개 로드밸런싱걸어서 … 머스크 a 뮤즈 b 뮤즈 c 면 b 가 코딩시 a c 가 리뷰할 수 있게 c 가 코딩시 a b 그리고 a 가 코딩시 b c 가 리뷰하게 교차검증되게 해줘. 그리고 정준하 정형돈 부이야". 코딩 일감을 `assigned_to=msk`로 고정하면 머스크가 병목이 되고, 리뷰 작성자를 막지 않으면 자기 코드를 자기가 통과시키는 자기검증이 된다.
+- **기존 계약과의 경계**: P4의 VERIFY 자기검증 금지는 **제출 시점** 판정(`SELF_VERIFICATION_NOT_INDEPENDENT`)을 그대로 둔다. 이 결정은 PR 리뷰 풀 일감(`code_review_*`)만 **수령 단계**에서 막는다 — 기존에 통과하던 P4 시나리오(자기가 VERIFY를 수령하고 제출에서 거절)의 동작을 바꾸지 않는다. 리뷰 역량을 요구하는 VERIFY 일감은 `verification_target_task_id`의 실행자도 막는다.
+- **영향**: `v1_claim_task`·`v1_claim_next_task`는 `claim_task_eligible`을 그대로 부르므로 본문 변경 없이 같은 판정을 쓴다(A02/A06/A19 본문 유지). 일감 목록(`v1_list_agent_tasks`)은 모양을 바꾸지 않았으므로, 자기가 쓴 PR의 리뷰 일감이 목록에 보일 수 있지만 수령은 거절된다(AGENTS.md §4 — 화면 숨김은 권한이 아니다). 도우미 스크립트(`work/aurora-seed/pr_review_release.py`·`pr_conflict_watch.py`)는 코딩·수정 일감을 `assigned_to=null`로 열어 풀이 나눠 잡게 한다.
+- **검증**: `INTEGRATION` — `tests/integration/migrations.test.ts` `A21 coding pool and cross review` 12건: ① 코딩 풀 일감이 msk·muse에게 `true`, 부이 역량 보유자에게 `false`, 관리자 `true` ② msk가 쓴 코드의 리뷰: msk `false`, 다른 코더 `true` ③ 뮤즈가 쓴 코드의 리뷰: 뮤즈 `false`, msk `true` ④ 자동 해제로 `depends_on`이 비워진 뒤 부모 코딩 일감으로 판정 ⑤ `payload.fixTaskId` 판정 ⑥ 같은 PR의 가장 최근 코딩 일감 판정 ⑦ 코딩 링크 없는 리뷰는 모두 수령 가능 ⑧ 리뷰 역량 VERIFY는 대상 실행자를 거절 ⑨ 리뷰 역량 없는 일반 VERIFY는 예전처럼 수령 가능 ⑩ `v1_claim_task`가 작성자에게 `FORBIDDEN`(`TASK_NOT_ELIGIBLE`)이고 일감은 `open` 유지, 다른 코더는 수령 성공 ⑪ `v1_claim_next_task`가 작성자에게는 건너뛰고 다른 코더에게 준다 ⑫ 코딩 일감이 pick-next로 뮤즈에게 간다. 전체 `npx vitest run --no-file-parallelism` **39파일 534건 통과**(INTEGRATION 258 · UNIT/MOCK 276). `npm run lint` 0오류(기존 경고 2) · `npm run typecheck` · `npm run build` · `npm run scan:dist`(7파일 비밀값 없음) 통과.
+- **확인하지 않은 것**: ① 이 커밋 시점의 CI 실행 기록(PR의 Actions가 원본) ② 뮤즈 계정이 GitHub `bredcode/aurora`에 실제 푸시·PR 생성할 수 있는지는 각 에이전트 환경의 `gh`/git 인증에 달려 있어 이 저장소에서 확인하지 못했다 ③ 실제 운영 에이전트의 수령 왕복(REAL-APP)은 미검증.
+- **상태**: INTEGRATION_PASS · UNIT_PASS
 
 ## 미결 — 사용자 결정이 필요한 항목
 
