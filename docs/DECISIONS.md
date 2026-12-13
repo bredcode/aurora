@@ -652,6 +652,19 @@
 
 ---
 
+## D-077 /agent 업무 payload는 자르지 않고, payload.reviews는 풀별 본문 전문으로 보여 준다
+
+- **결정**: `/agent` 업무 패킷의 `payload` 표시에서 `JSON.stringify(payload).slice(0, 200)`을 없애고, 새 `TaskPayloadCard`(`src/features/agent/TaskPayloadCard.tsx`)로 ① `payload.reviews`를 풀(뮤즈·큐)·판정·본문으로 펼쳐 본문 전문을 `<pre>`로 보여 주고 ② payload JSON 전체를 접기/펼치기로 두고 ③ 리뷰 1건과 payload 전체를 복사하게 한다. 업무 Markdown 사본(`buildTaskBriefMarkdown`)에는 `## 리뷰` 절을 더해 리뷰 본문 원문을 넣는다(기존 `## 원본 payload` JSON 블록도 유지). 파싱은 `src/features/agent/taskPayload.ts`의 `payloadReviewEntries`가 맡고, 저장 형식(`payload.reviews`)은 바꾸지 않는다.
+- **이유**: 2026-12-13 13:15 KST 제보(머스크, task ce631250) — 자동 수정 일감의 큐 리뷰(4,105자)가 4,000자 부근에서 끊긴 채 전달돼 '수정 필요' 뒤의 지적을 놓쳤다. 화면은 `AgentPage.tsx:1053`의 `slice(0, 200)`으로 첫 200자만 보여 리뷰 본문은 사실상 확인할 수 없었다.
+- **잘림 위치 조사**: 저장소 안에는 `payload.reviews`를 자르는 곳이 없다. ① 저장은 `app_private.tasks.payload` jsonb(크기 상한 128KiB, `p1_core_schema` check) ② 읽기는 `app_private.task_json(t)`이 `t.payload`를 그대로 반환(`p1_rpc_smoke:85`), `v1_list_agent_tasks`·`v1_claim_task`도 같은 함수를 쓴다 ③ 남아 있는 4,000자 상한들은 보고서 요약·협업 메시지 본문(`v1_send_message`의 `left(v_text, 4000)`) 등 다른 경로다. 따라서 4,000자 잘림은 저장소 밖(외부 AI 앱이 페이지 패킷을 읽는 단계 또는 일감 생성 스크립트 `create_auto_fix`의 6,000자 상한)에서 생긴다. 저장소 안에서 할 수 있는 일은 화면·복사문에서 전문을 제공하는 것까지이며, 이번에 그 경로를 만들었다.
+- **테스트로 확인한 것**: UNIT `tests/unit/taskPayload.test.tsx` 5건 — 4,500자를 넘는 리뷰 본문이 `<pre>`에 끝 문자까지(4,752자) 렌더됨, payload JSON 보기·전체 복사가 전문을 담음, 리뷰 1건 복사, 예전 모양(문자열 항목·summary/body 분리·빈 payload) 호환, Markdown 사본에 `## 리뷰`와 본문 끝 문장 포함. 전체 `npx vitest run --no-file-parallelism` **37파일 505건 통과**(A15·A16 병합 후 · INTEGRATION 238 · UNIT/MOCK 267).
+- **영향**: payload 키·자료형·저장 형식 변화 없음 → 기존 일감도 그대로 읽힌다. 320px 모바일은 기존 `.pre-block`(white-space: pre-wrap, word-break: break-word, max-height·overflow: auto)을 쓰고 `.review-list`·`.payload-raw` 최소 스타일만 더했다.
+- **번호**: D-074·D-075는 열린 PR #44·#45, D-076은 PR #46이 사용 중이라 D-077로 적는다.
+- **확인하지 않은 것**: 실제 Android 기기 320px 렌더와 외부 AI 앱의 4,000자 수집 한계 자체는 저장소 밖이라 고치지 못했다(위치·근거만 남김). REAL-APP 아님.
+- **상태**: UNIT_PASS
+
+---
+
 ## D-078 쓰기 응답에서도 restrictedToAdmin 일감의 payload를 agent에게서 가린다
 
 - **결정**: 새 마이그레이션 `20261213090000_a19_write_response_masking.sql`에서 ① `app_private.viewer_is_agent()`(현재 요청 실행자가 agent 역할인지 한 곳에서 판정)를 추가하고 ② `app_private.task_json`·`app_private.task_brief_json`이 호출자가 agent이고 일감 payload에 `restrictedToAdmin=true`가 있으면 `payload`를 `null`로 내려 보내게 하며 ③ `public.v1_claim_task`는 agent가 restricted 일감을 id로 수령하려 하면 idempotency 기록 전에 `NOT_FOUND`로 거절하고 ④ `public.v1_claim_next_task`는 후보·기존 임대 조회에서 agent에게 restricted 일감을 뺀다. 판정은 A15의 `app_private.restricted_to_admin(jsonb)`를 그대로 쓴다. 관리자 응답과 비-restricted 일감 응답은 그대로다.
