@@ -570,6 +570,14 @@
 - **영향**: 응답 필드·오류 코드 의미 변화 없음(`leaseExpiresAt`·`leaseMaxAt`·`heartbeatCount` 그대로). 동시 임대 1건·같은 업무 재요청 시 같은 임대·다른 업무 `ACTIVE_LEASE_EXISTS` 동작 그대로. 동작이 길어진 임대는 회수(reclaim) 시점만 늦춘다 — 만료 판정은 여전히 `locked_until` 기준이다. `MASTER_SPEC.md` §8의 “기본 임대 20분” 서술은 **고치지 않았다**: AGENTS.md §6이 MASTER_SPEC 원문 유지와 변경 시 별도 승인·CI 무결성 해시 갱신을 요구하므로, 이번에는 DECISIONS에 변경을 남기고 MASTER_SPEC 수정은 사용자 승인 후 별도 PR로 남긴다.
 - **검증**: INTEGRATION `A13 default lease interval` 3건 — ① 선점 직후 `leaseExpiresAt`이 +60분(58~62분)이고 `locked_until - lease_started_at`이 60분 ② 하트비트가 60분씩 연장되고, 임대 시작 +상한(100분) 근처에서는 `leaseMaxAt`으로 잘리며, +100분을 지나면 `CONFLICT/LEASE_MAX_REACHED` ③ 활성 정책 `limit.lease_interval_minutes=30`이 있으면 기본값보다 우선. 전체 `npx vitest run --no-file-parallelism` **32파일 431건 통과**(INTEGRATION 210 + UNIT/MOCK 221).
 - **확인하지 않은 것**: 호스팅 Supabase에 미적용 → 실제 사이트의 `/agent` 임대 만료 표시는 아직 20분. REAL-APP 아님.
+## D-071 '최근 접속'의 하트비트는 행 인증된 실행자 이벤트만 센다
+
+- **결정**: `app_private.agent_last_seen`의 하트비트 출처를 `tasks.last_heartbeat_at`(claimed_by 기준)이 아니라 **`actor_entity_id = 실행자`인 `events.event_type='task.heartbeat'` 이벤트**만으로 좁힌다(새 마이그레이션 `20261213050000_a14_last_seen_heartbeat_actor.sql`). `login`(실행자 본인의 `binding.availability_observed`)·`event`(그 밖의 실행자 이벤트)·tie-break(heartbeat > login > event)는 D-068 그대로다.
+- **이유**: A11/D-068에서 `tasks.last_heartbeat_at`을 `claimed_by = 실행자` + `heartbeat_count > 0`으로 좁혔지만, `heartbeat_lease_impl`은 **관리자**가 남의 임대를 대신 연장해도 `claimed_by`를 그대로 두고 `last_heartbeat_at`·`heartbeat_count`만 갱신한다. 그래서 관리자가 대신 보낸 하트비트가 그 실행자의 '최근 접속'으로 보였다 — Codex 재리뷰 P2("Attribute heartbeats to their authenticated actor", 2026-12-12T18:58Z)와 뮤즈 R1 지적 1의 남은 부분(EXECUTE b1933c9b).
+- **대가**: 하트비트 이벤트가 보존 정책(P7 retention)으로 삭제되면 그 실행자의 하트비트 기록도 최근 접속에서 사라진다. 추정으로 채우지 않는다는 원칙(AGENTS.md §3)을 택했다. 이벤트 보존 기간이 짧아 문제가 되면 하트비트 작성자 컬럼을 별도로 남기는 후속 변경이 필요하다(이번 범위 아님).
+- **영향**: 응답 필드·이름·타입 변화 없음. 관리자 전용 경로만. 쿼리는 events(actor, event_type) 인덱스를 그대로 쓴다. 비용·권한·RLS 변화 없음.
+- **검증**: INTEGRATION `A11 agent last seen` 7건(기존 6 + 추가 1) — 추가 1건은 관리자가 에이전트의 임대를 대신 하트비트해도(claimed_by=에이전트, heartbeat_count=1, 이벤트 actor=관리자) 에이전트의 `lastSeenSource`가 변하지 않고, 이어서 에이전트 본인이 하트비트하면 `heartbeat`가 되는지 확인한다. origin/main(A12·A13·D-069~D-073) 병합 후 전체 32파일 439건 통과(INTEGRATION 218 · UNIT/MOCK 221).
+- **확인하지 않은 것**: 호스팅 Supabase 미적용 → 운영 `/agents` 화면 미검증. REAL-APP 아님.
 ## D-072 PLAN 총괄 고정 배정은 임대 회수·실패 재시도에서도 유지한다
 
 - **결정**: (1) A12 마이그레이션(`20261213020000_a12_plan_owner_routing.sql`, 아직 어느 환경에도 적용되지 않은 이 PR의 파일)에 `BEFORE UPDATE` 트리거 `app_private.tasks_keep_plan_owner`를 추가한다. `kind='PLAN'`·`payload.planOwnerHandle` 존재(A12가 배정한 업무)이고, 상태가 `open`으로 돌아가면서 `assigned_to = claimed_by`인 '수령자 복사' 배정이 null로 지워지는 순간 `app_private.plan_owner_agent()`로 배정을 되돌린다. 총괄이 없으면(`null`) 기존처럼 배정 없이 둔다. (2) `app_private.submit_user_input_impl`의 `search_path`를 `public`→`''`로 고정한다(AGENTS.md §4). 본문 객체 참조는 모두 `app_private.*`로 한정되어 있고 남는 것은 `pg_catalog`뿐이다.

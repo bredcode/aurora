@@ -6648,6 +6648,50 @@ describe('A11 agent last seen', () => {
     )
   })
 
+  it('does not credit a heartbeat an administrator sent on the agent lease', async () => {
+    const one = await agentId('agent1')
+
+    const taskId = await createTask('최근 접속 관리자 대리 하트비트')
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok).toBe(true)
+
+    // The agent's own claim is its last record (event).
+    let listed = await call<{
+      agents: { name: string; lastSeenAt: string | null; lastSeenSource: string | null }[]
+    }>('admin', 'public.v1_list_agents')
+    let row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('event')
+    const claimedAt = row?.lastSeenAt
+
+    // An administrator extends the agent's lease. claimed_by stays the agent, but the
+    // heartbeat event's actor is the administrator, so it is not the agent's access.
+    const proxyBeat = await call('admin', 'public.v1_heartbeat_lease', `'${taskId}', '대신 연장'`)
+    expect(proxyBeat.ok).toBe(true)
+    const stored = await query<{ claimed_by: string; heartbeat_count: number }>(
+      `select claimed_by, heartbeat_count from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(stored[0].claimed_by).toBe(one)
+    expect(stored[0].heartbeat_count).toBe(1)
+    const beatActors = await query<{ actor_entity_id: string }>(
+      `select actor_entity_id from app_private.events
+        where event_type = 'task.heartbeat' and target_id = '${taskId}'`,
+    )
+    expect(beatActors).toHaveLength(1)
+    expect(beatActors[0].actor_entity_id).not.toBe(one)
+
+    listed = await call('admin', 'public.v1_list_agents')
+    row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('event')
+    expect(row?.lastSeenAt).toBe(claimedAt)
+
+    // The agent's own heartbeat is its own record.
+    const ownBeat = await call('agent', 'public.v1_heartbeat_lease', `'${taskId}', '내가 연장'`)
+    expect(ownBeat.ok).toBe(true)
+    listed = await call('admin', 'public.v1_list_agents')
+    row = listed.data.agents.find((agent) => agent.name === 'Agent One')
+    expect(row?.lastSeenSource).toBe('heartbeat')
+  })
+
   it("takes only the executor's own binding contact as login, not an administrator observation", async () => {
     const one = await agentId('agent1')
 
