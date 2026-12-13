@@ -64,6 +64,7 @@
 .room-seat:hover { border-color: #c8d5e5; }
 .room-floor button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
 .seat-person { min-width: 0; max-width: 100%; gap: 5px; }
+.room-app-icon { flex: none; border-radius: 25%; object-fit: contain; }
 .seat-person strong, .seat-task {
   overflow: hidden;
   text-overflow: ellipsis;

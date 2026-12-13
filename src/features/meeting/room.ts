@@ -1,9 +1,11 @@
 import { auroraApi, type AdminTaskItem, type AgentSummary, type ApiEnvelope, type RpcClient } from '../../lib/auroraApi'
+import { appsByAgent, type RoomApp } from './appIcons'
 
 export type RoomTask = Pick<AdminTaskItem, 'id' | 'title' | 'objective' | 'kind' | 'status' | 'claimedBy' | 'assignedTo' | 'lockedUntil' | 'updatedAt'>
 export type Activity = '선점 중' | '임대 만료' | '임대 미확인' | '배정 대기'
 export interface Seat {
   agent: AgentSummary
+  apps: RoomApp[]
   tasks: { task: RoomTask; activity: Activity }[]
 }
 
@@ -15,8 +17,8 @@ interface RoomSnapshot {
 
 const order: Record<Activity, number> = { '선점 중': 0, '임대 만료': 1, '임대 미확인': 2, '배정 대기': 3 }
 
-export function seatAgents(agents: AgentSummary[], tasks: RoomTask[], readAt: number): Seat[] {
-  const seats = agents.map((agent): Seat => ({ agent, tasks: [] }))
+export function seatAgents(agents: AgentSummary[], tasks: RoomTask[], readAt: number, apps = new Map<string, RoomApp[]>()): Seat[] {
+  const seats = agents.map((agent): Seat => ({ agent, apps: apps.get(agent.id) ?? [], tasks: [] }))
   const byId = new Map(seats.map((seat) => [seat.agent.id, seat]))
   // A claim can move between the two reads. Use the newest observation of its ID once.
   const latest = new Map<string, RoomTask>()
@@ -60,8 +62,9 @@ async function readQueue(client: RpcClient, status: 'claimed' | 'open'): Promise
 }
 
 export async function readRoom(client: RpcClient): Promise<ApiEnvelope<RoomSnapshot>> {
-  const [roster, claims, assignments] = await Promise.all([
+  const [roster, claims, assignments, bindings] = await Promise.all([
     auroraApi.listAgents(client, 100), readQueue(client, 'claimed'), readQueue(client, 'open'),
+    auroraApi.listBindings(client, { limit: 100 }),
   ])
   if (!roster.ok || !roster.data) return { ...roster, data: null }
   if (!claims.ok || !claims.data) return { ...claims, data: null }
@@ -70,7 +73,8 @@ export async function readRoom(client: RpcClient): Promise<ApiEnvelope<RoomSnaps
   return {
     ...roster,
     data: {
-      seats: seatAgents(roster.data.agents, [...claims.data.tasks, ...assignments.data.tasks], readAt),
+      seats: seatAgents(roster.data.agents, [...claims.data.tasks, ...assignments.data.tasks], readAt,
+        appsByAgent(bindings.ok ? bindings.data?.bindings ?? [] : [])),
       readAt,
       partial: claims.data.partial || assignments.data.partial,
     },

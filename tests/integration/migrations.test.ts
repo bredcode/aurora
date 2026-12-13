@@ -13,7 +13,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { seatAgents } from '../../src/features/meeting/room'
-import type { AdminTaskListData, AgentListData } from '../../src/lib/auroraApi'
+import { appsByAgent } from '../../src/features/meeting/appIcons'
+import type { AdminTaskListData, AgentListData, BindingListData } from '../../src/lib/auroraApi'
 
 const MIGRATIONS_DIR = join(process.cwd(), 'supabase', 'migrations')
 
@@ -4519,11 +4520,14 @@ describe('P6 admin lists', () => {
     const assignedId = await createTask('회의실 다음 업무')
     const nextAgent = await entityIdFor(AGENT2_UID)
     await db.query('update app_private.tasks set assigned_to = $1 where id = $2', [nextAgent, assignedId])
+    await createBinding({ agentUid: AGENT2_UID, appName: '키링', lifecycle: 'active' })
 
     const roster = await call<AgentListData>('admin', 'public.v1_list_agents', '100')
     const claims = await call<AdminTaskListData>('admin', 'public.v1_list_tasks', "'claimed'")
     const assignments = await call<AdminTaskListData>('admin', 'public.v1_list_tasks', "'open'")
-    const seats = seatAgents(roster.data.agents, [...claims.data.tasks, ...assignments.data.tasks], Date.now())
+    const bindings = await call<BindingListData>('admin', 'public.v1_list_bindings', 'null, null, 100')
+    const seats = seatAgents(roster.data.agents, [...claims.data.tasks, ...assignments.data.tasks], Date.now(), appsByAgent(bindings.data.bindings))
+    expect(seats.find(({ agent }) => agent.id === nextAgent)?.apps).toEqual(['keyring'])
 
     expect(seats.find(({ agent }) => agent.handle === 'agent1')?.tasks).toMatchObject([
       { activity: '선점 중', task: { id: claimId, title: '회의실 선점 업무' } },

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readRoom, seatAgents, type RoomTask } from '../../src/features/meeting/room'
+import { appsByAgent } from '../../src/features/meeting/appIcons'
 import type { AgentSummary, RpcClient } from '../../src/lib/auroraApi'
 
 const roster: AgentSummary[] = ['a', 'b'].map((id) => ({ id, name: '동명', handle: id, kind: 'agent', status: 'active' }))
@@ -11,6 +12,19 @@ const task: RoomTask = {
 const ok = (data: unknown) => ({ data: { ok: true, code: 'OK', message: 'OK', data }, error: null })
 
 describe('meeting room read contract', () => {
+  it('matches registered app names and deduplicates eligible bindings per agent in RPC order', () => {
+    const binding = { agentId: 'a', userDisabled: false, lifecycle: 'active' }
+    const apps = appsByAgent([
+      ...['Ｐｉｃｋｌｅ', '피클', '키링 (Keyring)', 'vooy', 'Meta Muse', '큐', 'rescue'].map(appName => ({ ...binding, appName })),
+      { ...binding, agentId: 'b', appName: '큐', userDisabled: true },
+      { ...binding, agentId: 'b', appName: '키링', lifecycle: 'eos' },
+      { ...binding, agentId: 'b', appName: '피클', lifecycle: 'disabled' },
+      { ...binding, agentId: 'b', appName: 'rescue' },
+    ])
+    expect(apps.get('a')).toEqual(['pickle', 'keyring', 'vooy', 'muse', 'cue'])
+    expect(apps.has('b')).toBe(false)
+  })
+
   it('matches duplicate names by the actual claimant, and only shows explicitly assigned open work', () => {
     const seats = seatAgents(roster, [task, { ...task, id: 'next', status: 'open' },
       { ...task, id: 'unassigned', status: 'open', assignedTo: null }, { ...task, id: 'done', status: 'done' }], at)
@@ -32,6 +46,7 @@ describe('meeting room read contract', () => {
   it('continues a paged queue and excludes completed history from RPC requests', async () => {
     const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
       if (name === 'v1_list_agents') return ok({ agents: roster })
+      if (name === 'v1_list_bindings') return ok({ bindings: [{ agentId: 'b', appName: '피클', lifecycle: 'active' }] })
       expect(name).toBe('v1_list_tasks')
       expect(['claimed', 'open']).toContain(args.p_status)
       if (args.p_status === 'open') return ok({ tasks: [], total: 0, nextOffset: null })
@@ -42,8 +57,20 @@ describe('meeting room read contract', () => {
     })
     const answer = await readRoom({ rpc } as unknown as RpcClient)
     expect(answer.data?.seats[0].tasks).toHaveLength(101)
+    expect(answer.data?.seats[0].apps).toEqual(['pickle'])
     expect(answer.data?.partial).toBe(false)
-    expect(rpc).toHaveBeenCalledTimes(4)
+    expect(rpc).toHaveBeenCalledTimes(5)
+    expect(rpc).toHaveBeenCalledWith('v1_list_bindings', { p_limit: 100, p_lifecycle: null, p_availability: null })
+  })
+
+  it('keeps the room usable when the optional app binding read fails', async () => {
+    const rpc = vi.fn(async (name: string) => {
+      if (name === 'v1_list_bindings') throw new Error('offline')
+      return name === 'v1_list_agents' ? ok({ agents: roster }) : ok({ tasks: [], total: 0, nextOffset: null })
+    })
+    const answer = await readRoom({ rpc } as unknown as RpcClient)
+    expect(answer.ok).toBe(true)
+    expect(answer.data?.seats.map(seat => seat.apps)).toEqual([[], []])
   })
 
   it('propagates denied or unavailable reads instead of reporting idle agents', async () => {

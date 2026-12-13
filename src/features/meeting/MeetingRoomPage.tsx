@@ -6,6 +6,7 @@ import { Avatar, AdminGate, ApiFailure, Empty, Loading, PageHeader } from '../ad
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { useMediaQuery } from '../../lib/useMediaQuery'
 import { readRoom, type Seat } from './room'
+import { appLabels } from './appIcons'
 import './meeting.css'
 
 const kst = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Seoul' })
@@ -16,6 +17,13 @@ function timestamp(value?: number | string | null) {
 
 const sourceLabels: Record<string, string> = { heartbeat: '하트비트', event: '감사 이벤트', login: '바인딩 관측' }
 
+function SeatAvatar({ seat, small = false }: { seat: Seat; small?: boolean }) {
+  const app = seat.apps[0]
+  if (!app) return <Avatar name={seat.agent.name} size={small ? 'sm' : 'md'} />
+  const size = small ? 30 : 38
+  return <img className="room-app-icon" src={`/app-icons/${app}.jpg`} alt={appLabels[app]} width={size} height={size} />
+}
+
 function SeatDetail({ seat, panelRef, returnToSeats }: {
   seat: Seat
   panelRef: RefObject<HTMLElement>
@@ -25,10 +33,11 @@ function SeatDetail({ seat, panelRef, returnToSeats }: {
   return (
     <section className="card room-detail" aria-label="선택한 에이전트" tabIndex={-1} ref={panelRef}>
       <div className="room-person">
-        <Avatar name={agent.name} />
+        <SeatAvatar seat={seat} />
         <div>
           <h2 className="section-title">{agent.name}</h2>
           {agent.handle && <p className="card-meta">@{agent.handle}</p>}
+          {seat.apps.length > 0 && <p className="card-meta">등록 앱 · {seat.apps.map(app => appLabels[app]).join(', ')}</p>}
         </div>
         {returnToSeats && <button type="button" className="btn btn--ghost" onClick={returnToSeats}>좌석으로</button>}
       </div>
@@ -97,7 +106,8 @@ function RoomBoard({ client }: { client: SupabaseClient }) {
   function renderSeats(row: Seat[]) {
     return (
       <div className="room-seats">
-        {row.map(({ agent, tasks }) => {
+        {row.map((seat) => {
+          const { agent, tasks } = seat
           const first = tasks[0]
           return (
             <button
@@ -108,7 +118,7 @@ function RoomBoard({ client }: { client: SupabaseClient }) {
               title={agent.handle ? `${agent.name} (@${agent.handle})` : agent.name}
               onClick={() => selectSeat(agent.id)}
             >
-              <span className="seat-person"><Avatar name={agent.name} size="sm" /><strong>{agent.name}</strong></span>
+              <span className="seat-person"><SeatAvatar seat={seat} small /><strong>{agent.name}</strong></span>
               <span className="room-tag" data-activity={first?.activity}>{first?.activity ?? '조회 업무 없음'}</span>
               {first && <span className="seat-task">{first.task.title}</span>}
             </button>
