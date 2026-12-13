@@ -690,6 +690,19 @@
 
 ---
 
+## D-083 restrictedToAdmin 마스킹의 재생·claim 경쟁 잔여 우회를 막는다 (A19 후속)
+
+- **결정**: 새 마이그레이션 `20261213120000_a22_restricted_replay_guard.sql`에서 ① 멱등 재생(idempotency replay) 응답을 돌려주는 유일한 지점인 `app_private.idempotency_begin`이 **현재 시점의 제한 상태를 다시 판정**해, agent 호출자이고 그 일감이 지금 `restrictedToAdmin`이면 응답의 `data.task.payload`·`data.tasks[].payload`만 `null`로 바꾼다(새 헬퍼 `app_private.mask_replayed_task_payload`·`mask_replay_task_json`). 응답의 다른 필드와 `ok/code/data` 구조는 그대로이고, 임대·실패·제출 상태 전이를 다시 실행하지 않아 멱등성도 유지된다. ② `app_private.claim_task_impl`이 `for update`로 최신 행을 잠근 **직후** 제한 여부를 다시 보고, 비관리자면 A19의 `v1_claim_task` 입구 검사와 같은 기준·존재 숨김(`NOT_FOUND`)으로 거절한다. A19의 선행 검사는 그대로 둔다.
+- **이유**: 2026-12-13 일감 6dae8332(A19 후속). A19는 쓰기 응답을 만들 때 `task_json`/`task_brief_json`에서 가렸지만, ① 재생 분기는 저장된 응답을 그대로 돌려주고(v1_claim_next_task만 R1에서 재판정을 넣었음) ② claim은 표식을 잠금 없이 먼저 읽고 잠금 뒤에는 적격성만 다시 봤다. 두 경로 모두 실제로 재현했다(A22 마이그레이션을 제외한 PGlite INTEGRATION): 표식이 없는 일감을 heartbeat(request_id)로 응답받은 뒤 관리자가 표식을 붙이면 같은 request_id 재생이 `constraints:['사전 민감 제약']` payload를 다시 돌려줬고(같은 시점 새 heartbeat 응답은 `null`), `claim_task_impl`을 직접 부르면 restricted open 일감이 `ok:true`로 수령됐다(상태 `claimed`).
+- **왜 idempotency_begin 한 곳인가**: 쓰기 RPC마다 재생 분기를 복제하면 목록이 늘 때마다 빠뜨릴 수 있다. 저장 응답을 돌려주는 지점이 하나이므로 A19가 직렬화 두 곳에서 가린 것과 같은 방식으로 여기서 한 번에 적용한다. 재생 응답의 `data.task.id`는 남겨 두어 `v1_claim_next_task`의 기존 재판정(존재 숨김 `NOT_FOUND`)이 그대로 동작한다.
+- **왜 claim_task_impl 인가**: `v1_claim_task`(직접 수령)와 `v1_claim_next_task`(후보 선택)가 모두 이 함수로 수렴하고, 후보 조회~잠금 사이 경쟁도 여기서 닫힌다. 잠금 뒤 최신 행을 보므로 잠금 없이 읽는 선행 검사와 달리 경쟁이 남지 않는다.
+- **테스트로 확인한 것**: INTEGRATION 7건 신규(`A22 restricted replay guard`) — ① 표식이 붙은 뒤 heartbeat 재생은 payload `null`·`replayed:true`이고 `heartbeatCount`·`leaseExpiresAt` 등 다른 필드는 그대로, DB의 하트비트 횟수도 늘지 않음(상태 전이 미실행) ② 실패 보고 재생도 payload `null`이고 `fromStatus`·`toStatus`·`attemptCount` 유지 ③ 제출 오류 응답(`ALREADY_SUBMITTED`, task brief 포함)의 재생도 agent에게 payload `null` ④ admin 재생은 restricted payload 그대로 ⑤ 잠금 경로(`claim_task_impl` 직접 호출)는 표식이 있으면 agent에게 `NOT_FOUND`·일감 open 유지, admin은 수령 ⑥ 비-restricted 재생 응답은 `data` 전체가 이전과 동일 ⑦ 재정의 함수들의 `search_path=""` 유지. 전체 `npx vitest run --no-file-parallelism` **39파일 529건 통과**(INTEGRATION 253 · UNIT/MOCK 276).
+- **번호**: A20·D-080은 열린 PR #51(로그아웃), A21·D-082는 열린 PR #52(코딩 풀 교차검증)가 사용해 이 후속은 **A22·D-083**으로 적는다.
+- **확인하지 않은 것**: 호스팅 Supabase 미적용(파일만 올림) → 운영 DB의 실제 재생 응답은 미검증. REAL-APP 아님. 경쟁 시나리오는 동시 트랜잭션 두 개를 실제로 겹쳐 돌린 것이 아니라, 잠금 이후 재검사 경로를 직접 호출해 확인했다.
+- **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
+
+---
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |
