@@ -111,6 +111,7 @@ export function AgentsPage() {
       <PageHeader
         eyebrow="연결 · AI 인력"
         title="AI 인력"
+        actions={<Link to="/meeting-room" className="btn">회의실 열기</Link>}
         lead="인격과 능력, 주·부업무, 연결 바인딩, 최근 업무와 성과 평가를 한 화면에서 봅니다. 능력 선언은 실제 실행 증거와 구분해 표시합니다."
       />
       <AdminGate operator={operator}>

@@ -11,6 +11,7 @@ import { LearningPage } from '../features/learning/LearningPage'
 import { ChatPage } from '../features/chat/ChatPage'
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
 import { AgentsPage } from '../features/agents/AgentsPage'
+import { MeetingRoomPage } from '../features/meeting/MeetingRoomPage'
 import { TasksPage } from '../features/tasks/TasksPage'
 import { GoalsPage } from '../features/goals/GoalsPage'
 import { CollaborationPage } from '../features/collaboration/CollaborationPage'
@@ -37,6 +38,7 @@ export function App() {
           <Route path="chat" element={<ChatPage />} />
           <Route path="workspaces" element={<WorkspacesPage />} />
           <Route path="agents" element={<AgentsPage />} />
+          <Route path="meeting-room" element={<MeetingRoomPage />} />
           <Route path="apps" element={<AppsPage />} />
           <Route path="tasks" element={<TasksPage />} />
           <Route path="goals" element={<GoalsPage />} />

@@ -12,6 +12,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
+import { seatAgents } from '../../src/features/meeting/room'
+import type { AdminTaskListData, AgentListData } from '../../src/lib/auroraApi'
 
 const MIGRATIONS_DIR = join(process.cwd(), 'supabase', 'migrations')
 
@@ -4509,6 +4511,25 @@ describe('P6 workspaces and goals', () => {
 // Admin lists: tasks, threads, agents, settings, events (§12.1)
 // ---------------------------------------------------------------------------
 describe('P6 admin lists', () => {
+  it('joins meeting seats to claimed and assigned work using the deployed RPC field names', async () => {
+    const claimId = await createTask('회의실 선점 업무')
+    expect((await claimTask(claimId)).ok).toBe(true)
+    const assignedId = await createTask('회의실 다음 업무')
+    const nextAgent = await entityIdFor(AGENT2_UID)
+    await db.query('update app_private.tasks set assigned_to = $1 where id = $2', [nextAgent, assignedId])
+
+    const roster = await call<AgentListData>('admin', 'public.v1_list_agents', '100')
+    const claims = await call<AdminTaskListData>('admin', 'public.v1_list_tasks', "'claimed'")
+    const assignments = await call<AdminTaskListData>('admin', 'public.v1_list_tasks', "'open'")
+    const seats = seatAgents(roster.data.agents, [...claims.data.tasks, ...assignments.data.tasks], Date.now())
+
+    expect(seats.find(({ agent }) => agent.handle === 'agent1')?.tasks).toMatchObject([
+      { activity: '선점 중', task: { id: claimId, title: '회의실 선점 업무' } },
+    ])
+    expect(seats.find(({ agent }) => agent.id === nextAgent)?.tasks).toMatchObject([
+      { activity: '배정 대기', task: { id: assignedId, title: '회의실 다음 업무' } },
+    ])
+  })
   interface TaskItem {
     id: string
     title: string
