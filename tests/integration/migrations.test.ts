@@ -8040,3 +8040,99 @@ describe('A22 restricted replay guard', () => {
     }
   })
 })
+
+describe('A23 claim re-entry restriction guard', () => {
+  const restrictedPayload = `'{"objective":"관리자 전용 목표","constraints":["관리자 전용 제약"],"restrictedToAdmin":true}'::jsonb`
+
+  async function insertTaskA23(title: string, payload = `'{}'::jsonb`): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload, created_at, updated_at)
+       values ('${title}', 'EXECUTE', 'open', 50, ${payload}, now(), now())
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  async function leaseOf(taskId: string): Promise<{ locked_until: string; version: number; claimed_by: string | null }> {
+    const rows = await query<{ locked_until: string; version: number; claimed_by: string | null }>(
+      `select locked_until, version, claimed_by from app_private.tasks where id = '${taskId}'`,
+    )
+    return rows[0]
+  }
+
+  it('rejects an agent re-entry once the lease becomes restricted and leaves the lease untouched', async () => {
+    const { taskId } = await claimedTaskWithToken('재접속 제한 일감')
+    const before = await leaseOf(taskId)
+
+    // A19 선행 검사와 잠금 사이에 관리자가 표식을 붙인 경쟁의 종료 상태.
+    await query(`update app_private.tasks set payload = ${restrictedPayload} where id = '${taskId}'`)
+
+    const again = await claimTask(taskId, 'agent')
+    expect(again.ok).toBe(false)
+    expect(again.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(again)).not.toContain('관리자 전용')
+
+    const after = await leaseOf(taskId)
+    expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
+    expect(after.version).toBe(before.version)
+    expect(after.claimed_by).toBeTruthy()
+  })
+
+  it('lets the admin re-enter the same restricted lease with its payload', async () => {
+    const taskId = await insertTaskA23('관리자 재접속', restrictedPayload)
+    const first = await claimTask(taskId, 'admin')
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+
+    const again = await claimTask(taskId, 'admin')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect((again.data as { reconnected?: boolean }).reconnected).toBe(true)
+    expect(again.data.task.payload).toMatchObject({
+      restrictedToAdmin: true,
+      constraints: ['관리자 전용 제약'],
+    })
+  })
+
+  it('keeps a non-restricted re-entry response the same', async () => {
+    const taskId = await createTask('공개 재접속')
+    const first = await claimTask(taskId, 'agent')
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    const before = await leaseOf(taskId)
+
+    const again = await claimTask(taskId, 'agent')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect((again.data as { reconnected?: boolean }).reconnected).toBe(true)
+    expect(again.data.task.id).toBe(taskId)
+    expect(again.data.leaseExpiresAt).toBe(first.data.leaseExpiresAt)
+    expect(again.data.task.payload).toEqual({})
+
+    const after = await leaseOf(taskId)
+    expect(new Date(after.locked_until).getTime()).toBe(new Date(before.locked_until).getTime())
+    expect(after.version).toBe(before.version)
+  })
+
+  it('keeps the A22 post-lock rejection for a new claim of a restricted task', async () => {
+    const taskId = await insertTaskA23('새 선점 제한 일감', restrictedPayload)
+    await db.exec(`set request.jwt.claim.sub = '${AGENT_UID}';`)
+    const rows = await query<{ r: Envelope }>(
+      `select app_private.claim_task_impl(app_private.current_entity(), '${taskId}') as r`,
+    )
+    await db.exec(`set request.jwt.claim.sub = '';`)
+
+    expect(rows[0].r.ok).toBe(false)
+    expect(rows[0].r.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(rows[0].r)).not.toContain('관리자 전용')
+
+    const stored = await leaseOf(taskId)
+    expect(stored.claimed_by).toBeNull()
+  })
+
+  it('keeps a fixed search_path on the redefined claim_task_impl', async () => {
+    const rows = await query<{ config: string[] | null }>(
+      `select p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private' and p.proname = 'claim_task_impl'`,
+    )
+    expect(rows.length).toBe(1)
+    expect(rows[0].config ?? []).toContain('search_path=""')
+  })
+})

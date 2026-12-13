@@ -34,13 +34,15 @@
 | A19 쓰기 응답 마스킹 | 이 PR | 쓰기 응답(claim·claim_next·heartbeat·submit·실패 보고·검수)에서도 `restrictedToAdmin` 일감의 `payload`를 agent에게 내려 보내지 않는다 — `viewer_is_agent()` + `task_json`/`task_brief_json` 마스킹, agent의 id 수령은 `NOT_FOUND`, `claim_next` 후보 제외 (D-078) | INTEGRATION 8건 신규(전체 39파일 522건) · 호스팅 DB 미적용 |
 | A21 코딩 풀·교차검증 | 이 PR | 뮤즈(js·kn)에 코딩 역량(`develop`·`code_change`·`pr_create`·`bug_fix`)을, 머스크(msk)에 뮤즈 리뷰 역량(`code_review_muse`)을 주어 코딩·리뷰 일감을 풀로 열고, `claim_task_eligible`이 리뷰 일감(`code_review_muse`·`code_review_cue`)에서 **그 코드를 쓴 실행자 본인**을 수령 단계에서 거절한다(선행·payload.fixTaskId·부모·같은 PR 최근 코딩 일감 순으로 작성자 판정, 관리자 예외) (D-082) | INTEGRATION 12건 신규 · 호스팅 DB 적용·실DB 시뮬레이션 별도 확인 |
 | A22 재생·claim 경쟁 마스킹 보완 | 이 PR | A19 후속 — 멱등 재생 응답(`idempotency_begin`)에서 현재 제한 상태를 재판정해 agent에게 `data.task.payload`·`data.tasks[].payload`를 가리고, `claim_task_impl`의 `for update` 직후 제한 여부를 재검사해 비관리자면 `NOT_FOUND`로 거절한다. 응답 구조·상태 전이·멱등성은 그대로 (D-083) | INTEGRATION 7건 신규(A22, 전체 39파일 529건) · 호스팅 DB 미적용 |
+| A23 재접속 제한 재검사 | 이 PR | A22 후속 — `claim_task_impl`의 기존 임대 재접속 분기가 `for update` 뒤 최신 행의 제한 여부를 재검사해 비관리자면 `NOT_FOUND`. 비-restricted 재접속·관리자 재접속 응답은 그대로 (D-085) | INTEGRATION 5건 신규(A23, 전체 40파일 557건) · 호스팅 DB 미적용 · 두 연결 경합 미실측 |
 
-현재 합계: **INTEGRATION 265건 · UNIT/MOCK 276건 · 합계 541건 · REAL-APP 0건.** (A17·A18·A19·A21·A22, 39파일)
+현재 합계: **INTEGRATION 271건 · UNIT/MOCK 286건 · 합계 557건 · REAL-APP 0건.** (A21·A22·A23 및 P6 회의실 병합 후 실측, 40파일)
 A17(D-079) 측정: `npx vitest run --no-file-parallelism` **38파일 509건 통과**(A17 단독 시점 — `observedAt.test.ts` 4건·`observedAtField.test.tsx` 5건, R1 경고 동작 포함). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기 가상 키보드·터치 조작.
 A18(D-077) 측정: `npx vitest run --no-file-parallelism` **39파일 514건 통과**(A17 병합 후, `taskPayload.test.tsx` 5건 신규 — 4,500자 리뷰 전문 렌더·복사·Markdown 포함·예전 모양 호환). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 기기 320px 렌더, 외부 AI 앱의 4,000자 수집 한계(저장소 밖).
 A19(D-078) 측정: `npx vitest run --no-file-parallelism` **39파일 522건 통과**(A18 병합 후 — A19 INTEGRATION 8건 신규, INTEGRATION 246 · UNIT/MOCK 276). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 호스팅 DB 미적용.
 A21(D-082) 측정: `npx vitest run --no-file-parallelism` **39파일 534건 통과**(A19 병합 후, A21 12건 신규 — 코딩 풀 수령, 작성자 본인 거절 3방향, 선행·fixTaskId·부모·같은 PR 최근 작성자 판정, 링크 없는 리뷰, VERIFY 리뷰, claim 거절·pick-next 건너뜀). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 호스팅 DB 판정(PGlite INTEGRATION 아님), 실제 에이전트 계정의 왕복.
 A22(D-083) 측정: `npx vitest run --no-file-parallelism` **39파일 541건 통과**(A21 병합 후 — A22 INTEGRATION 7건 신규, INTEGRATION 265 · UNIT/MOCK 276). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 7파일 통과. **확인 안 함**: 호스팅 DB 미적용, 동시 트랜잭션 경쟁 실측.
+A23(D-085) 측정: `npx vitest run --no-file-parallelism` **40파일 557건 통과**(origin/main `c28c883` + A23 5건 — INTEGRATION 271 · UNIT/MOCK 286). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 7파일 통과. **확인 안 함**: 호스팅 DB 미적용, 두 연결의 실제 잠금 경합.
 UI-Core(D-063) 측정: `npx vitest run` **30파일 404건 통과**(Node 24.24.0, 셸 17건·레이아웃 4건 신규 포함).
 UI-Pages(D-064) 측정: `npx vitest run` **31파일 414건 통과**(Node 24.24.0, `uiPages.test.tsx` 10건 신규 포함).
 UI-Verify(D-065) 측정: 단위 테스트는 늘지 않았고(414건 그대로), 브라우저 스모크가 실제 Chromium에서 **4개 라우트 × 9개 해상도 + 테마 4가지 경우 × 4개 라우트 + 휴대폰 메뉴**를 확인합니다. 로컬(Node 24.24.0, Chrome for Testing 159 headless shell) 실행 **약 20초**, 통과.
