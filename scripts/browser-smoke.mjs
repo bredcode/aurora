@@ -393,7 +393,7 @@ async function checkThemes(){
   await applyPrefs(null)
   console.log('PASS light/dark palette from system preference and explicit choice on '+ROUTES.map(r=>r.path).join(', '))
 }
-// D-063's headline phone feature: five tabs, a fullscreen menu with all 20
+// D-063's headline phone feature: five tabs, a fullscreen menu with all 21
 // screens, Escape closing it and focus returning to the tab that opened it.
 async function checkPhoneMenu(){
   step = 'phone menu'
@@ -419,7 +419,7 @@ async function checkPhoneMenu(){
   assert.equal(menu.modal,'true','phone menu needs aria-modal')
   assert.equal(menu.labelled,'전체 메뉴')
   assert.equal(menu.searchFocused,true,'menu search must take focus')
-  assert.equal(menu.items,20,'phone menu must list the 15 admin menus + 5 tools')
+  assert.equal(menu.items,21,'phone menu must list the 15 admin menus + 6 tools')
   assert.ok(await evaluate('Boolean(document.querySelector(\'#mobile-menu a[href="/meeting-room"]\'))'), 'meeting room missing from mobile menu')
   assert.equal(menu.scrollLocked,'hidden','menu must lock the page behind it')
   const overflow = await overflowReport()
@@ -434,7 +434,7 @@ async function checkPhoneMenu(){
   assert.equal(restored.focus,'메뉴 열기','focus must return to the tab that opened the menu')
   assert.equal(restored.expanded,'false','menu tab must report it is closed')
   assert.notEqual(restored.scroll,'hidden','page scroll must be restored')
-  console.log('PASS phone menu 20 screens, search focus, Escape close, focus return')
+  console.log('PASS phone menu 21 screens, search focus, Escape close, focus return')
 }
 
 // ---------- compact row / detail sheet density (UI-Renewal, D-066) ----------

@@ -41,6 +41,7 @@ export const TOOL_ITEMS: NavItem[] = [
   { path: '/planning', label: '기획·검증', hint: 'PLAN DAG·검증', group: '도구', adminMenu: false },
   { path: '/learning', label: '학습·평가', hint: '제안·원복·성과', group: '도구', adminMenu: false },
   { path: '/migration', label: '이관·전환', hint: '읽기 전용 수집·비교·단위 전환', group: '도구', adminMenu: false },
+  { path: '/notices', label: '공지·회신', hint: '전체 공지·회신·재공지', group: '도구', adminMenu: false },
 ]
 
 export const NAV_GROUPS = ['오늘', '일', '기록', '연결', '시스템', '도구'] as const
