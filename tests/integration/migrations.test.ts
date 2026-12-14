@@ -10640,3 +10640,357 @@ describe('A34 notice ack loop', () => {
     expect(cfg.every((row) => (row.config ?? []).includes('search_path=""'))).toBe(true)
   })
 })
+describe('A37 x-api-key header support', () => {
+  type AgentEntity = { id: string; role: string; kind: string; name: string; handle: string | null; status: string }
+  type FeedData = {
+    tasks?: { id: string; status: string; title: string; objective?: string | null }[]
+    count?: number
+    entity?: AgentEntity
+    task?: { id: string; status: string; version: number; leaseToken?: string | null; payload?: Record<string, unknown> | null }
+  }
+
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  /** 운영에서는 관리자만 부르는 발급 헬퍼를 슈퍼유저로 실행한다. */
+  async function issueKey(uid = AGENT_UID, label = 'a37-header-key-test'): Promise<string> {
+    const agentId = await entityIdOf(uid)
+    const rows = await query<{ key: string }>(
+      `select app_private.issue_agent_key('${agentId}', '${label}') as key`,
+    )
+    return rows[0].key
+  }
+
+  /**
+   * 실제 에이전트의 curl 과 같은 조건: PostgREST 가 세션에 넣는 `request.headers` 를
+   * 그대로 흉내 낸 뒤 anon 롤 + JWT 없음으로 부른다. `headers` 가 null 이면 설정을 지운다.
+   */
+  async function callWithHeaders<T = Record<string, unknown>>(
+    headers: Record<string, unknown> | string | null,
+    key: string | null,
+    action: string,
+    args: Record<string, unknown> = {},
+    omitArgs = false,
+  ): Promise<Envelope<T>> {
+    const headerText = headers === null
+      ? null
+      : typeof headers === 'string'
+        ? headers
+        : JSON.stringify(headers)
+
+    await db.exec(
+      headerText === null
+        ? 'reset request.headers;'
+        : `set request.headers = '${headerText.replace(/'/g, "''")}';`,
+    )
+
+    try {
+      const keySql = key === null ? 'null' : `'${key}'`
+      const argSql = omitArgs
+        ? `${keySql}, '${action}'`
+        : `${keySql}, '${action}', '${JSON.stringify(args)}'::jsonb`
+
+      return await as('anon', '', () => rpc<Envelope<T>>('public.v1_agent_api', argSql))
+    } finally {
+      await db.exec('reset request.headers;')
+    }
+  }
+
+  const headersWith = (key: string) => ({ 'x-api-key': key, accept: '*/*', 'content-type': 'application/json' })
+
+  async function insertTask(options: {
+    title: string
+    status?: string
+    payload?: Record<string, unknown>
+  }): Promise<string> {
+    const id = crypto.randomUUID()
+    await query(
+      `insert into app_private.tasks (id, title, kind, status, priority, payload)
+       values ('${id}', '${options.title}', 'EXECUTE', '${options.status ?? 'open'}', 40,
+               '${JSON.stringify(options.payload ?? {})}'::jsonb)`,
+    )
+    return id
+  }
+
+  it('authenticates from the x-api-key header alone when p_api_key is empty', async () => {
+    const key = await issueKey()
+
+    for (const bodyKey of [null, '']) {
+      const who = await callWithHeaders<FeedData>(headersWith(key), bodyKey, 'whoami')
+
+      expect(who.ok, JSON.stringify(who)).toBe(true)
+      expect(who.code).toBe('OK')
+      expect(who.data.entity).toMatchObject({
+        id: await entityIdOf(AGENT_UID),
+        role: 'agent',
+        kind: 'agent',
+        name: 'Agent One',
+        handle: 'agent1',
+        status: 'active',
+      })
+      // 응답은 본문 키 경로와 같은 키 집합이다(헤더 때문에 새 필드가 생기지 않는다).
+      expect(Object.keys(who.data.entity ?? {}).sort()).toEqual(
+        ['handle', 'id', 'kind', 'name', 'role', 'status'],
+      )
+    }
+
+    // 헤더로 인증한 호출도 키 사용 시각을 남긴다(A30 last_used_at).
+    const used = await query<{ last_used_at: string | null }>(
+      'select last_used_at from app_private.agent_api_keys',
+    )
+    expect(used[0].last_used_at).not.toBeNull()
+  })
+
+  it('serves the same feed from the header key as from the body key', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: '헤더 키 피드 검증', payload: { objective: '헤더로 폴링' } })
+
+    const viaBody = await callWithHeaders<FeedData>(null, key, 'feed', { status: 'open', limit: 10 })
+    const viaHeader = await callWithHeaders<FeedData>(headersWith(key), null, 'feed', { status: 'open', limit: 10 })
+    const viaHeaderNoArgs = await callWithHeaders<FeedData>(headersWith(key), null, 'feed', {}, true)
+
+    expect(viaHeader.ok, JSON.stringify(viaHeader)).toBe(true)
+    const ids = (data: FeedData) => (data.tasks ?? []).map((task) => task.id)
+    expect(ids(viaHeader.data)).toContain(taskId)
+    expect(ids(viaHeader.data)).toEqual(ids(viaBody.data))
+    expect(viaHeader.data.count).toBe(viaBody.data.count)
+    // 경량 피드(A29) 그대로 — payload 는 목록에 실리지 않는다.
+    expect(JSON.stringify(viaHeader.data)).not.toContain('payload')
+    // p_args 를 생략해도 기본값('{}')으로 동작한다.
+    expect(ids(viaHeaderNoArgs.data)).toEqual(ids(viaHeader.data))
+  })
+
+  it('keeps the body p_api_key path unchanged (A30 regression)', async () => {
+    const key = await issueKey()
+
+    // 헤더 없음(빈 설정) + 본문 키 → 예전과 동일.
+    const who = await callWithHeaders<FeedData>(null, key, 'whoami')
+    expect(who.ok).toBe(true)
+    expect(who.data.entity?.handle).toBe('agent1')
+
+    // p_api_key 를 생략한 2인자 호출도 p_action 만으로 동작한다(기본값).
+    const twoArg = await callWithHeaders<FeedData>(headersWith(key), null, 'whoami', {}, true)
+    expect(twoArg.ok).toBe(true)
+
+    // 본문 키가 틀리면 헤더에 옳은 키가 있어도 인증되지 않는다(명시 인자 우선).
+    const wrong = `aur_live_${'0'.repeat(64)}`
+    const bodyWins = await callWithHeaders<FeedData>(headersWith(key), wrong, 'whoami')
+    expect(bodyWins.ok).toBe(false)
+    expect(bodyWins.code).toBe('UNAUTHENTICATED')
+
+    // 반대로 본문 키가 옳으면 헤더 키가 틀려도 본문으로 인증된다.
+    const bodyOk = await callWithHeaders<FeedData>(headersWith(wrong), key, 'whoami')
+    expect(bodyOk.ok).toBe(true)
+    expect(bodyOk.data.entity?.handle).toBe('agent1')
+  })
+
+  it('returns UNAUTHENTICATED when no key arrives in the body or the header', async () => {
+    const key = await issueKey()
+
+    const cases: { headers: Record<string, unknown> | string | null; bodyKey: string | null }[] = [
+      { headers: null, bodyKey: null },
+      { headers: '', bodyKey: null },
+      { headers: {}, bodyKey: null },
+      { headers: { accept: '*/*' }, bodyKey: null },
+      { headers: { 'x-api-key': '' }, bodyKey: null },
+      { headers: { 'x-api-key': '   ' }, bodyKey: null },
+      { headers: null, bodyKey: '   ' },
+      { headers: { 'x-api-key': 'aur_live_short' }, bodyKey: null },
+    ]
+
+    for (const item of cases) {
+      const response = await callWithHeaders<FeedData>(item.headers, item.bodyKey, 'whoami')
+      expect(response.ok, JSON.stringify({ item, response })).toBe(false)
+      expect(response.code).toBe('UNAUTHENTICATED')
+      // 키 원문·길이·앞자리를 응답에 싣지 않는다.
+      expect(JSON.stringify(response)).not.toContain(key)
+      expect(JSON.stringify(response)).not.toContain('aur_live_short')
+    }
+
+    // 위 거절이 '헤더 경로가 아예 안 되어서'가 아님을 같은 테스트에서 확인한다.
+    const withKey = await callWithHeaders<FeedData>(headersWith(key), null, 'whoami')
+    expect(withKey.ok).toBe(true)
+  })
+
+  it('returns UNAUTHENTICATED for a wrong or revoked header key', async () => {
+    const key = await issueKey()
+    const agentId = await entityIdOf(AGENT_UID)
+
+    const wrong = await callWithHeaders<FeedData>(headersWith(`aur_live_${'a'.repeat(64)}`), null, 'whoami')
+    expect(wrong.ok).toBe(false)
+    expect(wrong.code).toBe('UNAUTHENTICATED')
+
+    // 같은 헤더 경로로 옳은 키는 통한다(거절이 기능 부재 때문이 아님).
+    const good = await callWithHeaders<FeedData>(headersWith(key), null, 'whoami')
+    expect(good.ok).toBe(true)
+
+    // 취소한 키는 헤더로 와도 통하지 않는다.
+    await query(`select app_private.revoke_agent_key(id) from app_private.agent_api_keys where agent_id = '${agentId}'`)
+    const revoked = await callWithHeaders<FeedData>(headersWith(key), null, 'whoami')
+    expect(revoked.ok).toBe(false)
+    expect(revoked.code).toBe('UNAUTHENTICATED')
+
+    // 비활성 엔티티의 키도 마찬가지다 — 멈추기 전에는 헤더로 통하고, 멈춘 뒤에는 막힌다.
+    const other = await issueKey(AGENT2_UID, 'a37-paused')
+    const beforePause = await callWithHeaders<FeedData>(headersWith(other), null, 'whoami')
+    expect(beforePause.ok).toBe(true)
+    expect(beforePause.data.entity?.handle).toBe('agent2')
+
+    await query(`update app_private.entities set status = 'paused' where auth_user_id = '${AGENT2_UID}'`)
+    const paused = await callWithHeaders<FeedData>(headersWith(other), null, 'whoami')
+    expect(paused.ok).toBe(false)
+    expect(paused.code).toBe('UNAUTHENTICATED')
+  })
+
+  it('never raises when request.headers is missing, empty, not JSON or not an object', async () => {
+    const key = await issueKey()
+
+    const broken: (Record<string, unknown> | string | null)[] = [
+      null, // 설정 자체가 없음
+      '', // 빈 문자열
+      'not-json', // JSON 이 아님
+      '{"x-api-key":', // 잘린 JSON
+      '[]', // 배열
+      '"aur_live_value"', // 문자열
+      'null', // JSON null
+      '42', // 숫자
+      { 'x-api-key': { nested: 'value' } }, // 문자열이 아닌 값(중복 헤더 등)
+      { 'x-api-key': ['a', 'b'] }, // 배열 값
+      { 'x-api-key': 12345 }, // 숫자 값
+    ]
+
+    for (const headers of broken) {
+      const response = await callWithHeaders<FeedData>(headers, null, 'whoami')
+      expect(response.ok, JSON.stringify({ headers, response })).toBe(false)
+      expect(response.code).toBe('UNAUTHENTICATED')
+    }
+
+    // 같은 깨진 설정에서도 옳은 본문 키는 그대로 동작한다(헤더 처리가 인증을 막지 않는다).
+    const bodyOk = await callWithHeaders<FeedData>('not-json', key, 'whoami')
+    expect(bodyOk.ok).toBe(true)
+
+    // 깨진 설정을 모두 지우면 헤더 키가 다시 통한다(위 거절은 값 판정이지 예외가 아니다).
+    const recovered = await callWithHeaders<FeedData>(headersWith(key), null, 'whoami')
+    expect(recovered.ok).toBe(true)
+  })
+
+  it('finds the header name regardless of case and trims surrounding spaces', async () => {
+    const key = await issueKey()
+
+    const upper = await callWithHeaders<FeedData>({ 'X-Api-Key': key }, null, 'whoami')
+    expect(upper.ok, JSON.stringify(upper)).toBe(true)
+
+    const spaced = await callWithHeaders<FeedData>({ 'x-api-key': `  ${key}  ` }, null, 'whoami')
+    expect(spaced.ok).toBe(true)
+
+    // 같은 이름이 대소문자만 다르게 여러 번 오면 정확히 소문자인 쪽(PostgREST 정규화)을 쓴다.
+    const wrong = `aur_live_${'b'.repeat(64)}`
+    const both = await callWithHeaders<FeedData>({ 'x-api-key': wrong, 'X-Api-Key': key }, null, 'whoami')
+    expect(both.ok).toBe(false)
+    expect(both.code).toBe('UNAUTHENTICATED')
+  })
+
+  it('keeps the write path, masking boundary and action validation on the header path', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: '헤더 키 수령 검증', payload: { objective: '수령' } })
+
+    const claimed = await callWithHeaders<FeedData>(headersWith(key), null, 'claim', { taskId })
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task?.status).toBe('claimed')
+    expect(claimed.data.task?.leaseToken).toBeTruthy()
+    expect(
+      await query<{ status: string; claimed_by: string }>(
+        `select status, claimed_by from app_private.tasks where id = '${taskId}'`,
+      ),
+    ).toEqual([{ status: 'claimed', claimed_by: await entityIdOf(AGENT_UID) }])
+
+    const events = await query<{ event_type: string }>(
+      `select event_type from app_private.events where target_id = '${taskId}'`,
+    )
+    expect(events.map((row) => row.event_type)).toContain('task.claimed')
+
+    // 제한 표식 일감은 헤더 키로도 목록에 없고, id 로 수령할 수 없다(A19 경계 유지).
+    const restrictedId = await insertTask({
+      title: '관리자 전용',
+      payload: { objective: '비밀', restrictedToAdmin: true },
+    })
+    const feed = await callWithHeaders<FeedData>(headersWith(key), null, 'feed', { status: 'open', limit: 50 })
+    expect((feed.data.tasks ?? []).map((task) => task.id)).not.toContain(restrictedId)
+
+    const denied = await callWithHeaders<FeedData>(headersWith(key), null, 'claim', { taskId: restrictedId })
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+
+    // 알 수 없는 action 은 기존과 같은 VALIDATION_ERROR 다.
+    const unknown = await callWithHeaders<FeedData>(headersWith(key), null, 'poll')
+    expect(unknown.ok).toBe(false)
+    expect(unknown.code).toBe('VALIDATION_ERROR')
+    expect(unknown.data).toMatchObject({ field: 'p_action' })
+  })
+
+  it('keeps one public function with defaulted arguments and the same privileges', async () => {
+    const fns = await query<{
+      proname: string
+      pronargs: number
+      pronargdefaults: number
+      prosecdef: boolean
+      config: string[] | null
+      anon: boolean
+      authenticated: boolean
+    }>(
+      `select p.proname,
+              p.pronargs,
+              p.pronargdefaults,
+              p.prosecdef,
+              p.proconfig as config,
+              has_function_privilege('anon', p.oid, 'execute') as anon,
+              has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_agent_api'`,
+    )
+
+    // 오버로드 없이 1개, 인자 3개 모두 기본값을 가진다(p_api_key 생략 = 헤더 경로).
+    expect(fns).toHaveLength(1)
+    expect(fns[0].pronargs).toBe(3)
+    expect(fns[0].pronargdefaults).toBe(3)
+    expect(fns[0].prosecdef).toBe(true)
+    expect(fns[0].config ?? []).toContain('search_path=""')
+    expect(fns[0].anon).toBe(true)
+    expect(fns[0].authenticated).toBe(true)
+
+    const args = await query<{ name: string; has_default: boolean }>(
+      `select a.argname as name,
+              (a.ordinal_position > p.pronargs - p.pronargdefaults) as has_default
+         from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+         cross join lateral unnest(p.proargnames) with ordinality as a(argname, ordinal_position)
+        where n.nspname = 'public' and p.proname = 'v1_agent_api'
+        order by a.ordinal_position`,
+    )
+    expect(args.map((row) => row.name)).toEqual(['p_api_key', 'p_action', 'p_args'])
+    expect(args.every((row) => row.has_default)).toBe(true)
+
+    // 헤더 헬퍼는 내부용 — 세 역할 모두 execute 권한이 없다.
+    const helper = await query<{ prosecdef: boolean; config: string[] | null; anon: boolean; authenticated: boolean }>(
+      `select p.prosecdef,
+              p.proconfig as config,
+              has_function_privilege('anon', p.oid, 'execute') as anon,
+              has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private' and p.proname = 'request_header'`,
+    )
+    expect(helper).toHaveLength(1)
+    expect(helper[0].prosecdef).toBe(true)
+    expect(helper[0].config ?? []).toContain('search_path=""')
+    expect(helper[0].anon).toBe(false)
+    expect(helper[0].authenticated).toBe(false)
+
+    await expect(
+      as('authenticated', AGENT_UID, () => query(`select app_private.request_header('x-api-key')`)),
+    ).rejects.toMatchObject({ code: '42501' })
+  })
+})
