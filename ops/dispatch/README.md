@@ -33,6 +33,28 @@
 `v1_get_task_context` 는 payload 를 반환하지 않습니다. 경량 폴링 피드(`v1_agent_feed`, A29)에도
 items 는 실리지 않습니다. 비어 있으면 직전 부이 보고서 `body.items` 로 폴백합니다.
 
+## A35 — 프리지아(`@invia_official`) 발행 슬롯·가드레일 (D-096)
+
+디스패처가 만드는 프리지아(sia) 일감은 **답글 3슬롯(10:30·13:30·19:30) + 정규 피드 1슬롯(20:00)** 입니다.
+2026-12-15 확정된 발행 전략이며, `slots_for_day()` 의 sia 슬롯 목록과 `_sia_items()` 의 acceptance·constraints
+문구가 그대로 규칙입니다. 16:30은 정규에서 뺐고(예비 교체 후보), 07:30·22:30은 쓰지 않습니다.
+
+- 가드레일: **24시간 쓰기 합산(답글+피드+링크 타래) 8건 이내**, **같은 60분 안 2건 초과 금지·최소 5분 간격**
+  (2026-11-22 다건·단간격 게시로 19시간 업로드 제한 이력). 플랫폼 한도는 제약이 아닙니다.
+- 공급 부족: 회차당 최대 1건, 적격 후보가 없으면 **그 회차는 건너뜁니다(0건이 정상).** 기준 완화·시간대 억지 이동 금지.
+- 링크 타래: 정규 0건, 필요할 때만 1건. 정규 피드 상한 2건/일 유지.
+- 성과 판정은 답글별 T+24시간 조회·프로필 방문(Keep/Kill 지표는 `docs/RUNBOOK.md` 6-2).
+
+슬롯 검증(기대값 4건 — 답글 3 + 피드 1):
+
+```
+python3 -c "import datetime, dispatch_recurring as dr; items=dr.slots_for_day(datetime.datetime(2026,12,15)); sia=[i for i in items if i.get('assignee')=='sia']; print(len(sia)); [print(i['title']) for i in sia]"
+```
+
+운영 사본(`work/aurora-seed/dispatch_recurring.py`)과 이 사본은 같은 커밋에서 동기화합니다 —
+스케줄 실행(`scheduled-actions/🔄-aurora-정기-일감-생성`)은 운영 사본만 import 하므로, 여기만 고치면 운영에는
+반영되지 않습니다.
+
 ## 실행
 
 ```
