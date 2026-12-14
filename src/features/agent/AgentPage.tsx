@@ -56,6 +56,22 @@ export interface AgentPageProps {
 
 const EMPTY_MESSAGE = '아직 저장된 임시 결과가 없습니다.'
 
+/**
+ * A26: merge the task this page just claimed into the visible list. The list
+ * RPC caps at 50 rows (priority desc, created_at asc), so a freshly claimed
+ * low-priority task can be missing from the very next refresh even though the
+ * server lease is alive; without this merge '내 상태' fell back to 없음 and
+ * submit/failure/heartbeat locked. The RPC now also force-includes the
+ * caller's active lease, and this merge keeps the page correct on a deploy
+ * where that migration is not applied yet. Server order is preserved.
+ */
+function mergeHeldTask(tasks: TaskSummary[], held: TaskSummary): TaskSummary[] {
+  const rest = tasks.filter((task) => task.id !== held.id)
+  return [...rest, held].sort(
+    (a, b) => b.priority - a.priority || a.createdAt.localeCompare(b.createdAt),
+  )
+}
+
 type Busy =
   | null
   | 'whoami'
@@ -156,6 +172,14 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   const [entity, setEntity] = useState<EntitySummary | null>(null)
   const [identityNote, setIdentityNote] = useState<string | null>(null)
   const [tasks, setTasks] = useState<TaskSummary[]>([])
+  // A26: the task claimed by this page, kept apart from the capped list so a
+  // refresh that truncates it away cannot blank the current-work slot.
+  const [heldTask, setHeldTaskState] = useState<TaskSummary | null>(null)
+  const heldTaskRef = useRef<TaskSummary | null>(null)
+  function setHeldTask(task: TaskSummary | null) {
+    heldTaskRef.current = task
+    setHeldTaskState(task)
+  }
   const [tasksNote, setTasksNote] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
@@ -175,7 +199,13 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
   // P3: the lease token lives only in memory. It is never rendered or copied —
   // the page shows "있음/없음" instead (§6.2, §12.2).
-  const [lease, setLease] = useState<{ taskId: string; token: string } | null>(null)
+  const [lease, setLease] = useState<{ taskId: string; token: string; userId: string | null } | null>(null)
+  // A26 R1: identity-scoped caches (held task, selection, lease, restore
+  // guards) belong to one Auth user. A session for a different user — even
+  // delivered without an intervening null — must drop them, and async
+  // responses started under the old identity must not write them back.
+  const sessionUserIdRef = useRef<string | null>(null)
+  const identityGenerationRef = useRef(0)
   const [bindings, setBindings] = useState<BindingSummary[]>([])
   const [bindingsNote, setBindingsNote] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'fields' | 'json'>('fields')
@@ -196,8 +226,10 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   )
 
   const selectedTask = useMemo(
-    () => tasks.find((task) => task.id === selectedId) ?? null,
-    [tasks, selectedId],
+    () =>
+      tasks.find((task) => task.id === selectedId) ??
+      (heldTask?.id === selectedId ? heldTask : null),
+    [tasks, selectedId, heldTask],
   )
 
   useEffect(() => {
@@ -240,6 +272,30 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, entity, tasks, selectedId])
 
+  function resetIdentityScopedState() {
+    identityGenerationRef.current += 1
+    setHeldTask(null)
+    setSelectedId(null)
+    setLease(null)
+    setEntity(null)
+    setTasks([])
+    setBindings([])
+    restoredLeaseFor.current = null
+    autoRestoreChecked.current = false
+    pendingRequest.current = null
+  }
+
+  function applySession(nextSession: Session | null) {
+    const nextUserId = nextSession?.user.id ?? null
+    if (sessionUserIdRef.current !== nextUserId) {
+      // Account switch (including non-null -> different non-null) or sign-out:
+      // nothing cached for the previous account may stay on screen.
+      sessionUserIdRef.current = nextUserId
+      resetIdentityScopedState()
+    }
+    setSession(nextSession)
+  }
+
   // Session: read once, then follow sign-in/sign-out and expiry.
   useEffect(() => {
     if (!client) return
@@ -247,20 +303,23 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     void client.auth
       .getSession()
       .then(({ data }) => {
-        if (active) setSession(data.session)
+        if (active) applySession(data.session)
       })
       .catch(() => {
         if (active) setIdentityNote('세션을 읽지 못했습니다. 새로고침 후 다시 시도하세요.')
       })
 
     const { data: subscription } = client.auth.onAuthStateChange((_event, nextSession) => {
-      if (active) setSession(nextSession)
+      if (active) applySession(nextSession)
     })
 
     return () => {
       active = false
       subscription.subscription.unsubscribe()
     }
+    // applySession only reads refs and setState; re-subscribing per render
+    // would drop auth events.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client])
 
   // Identity and queue: everything the page shows about the server comes from
@@ -268,6 +327,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   useEffect(() => {
     if (!client || !session) {
       setEntity(null)
+      setHeldTask(null)
       setTasks([])
       setTasksNote(null)
       return
@@ -296,7 +356,9 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       if (!active) return
 
       if (list.ok) {
-        setTasks(list.data?.tasks ?? [])
+        const reconciled = await reconcileHeldTask(list.data?.tasks ?? [])
+        if (!active || reconciled === null) return
+        setTasks(reconciled)
         setTasksNote(null)
       } else {
         setTasks([])
@@ -321,13 +383,68 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     return () => {
       active = false
     }
+    // reconcileHeldTask reads refs/client only; identity changes re-run via session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, session])
+
+  /**
+   * A26 R1: a held task missing from the capped list is not automatically a
+   * truncation victim — it may have been restricted, reclaimed, cancelled or
+   * reassigned, in which case keeping the cached title/payload on screen
+   * outlives the permission that delivered it. Ask the server for the
+   * claimed-only list (same visibility/restricted filters; with the A26
+   * migration the caller's active lease is force-included there): if the
+   * held task is confirmed claimed, merge the server copy; if that list is
+   * below the 50-row cap and still lacks it, the lease/permission is gone,
+   * so drop the cache, selection and lease. A capped or failed confirmation
+   * cannot distinguish truncation from revocation, so the cache is kept
+   * rather than blanking a live lease. Returns null when the identity
+   * changed mid-flight and the caller must not write state.
+   */
+  async function reconcileHeldTask(listed: TaskSummary[]): Promise<TaskSummary[] | null> {
+    if (!client) return listed
+    const generation = identityGenerationRef.current
+    const held = heldTaskRef.current
+    if (!held) return listed
+    const fresh = listed.find((task) => task.id === held.id)
+    if (fresh) {
+      // The server copy wins: status/lease fields stay authoritative.
+      setHeldTask(fresh)
+      return listed
+    }
+    if (held.status !== 'claimed') {
+      setHeldTask(null)
+      return listed
+    }
+    const confirmation = await auroraApi.listAgentTasks(client, 'claimed')
+    if (generation !== identityGenerationRef.current) return null
+    if (confirmation.ok) {
+      const claimed = confirmation.data?.tasks ?? []
+      const confirmed = claimed.find((task) => task.id === held.id)
+      if (confirmed) {
+        setHeldTask(confirmed)
+        return mergeHeldTask(listed, confirmed)
+      }
+      if (claimed.length < 50) {
+        setHeldTask(null)
+        setSelectedId((prev) => (prev === held.id ? null : prev))
+        setLease((prev) => (prev?.taskId === held.id ? null : prev))
+        if (restoredLeaseFor.current === held.id) restoredLeaseFor.current = null
+        return listed
+      }
+    }
+    return mergeHeldTask(listed, held)
+  }
 
   async function refreshTasks() {
     if (!client) return
+    const generation = identityGenerationRef.current
     const list = await auroraApi.listAgentTasks(client)
+    if (generation !== identityGenerationRef.current) return
     if (list.ok) {
-      setTasks(list.data?.tasks ?? [])
+      const reconciled = await reconcileHeldTask(list.data?.tasks ?? [])
+      if (reconciled === null || generation !== identityGenerationRef.current) return
+      setTasks(reconciled)
       setTasksNote(null)
     } else {
       setTasksNote(list.message)
@@ -336,7 +453,9 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
   async function refreshBindings() {
     if (!client) return
+    const generation = identityGenerationRef.current
     const list = await auroraApi.listMyBindings(client)
+    if (generation !== identityGenerationRef.current) return
     if (list.ok) {
       setBindings(list.data?.bindings ?? [])
       setBindingsNote(null)
@@ -372,18 +491,23 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     setActionError(null)
     setActionMessage(null)
 
+    const generation = identityGenerationRef.current
     const key = `claim:${target?.id ?? 'next'}`
     const id = takeRequestId(key)
     const result = target ? await auroraApi.claimTask(client, target.id, { requestId: id })
       : await auroraApi.claimNextTask(client, id)
+    if (generation !== identityGenerationRef.current) return
     // Keep the same request ID when transport outcome is unknown.
     if (!['NETWORK_ERROR','RPC_ERROR','INVALID_RESPONSE','RETRY_LATER'].includes(result.code)) clearRequest(key)
     setBusy(null)
 
     if (result.ok && result.data?.task) {
       setSelectedId(result.data.task.id)
-      const token = result.data.task.leaseToken ?? null
-      setLease(token ? { taskId: result.data.task.id, token } : null)
+      const claimed = result.data.task
+      setHeldTask(claimed)
+      setTasks((prev) => mergeHeldTask(prev, claimed))
+      const token = claimed.leaseToken ?? null
+      setLease(token ? { taskId: result.data.task.id, token, userId: sessionUserIdRef.current } : null)
       setActionMessage(
         result.data.reconnected
           ? '이미 가져간 업무입니다. 같은 임대를 이어서 씁니다.'
@@ -396,6 +520,9 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     // An existing lease is not a failure to hide: point the page at that task.
     if (result.code === 'ACTIVE_LEASE_EXISTS' && result.data?.task) {
       setSelectedId(result.data.task.id)
+      const held = result.data.task
+      setHeldTask(held)
+      setTasks((prev) => mergeHeldTask(prev, held))
     } else if (result.data?.task) {
       setSelectedId(result.data.task.id)
     }
@@ -445,6 +572,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok && result.data) {
       clearRequest(key)
       setLease(null)
+      setHeldTask(null)
       clearDraft(identity)
       setDraft(EMPTY_RESULT_DRAFT)
       setDraftMessage('서버에 제출했습니다. 같은 업무는 다시 제출되지 않습니다.')
@@ -524,6 +652,11 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
     if (result.ok && result.data) {
       clearRequest(key)
+      if (result.data.task) {
+        const touched = result.data.task
+        setHeldTask(touched)
+        setTasks((prev) => mergeHeldTask(prev, touched))
+      }
       setLeaseNow(Date.now())
       setActionMessage(
         saveCheckpoint
@@ -558,6 +691,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok && result.data) {
       clearRequest(key)
       setLease(null)
+      setHeldTask(null)
       setReviewNote('')
       setActionMessage(
         `${result.message} ${result.data.fromStatus} → ${result.data.toStatus}.`,
@@ -590,6 +724,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok) {
       clearRequest(key)
       setLease(null)
+      setHeldTask(null)
       setReviewNote('')
       setActionMessage(`${result.message} 취소한 업무는 다시 열 수 없습니다.`)
       await refreshTasks()
@@ -634,15 +769,19 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   async function restoreLease(task: TaskSummary) {
     if (!client) return
 
+    const generation = identityGenerationRef.current
     const key = `restore:${task.id}:${task.version}`
     const result = await auroraApi.claimTask(client, task.id, { requestId: takeRequestId(key) })
+    if (generation !== identityGenerationRef.current) return
     clearRequest(key)
 
     if (result.ok && result.data?.task) {
       const restored = result.data.task
       const token = restored.leaseToken ?? null
+      setHeldTask(restored)
+      setTasks((prev) => mergeHeldTask(prev, restored))
       setSelectedId(restored.id)
-      setLease(token ? { taskId: restored.id, token } : null)
+      setLease(token ? { taskId: restored.id, token, userId: sessionUserIdRef.current } : null)
       setActionMessage(
         `새로고침 전 임대를 복원했습니다. 임대 만료 ${formatTime(result.data.leaseExpiresAt)} (KST).`,
       )
@@ -684,6 +823,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok && result.data) {
       clearRequest(key)
       setLease(null)
+      setHeldTask(null)
       setFailure(EMPTY_FAILURE_DRAFT)
       setFailureMessage(
         result.replayed
@@ -747,7 +887,10 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     selectedTask?.status === 'claimed' &&
     (role === 'admin' || selectedTask.claimedBy === entity?.id)
   // The token is bound to the selected task; picking another task hides it.
-  const leaseToken = selectedTask && lease?.taskId === selectedTask.id ? lease.token : null
+  const leaseToken =
+    selectedTask && lease?.taskId === selectedTask.id && lease.userId === (session?.user.id ?? null)
+      ? lease.token
+      : null
   const taskFields = taskBriefFields(selectedTask?.payload, selectedTask?.objective)
   const jsonPreview = JSON.stringify(resultPayloadFromDraft(draft), null, 2)
 

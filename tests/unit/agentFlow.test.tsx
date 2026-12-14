@@ -84,12 +84,23 @@ interface ServerState {
 }
 
 function setupClient(
-  options: { session?: Session | null; state?: ServerState; whoamiOk?: boolean; submitFailures?: number } = {},
+  options: {
+    session?: Session | null
+    state?: ServerState
+    whoamiOk?: boolean
+    submitFailures?: number
+    /** A26: task handed out by pick-next, absent from the list after claiming. */
+    claimNextTask?: TaskSummary
+    listAfterClaimNext?: TaskSummary[]
+    /** A26 R1: claimed-only confirmation list after pick-next (default: the claimed task). */
+    claimedListAfterClaimNext?: TaskSummary[]
+  } = {},
 ) {
   const state: ServerState = options.state ?? { task: TASK_OPEN, entityRole: 'agent' }
   const listeners: ((event: string, session: Session | null) => void)[] = []
   const unsubscribe = vi.fn()
   let submitAttempts = 0
+  let claimedNext = false
 
   const client = {
     auth: {
@@ -127,8 +138,28 @@ function setupClient(
             }),
             error: null,
           }
-        case 'v1_list_agent_tasks':
-          return { data: envelope({ tasks: [state.task], count: 1 }), error: null }
+        case 'v1_list_agent_tasks': {
+          if (args.p_status === 'claimed' && claimedNext) {
+            const claimed =
+              options.claimedListAfterClaimNext ??
+              (options.claimNextTask ? [options.claimNextTask] : [state.task])
+            return { data: envelope({ tasks: claimed, count: claimed.length }), error: null }
+          }
+          const tasks =
+            claimedNext && options.listAfterClaimNext ? options.listAfterClaimNext : [state.task]
+          return { data: envelope({ tasks, count: tasks.length }), error: null }
+        }
+        case 'v1_claim_next_task': {
+          claimedNext = true
+          const task = options.claimNextTask ?? state.task
+          return {
+            data: envelope(
+              { task, leaseExpiresAt: task.lockedUntil, reconnected: false },
+              { message: '업무를 가져왔습니다.' },
+            ),
+            error: null,
+          }
+        }
         case 'v1_list_my_bindings':
           return {
             data: envelope({
@@ -517,4 +548,109 @@ describe('/agent P2 lease and admin controls', () => {
     await screen.findByText('P0 smoke 1')
     expect(screen.queryByRole('heading', { name: '검수·종료' })).not.toBeInTheDocument()
   })
+})
+
+describe('/agent A26 pick-next current work', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.clearAllMocks()
+  })
+
+  it('keeps current work and lease token when the refreshed list truncates the claimed task', async () => {
+    const user = userEvent.setup()
+    const history: TaskSummary = {
+      ...TASK_OPEN,
+      id: 'task-history',
+      title: '이력 업무',
+      status: 'done',
+      priority: 70,
+      claimedBy: 'entity-agent',
+    }
+    const claimed: TaskSummary = {
+      ...TASK_CLAIMED,
+      id: 'task-next',
+      title: '다음 업무로 잡은 일감',
+      priority: 55,
+      leaseToken: 'lease-token-fixture',
+    }
+    setupClient({
+      state: { task: history, entityRole: 'agent' },
+      claimNextTask: claimed,
+      // 목록 상한으로 잘린 새로고침: 방금 잡은 일감이 없다.
+      listAfterClaimNext: [history],
+    })
+    renderPage()
+
+    await screen.findByText('이력 업무')
+    await user.click(screen.getByRole('button', { name: '다음 업무' }))
+
+    expect(await screen.findByText(/업무를 가져왔습니다/)).toBeInTheDocument()
+    // '내 상태'가 claim 응답의 일감과 임대 토큰을 계속 가리킨다.
+    expect(screen.getByText(/다음 업무로 잡은 일감 · 가져감 \(claimed\)/)).toBeInTheDocument()
+    expect(screen.getByText(/있음 \(화면·복사문에 표시하지 않음\)/)).toBeInTheDocument()
+    expect(screen.queryByText('lease-token-fixture')).not.toBeInTheDocument()
+
+    await user.type(screen.getByLabelText(/결과 제목/), '확인 완료')
+    await user.type(screen.getByLabelText(/결과 내용/), '공식 페이지 확인')
+    await waitFor(() => expect(screen.getByRole('button', { name: '결과 제출' })).toBeEnabled())
+  })
+  it('drops the cached task when the server no longer confirms the claimed lease', async () => {
+    const user = userEvent.setup()
+    const history: TaskSummary = {
+      ...TASK_OPEN, id: 'task-history', title: '이력 업무', status: 'done',
+      priority: 70, claimedBy: 'entity-agent',
+    }
+    const claimed: TaskSummary = {
+      ...TASK_CLAIMED, id: 'task-next', title: '제한으로 회수된 일감', priority: 55,
+      leaseToken: 'lease-token-fixture',
+    }
+    setupClient({
+      state: { task: history, entityRole: 'agent' },
+      claimNextTask: claimed,
+      listAfterClaimNext: [history],
+      // restrictedToAdmin 전환·회수 등으로 claimed 확인 목록에서도 빠진 상태.
+      claimedListAfterClaimNext: [],
+    })
+    renderPage()
+
+    await screen.findByText('이력 업무')
+    await user.click(screen.getByRole('button', { name: '다음 업무' }))
+
+    // 캐시된 제목·payload가 권한 철회 뒤에도 남지 않는다.
+    await waitFor(() => expect(screen.queryByText(/제한으로 회수된 일감/)).not.toBeInTheDocument())
+    expect(screen.queryByText(/있음 \(화면·복사문에 표시하지 않음\)/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '결과 제출' })).toBeDisabled()
+  })
+
+  it('clears the previous account cache when auth switches user without a null session', async () => {
+    const user = userEvent.setup()
+    const history: TaskSummary = {
+      ...TASK_OPEN, id: 'task-history', title: '이력 업무', status: 'done',
+      priority: 70, claimedBy: 'entity-agent',
+    }
+    const claimed: TaskSummary = {
+      ...TASK_CLAIMED, id: 'task-next', title: '이전 계정 일감', priority: 55,
+      leaseToken: 'lease-token-fixture',
+    }
+    const { listeners } = setupClient({
+      state: { task: history, entityRole: 'agent' },
+      claimNextTask: claimed,
+      listAfterClaimNext: [history],
+    })
+    renderPage()
+
+    await screen.findByText('이력 업무')
+    await user.click(screen.getByRole('button', { name: '다음 업무' }))
+    expect(await screen.findByText(/이전 계정 일감 · 가져감 \(claimed\)/)).toBeInTheDocument()
+
+    // null을 거치지 않는 계정 전환.
+    const { act } = await import('@testing-library/react')
+    act(() => {
+      for (const listener of listeners) listener('SIGNED_IN', makeSession('user-2', 'other@example.com'))
+    })
+
+    await waitFor(() => expect(screen.queryByText(/이전 계정 일감/)).not.toBeInTheDocument())
+    expect(screen.queryByText(/있음 \(화면·복사문에 표시하지 않음\)/)).not.toBeInTheDocument()
+  })
+
 })
