@@ -8939,6 +8939,27 @@ describe('A28 agent task feed priority', () => {
     expect(feed.data.tasks.find((task) => task.id === lease[0].id)?.status).toBe('claimed')
   })
 
+  it('keeps an administrator own live lease past the 50-row cap (A27 carried over)', async () => {
+    // 관리자도 우선순위가 낮은 일감을 잡을 수 있다. 목록 상한 밖으로 밀려나도 남는다.
+    await query(
+      `insert into app_private.tasks (title, kind, status, priority, payload)
+       select 'A28 관리 이력 ' || g, 'EXECUTE', 'done', 70, '{}'::jsonb
+         from generate_series(1, 55) g`,
+    )
+    const adminEntity = await entityIdOf(ADMIN_UID)
+    const lease = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, claimed_by, lease_token, locked_until, payload, created_at)
+       values ('A28 관리자 활성 임대', 'EXECUTE', 'claimed', 10, '${adminEntity}',
+               gen_random_uuid(), now() + interval '1 hour', '{}'::jsonb, now() - interval '2 days')
+       returning id`,
+    )
+
+    const admin = await listAs('admin')
+    expect(admin.data.count).toBe(51)
+    expect(admin.data.tasks.map((task) => task.id).filter((id) => id === lease[0].id)).toHaveLength(1)
+  })
+
   it('keeps a fixed empty search_path on the redefined list RPC', async () => {
     const rows = await query<{ config: string[] | null }>(
       `select p.proconfig as config

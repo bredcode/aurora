@@ -22,8 +22,8 @@
 --     (created_at desc) — 화면 맨 위에 항상 지금 받을 수 있는 일감이 온다.
 --     count 는 실제 반환 건수(최대 50 + 20 + 임대).
 --   role='admin' 은 A27 정의 그대로 둔다(전 상태를 한 목록으로 priority desc,
---   created_at asc, limit 50). 관리자 화면은 에이전트 대기열이 아니라 전체 현황이라
---   같은 상한 정책을 바꾸지 않는다.
+--   created_at asc, limit 50 + 본인 활성 임대 강제 포함). 관리자 화면은 에이전트
+--   대기열이 아니라 전체 현황이라 같은 상한 정책을 바꾸지 않는다.
 --   status 필터(p_status)는 두 집합 모두에 그대로 적용한다. 'open' 조회는 열린
 --   일감만, 'done' 같은 이력 조회는 내 이력에서만 나온다.
 --   restrictedToAdmin(A15·A19) 필터는 세 집합 모두에 그대로 적용해 관리자 전용
@@ -71,13 +71,29 @@ begin
   end if;
 
   if v_entity.role = 'admin' then
-    -- 관리자 목록: A27 정의 그대로(전 상태 한 목록, priority desc, created_at asc, 50건).
+    -- 관리자 목록: A27 정의 그대로(전 상태 한 목록, priority desc, created_at asc, 50건)
+    --   + A27 의 활성 임대 강제 포함도 관리자에게 그대로 남긴다. 관리자가 낮은
+    --   우선순위 일감을 잡아 두면 목록 새로고침(F5) 뒤 자동 복원이 그 일감을 찾는다.
     with visible as (
       select tk.*
         from app_private.tasks tk
        where (p_status is null or tk.status = p_status)
        order by tk.priority desc, tk.created_at asc
        limit 50
+    ),
+    active_lease as (
+      select tk.*
+        from app_private.tasks tk
+       where (p_status is null or p_status = 'claimed')
+         and tk.status = 'claimed'
+         and tk.claimed_by = v_entity.id
+         and tk.locked_until > now()
+    ),
+    merged as (
+      select * from visible
+      union all
+      select * from active_lease
+       where id not in (select id from visible)
     )
     select coalesce(
              jsonb_agg(
@@ -87,7 +103,7 @@ begin
              '[]'::jsonb
            )
       into v_open
-      from visible t;
+      from merged t;
 
     v_tasks := v_open;
   else
