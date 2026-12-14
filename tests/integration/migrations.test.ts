@@ -595,6 +595,7 @@ async function heartbeat(
     task: {
       id: string
       status: string
+      version: number
       heartbeatCount: number
       hasCheckpoint: boolean
       checkpoint: unknown
@@ -9597,5 +9598,424 @@ describe('A30 agent API keys', () => {
     await expect(
       as('authenticated', AGENT_UID, () => query('select * from app_private.agent_api_keys')),
     ).rejects.toMatchObject({ code: '42501' })
+  })
+})
+
+describe('A32 agent heartbeat', () => {
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  /** 운영에서는 관리자만 부르는 발급 헬퍼를 슈퍼유저로 실행한다. */
+  async function issueKey(uid = AGENT_UID, label = 'agent-key-heartbeat'): Promise<string> {
+    const agentId = await entityIdOf(uid)
+    const rows = await query<{ key: string }>(
+      `select app_private.issue_agent_key('${agentId}', '${label}') as key`,
+    )
+    return rows[0].key
+  }
+
+  /** JWT 없이 anon 롤로 부른다 — 실제 에이전트의 curl 경로와 같다. */
+  function apiCall<T = Record<string, unknown>>(
+    key: string,
+    action: string,
+    args: Record<string, unknown> = {},
+  ): Promise<Envelope<T>> {
+    return as('anon', '', () =>
+      rpc<Envelope<T>>(
+        'public.v1_agent_api',
+        `'${key}', '${action}', '${JSON.stringify(args)}'::jsonb`,
+      ),
+    )
+  }
+
+  async function insertTask(options: {
+    title: string
+    status?: string
+    payload?: Record<string, unknown>
+  }): Promise<string> {
+    const id = crypto.randomUUID()
+    await query(
+      `insert into app_private.tasks (id, title, kind, status, priority, payload)
+       values ('${id}', '${options.title}', 'EXECUTE', '${options.status ?? 'open'}', 40,
+               '${JSON.stringify(options.payload ?? {})}'::jsonb)`,
+    )
+    return id
+  }
+
+  /** 임대 1건 한도(limit.agent_concurrent_claims=1)에 걸리지 않도록 시나리오마다 새 에이전트를 만든다. */
+  async function newAgent(name: string): Promise<string> {
+    const uid = crypto.randomUUID()
+    const handle = `${name}-${uid.slice(0, 8)}`
+    await query(`insert into auth.users (id, email) values ('${uid}', '${handle}@example.test')`)
+    await query(
+      `insert into app_private.entities (auth_user_id, role, kind, name, handle)
+       values ('${uid}', 'agent', 'agent', '${name}', '${handle}')`,
+    )
+    return uid
+  }
+
+  type HeartbeatData = {
+    task?: {
+      id: string
+      status: string
+      version: number
+      heartbeatCount?: number
+      leaseToken?: string | null
+      hasCheckpoint?: boolean
+      checkpoint?: Record<string, unknown> | null
+      payload?: Record<string, unknown> | null
+    }
+    leaseExpiresAt?: string
+    leaseMaxAt?: string
+    heartbeatCount?: number
+    checkpointSaved?: boolean
+    replayed?: boolean
+    taskStatus?: string
+    taskId?: string
+  }
+
+  /** claim → (임대를 1분으로 줄여) heartbeat 전 상태를 만든다. */
+  async function claimViaKey(key: string, taskId: string): Promise<string | null | undefined> {
+    const claimed = await apiCall<HeartbeatData>(key, 'claim', { taskId })
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    return claimed.data.task?.leaseToken
+  }
+
+  it('extends the lease over the key path with note, next step and checkpoint', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: 'A32 왕복', payload: { objective: '하트비트 검증' } })
+
+    const feed = await apiCall<{ tasks?: { id: string }[] }>(key, 'feed', { status: 'open', limit: 10 })
+    expect(feed.ok).toBe(true)
+    expect((feed.data.tasks ?? []).map((task) => task.id)).toContain(taskId)
+
+    const leaseToken = await claimViaKey(key, taskId)
+
+    // 임대를 1분으로 줄여 연장 폭을 실제로 측정한다.
+    await query(
+      `update app_private.tasks set locked_until = now() + interval '1 minute' where id = '${taskId}'`,
+    )
+    const before = await query<{ locked_until: string; version: number }>(
+      `select locked_until, version from app_private.tasks where id = '${taskId}'`,
+    )
+
+    const beat = await apiCall<HeartbeatData>(key, 'heartbeat', {
+      taskId,
+      progressNote: '10건 중 4건 확인',
+      nextStep: '원문 확인',
+      checkpoint: { done: ['후보 3개'], next: '가격표' },
+    })
+    expect(beat.ok, JSON.stringify(beat)).toBe(true)
+    expect(beat.code).toBe('OK')
+    expect(beat.data.heartbeatCount).toBe(1)
+    expect(beat.data.checkpointSaved).toBe(true)
+    expect(beat.data.task?.hasCheckpoint).toBe(true)
+    expect(beat.data.task?.checkpoint).toMatchObject({ next: '가격표' })
+
+    const after = await query<{
+      locked_until: string
+      version: number
+      heartbeat_count: number
+      checkpoint: Record<string, unknown> | null
+    }>(
+      `select locked_until, version, heartbeat_count, checkpoint
+         from app_private.tasks where id = '${taskId}'`,
+    )
+    const beforeMs = new Date(before[0].locked_until).getTime()
+    const afterMs = new Date(after[0].locked_until).getTime()
+    // 60분 간격(A13)으로 늘어난다 — 1분짜리 임대에서 약 59분 증가.
+    expect(afterMs - beforeMs).toBeGreaterThan(50 * 60 * 1000)
+    expect(new Date(beat.data.leaseExpiresAt ?? 0).getTime()).toBe(afterMs)
+    expect(after[0].version).toBe(before[0].version + 1)
+    expect(beat.data.task?.version).toBe(after[0].version)
+    expect(after[0].heartbeat_count).toBe(1)
+    expect(after[0].checkpoint).toMatchObject({ next: '가격표' })
+
+    const events = await query<{ event_type: string }>(
+      `select event_type from app_private.events where target_id = '${taskId}' order by created_at, event_type`,
+    )
+    const types = events.map((row) => row.event_type)
+    expect(types).toContain('task.heartbeat')
+    expect(types).toContain('task.checkpoint_saved')
+
+    // 이어서 context → submit 이 같은 임대에서 끝난다.
+    const context = await apiCall<HeartbeatData>(key, 'context', { taskId, leaseToken })
+    expect(context.ok, JSON.stringify(context)).toBe(true)
+    expect(context.data.taskId).toBe(taskId)
+
+    const submitted = await apiCall<HeartbeatData>(key, 'submit', {
+      taskId,
+      summary: 'A32 하트비트 뒤 제출',
+      result: { schema: 'aurora.agent-result.v1', note: 'ok' },
+    })
+    expect(submitted.ok, JSON.stringify(submitted)).toBe(true)
+    expect(submitted.data.taskStatus).toBe('submitted')
+  })
+
+  it('validates the heartbeat arguments instead of failing with SQL errors', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: 'A32 검증' })
+    await claimViaKey(key, taskId)
+
+    const missing = await apiCall(key, 'heartbeat', { progressNote: 'ID 없이' })
+    expect(missing.ok).toBe(false)
+    expect(missing.code).toBe('VALIDATION_ERROR')
+    expect(missing.data).toMatchObject({ field: 'taskId' })
+
+    const badId = await apiCall(key, 'heartbeat', { taskId: 'not-a-uuid' })
+    expect(badId.code).toBe('VALIDATION_ERROR')
+    expect(badId.data).toMatchObject({ field: 'taskId' })
+
+    // 모르는 필드는 조용히 무시하지 않는다(오타로 '연장한 줄' 아는 일 방지).
+    const unknown = await apiCall(key, 'heartbeat', { taskId, progress: '오타 난 필드' })
+    expect(unknown.ok).toBe(false)
+    expect(unknown.code).toBe('VALIDATION_ERROR')
+    expect(unknown.data).toMatchObject({ field: 'p_args' })
+    expect(JSON.stringify(unknown.data)).toContain('progress')
+
+    const badCheckpoint = await apiCall(key, 'heartbeat', { taskId, checkpoint: '배열아님' })
+    expect(badCheckpoint.ok).toBe(false)
+    expect(badCheckpoint.code).toBe('VALIDATION_ERROR')
+    expect(badCheckpoint.data).toMatchObject({ field: 'checkpoint' })
+
+    const longNote = await apiCall(key, 'heartbeat', { taskId, progressNote: '가'.repeat(501) })
+    expect(longNote.ok).toBe(false)
+    expect(longNote.code).toBe('VALIDATION_ERROR')
+    expect(longNote.data).toMatchObject({ field: 'p_progress_note' })
+
+    // 실패한 호출은 임대·버전을 바꾸지 않는다.
+    const rows = await query<{ heartbeat_count: number }>(
+      `select heartbeat_count from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(rows[0].heartbeat_count).toBe(0)
+  })
+
+  it('authenticates the key and keeps the claimant boundary', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: 'A32 키 인증' })
+    await claimViaKey(key, taskId)
+
+    const wrong = await apiCall(`aur_live_${'0'.repeat(64)}`, 'heartbeat', { taskId })
+    expect(wrong.ok).toBe(false)
+    expect(wrong.code).toBe('UNAUTHENTICATED')
+
+    const noKey = await as('anon', '', () => rpc<Envelope>('public.v1_agent_api', `null, 'heartbeat', '{}'::jsonb`))
+    expect(noKey.ok).toBe(false)
+    expect(noKey.code).toBe('UNAUTHENTICATED')
+
+    // 다른 에이전트의 키는 남의 임대를 연장할 수 없다.
+    const otherKey = await issueKey(AGENT2_UID, 'agent-key-heartbeat-other')
+    const foreign = await apiCall(otherKey, 'heartbeat', { taskId })
+    expect(foreign.ok).toBe(false)
+    expect(foreign.code).toBe('FORBIDDEN')
+    expect(foreign.data).toMatchObject({ reason: 'NOT_THE_CLAIMANT' })
+
+    // JWT 경로의 같은 경계도 그대로다.
+    const jwtForeign = await heartbeat(taskId, 'agent2')
+    expect(jwtForeign.ok).toBe(false)
+    expect(jwtForeign.code).toBe('FORBIDDEN')
+
+    // 취소한 키는 heartbeat 도 막는다.
+    const agentId = await entityIdOf(AGENT_UID)
+    await query<{ ok: boolean }>(
+      `select app_private.revoke_agent_key(id) as ok from app_private.agent_api_keys where agent_id = '${agentId}'`,
+    )
+    const revoked = await apiCall(key, 'heartbeat', { taskId })
+    expect(revoked.ok).toBe(false)
+    expect(revoked.code).toBe('UNAUTHENTICATED')
+  })
+
+  it('masks a restricted payload in the heartbeat response (A19·A22 boundary)', async () => {
+    const key = await issueKey(await newAgent('mask'))
+    const taskId = await insertTask({ title: 'A32 마스킹' })
+    await claimViaKey(key, taskId)
+
+    // 제한 표식이 붙은 뒤의 heartbeat 응답은 payload 를 내려 보내지 않는다.
+    await query(
+      `update app_private.tasks set payload = payload || '{"restrictedToAdmin":true,"constraints":["관리자 전용 제약"]}'::jsonb
+        where id = '${taskId}'`,
+    )
+
+    const beat = await apiCall<HeartbeatData>(key, 'heartbeat', { taskId, progressNote: '가림 확인' })
+    expect(beat.ok, JSON.stringify(beat)).toBe(true)
+    expect(beat.data.task?.payload).toBeNull()
+    expect(JSON.stringify(beat)).not.toContain('관리자 전용 제약')
+
+    // 멱등 재생 경로도 지금 시점의 제한 상태로 다시 가린다.
+    const requestId = crypto.randomUUID()
+    const replayKey = await issueKey(await newAgent('replay'))
+    const replayTask = await insertTask({ title: 'A32 재생 마스킹' })
+    await claimViaKey(replayKey, replayTask)
+    const first = await apiCall<HeartbeatData>(replayKey, 'heartbeat', { taskId: replayTask, requestId })
+    expect(first.ok).toBe(true)
+
+    await query(
+      `update app_private.tasks set payload = payload || '{"restrictedToAdmin":true,"constraints":["사후 민감 제약"]}'::jsonb
+        where id = '${replayTask}'`,
+    )
+    const replay = await apiCall<HeartbeatData>(replayKey, 'heartbeat', { taskId: replayTask, requestId })
+    expect(replay.ok).toBe(true)
+    expect(replay.replayed).toBe(true)
+    expect(replay.data.task?.payload).toBeNull()
+    expect(JSON.stringify(replay)).not.toContain('사후 민감 제약')
+  })
+
+  it('delegates to the same body as v1_heartbeat_lease and keeps one signature', async () => {
+    const defs = await query<{ fn: string; def: string; config: string[] | null }>(
+      `select n.nspname || '.' || p.proname as fn, pg_get_functiondef(p.oid) as def, p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where (n.nspname = 'public' and p.proname = 'v1_heartbeat_lease')
+           or (n.nspname = 'app_private' and p.proname = 'heartbeat_lease_entry')`,
+    )
+    const defOf = (name: string) => defs.find((row) => row.fn === name)?.def ?? ''
+    // 오버로드 없음 — 공개 함수는 정확히 하나(다른 함수들 사이에서도).
+    const count = await query<{ count: number }>(
+      `select count(*)::int as count from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_heartbeat_lease'`,
+    )
+    expect(count[0].count).toBe(1)
+    const flatJwt = defOf('public.v1_heartbeat_lease').replace(/\s+/g, ' ')
+    const flatEntry = defOf('app_private.heartbeat_lease_entry').replace(/\s+/g, ' ')
+    expect(flatJwt).toContain('app_private.heartbeat_lease_entry( app_private.current_entity()')
+    expect(flatEntry).toContain('app_private.heartbeat_lease_impl')
+    expect(defs.find((row) => row.fn === 'public.v1_heartbeat_lease')?.config ?? []).toContain('search_path=""')
+
+    // 같은 입력이면 JWT 경로와 키 경로의 응답 모양·값이 같다(requestId·일감 id·시각 제외).
+    const jwtTask = await insertTask({ title: 'A32 위임 JWT' })
+    const jwtClaim = await claimTask(jwtTask, 'agent')
+    expect(jwtClaim.ok, JSON.stringify(jwtClaim)).toBe(true)
+    const key = await issueKey(await newAgent('delegate'))
+    const keyTask = await insertTask({ title: 'A32 위임 키' })
+    await claimViaKey(key, keyTask)
+
+    const checkpoint = { done: ['1'], next: '2' }
+    const beatJwt = await heartbeat(jwtTask, 'agent', {
+      note: '위임 동일성',
+      next: '다음',
+      checkpoint: JSON.stringify(checkpoint),
+    })
+    const beatKey = await apiCall<HeartbeatData>(key, 'heartbeat', {
+      taskId: keyTask,
+      progressNote: '위임 동일성',
+      nextStep: '다음',
+      checkpoint,
+    })
+    expect(beatJwt.ok, JSON.stringify(beatJwt)).toBe(true)
+    expect(beatKey.ok, JSON.stringify(beatKey)).toBe(true)
+    expect(Object.keys(beatKey.data).sort()).toEqual(Object.keys(beatJwt.data).sort())
+    expect(Object.keys(beatKey.data.task ?? {}).sort()).toEqual(Object.keys(beatJwt.data.task ?? {}).sort())
+    expect(beatKey.data.heartbeatCount).toBe(beatJwt.data.heartbeatCount)
+    expect(beatKey.data.checkpointSaved).toBe(beatJwt.data.checkpointSaved)
+    expect(beatKey.data.task?.checkpoint).toEqual(beatJwt.data.task?.checkpoint)
+    expect(beatKey.data.task?.version).toBe(beatJwt.data.task?.version)
+  })
+
+  it('returns the same VERSION_CONFLICT-family answer for a stale expected version', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: 'A32 버전' })
+    await claimViaKey(key, taskId)
+    const rows = await query<{ version: number }>(
+      `select version from app_private.tasks where id = '${taskId}'`,
+    )
+    const current = rows[0].version
+
+    const stale = await apiCall<HeartbeatData>(key, 'heartbeat', {
+      taskId,
+      expectedVersion: current - 1,
+    })
+    expect(stale.ok).toBe(false)
+    expect(stale.code).toBe('CONFLICT')
+    expect(stale.data).toMatchObject({
+      reason: 'VERSION_MISMATCH',
+      expectedVersion: current - 1,
+      currentVersion: current,
+    })
+
+    const fresh = await apiCall<HeartbeatData>(key, 'heartbeat', { taskId, expectedVersion: current })
+    expect(fresh.ok, JSON.stringify(fresh)).toBe(true)
+    expect(fresh.data.task?.version).toBe(current + 1)
+  })
+
+  it('keeps expiry and maximum-lease refusals and idempotent replay on the key path', async () => {
+    const expiredKey = await issueKey(await newAgent('expired'))
+    const expiredTask = await insertTask({ title: 'A32 만료' })
+    await claimViaKey(expiredKey, expiredTask)
+    await query(
+      `update app_private.tasks set locked_until = now() - interval '1 second' where id = '${expiredTask}'`,
+    )
+    const expired = await apiCall<HeartbeatData>(expiredKey, 'heartbeat', { taskId: expiredTask })
+    expect(expired.ok).toBe(false)
+    expect(expired.code).toBe('CONFLICT')
+    expect(expired.data).toMatchObject({ reason: 'LEASE_EXPIRED' })
+
+    const cappedKey = await issueKey(await newAgent('capped'))
+    const cappedTask = await insertTask({ title: 'A32 최대 임대' })
+    await claimViaKey(cappedKey, cappedTask)
+    await query(
+      `update app_private.tasks set lease_started_at = now() - interval '3 hours' where id = '${cappedTask}'`,
+    )
+    const capped = await apiCall<HeartbeatData>(cappedKey, 'heartbeat', { taskId: cappedTask })
+    expect(capped.ok).toBe(false)
+    expect(capped.code).toBe('CONFLICT')
+    expect(capped.data).toMatchObject({ reason: 'LEASE_MAX_REACHED' })
+
+    const replayKey = await issueKey(await newAgent('idem'))
+    const replayTask = await insertTask({ title: 'A32 멱등' })
+    await claimViaKey(replayKey, replayTask)
+    const requestId = crypto.randomUUID()
+    const first = await apiCall<HeartbeatData>(replayKey, 'heartbeat', {
+      taskId: replayTask,
+      progressNote: '진행',
+      requestId,
+    })
+    const again = await apiCall<HeartbeatData>(replayKey, 'heartbeat', {
+      taskId: replayTask,
+      progressNote: '진행',
+      requestId,
+    })
+    expect(first.ok).toBe(true)
+    expect(again.ok).toBe(true)
+    expect(again.replayed).toBe(true)
+    expect(again.data.heartbeatCount).toBe(1)
+    const events = await query<{ count: number }>(
+      `select count(*)::int as count from app_private.events
+        where target_id = '${replayTask}' and event_type = 'task.heartbeat'`,
+    )
+    expect(events[0].count).toBe(1)
+  })
+
+  it('leaves the six earlier actions unchanged', async () => {
+    const key = await issueKey()
+
+    // unknown action 문구는 heartbeat 를 안내하되 코드·field 는 그대로다.
+    const unknown = await apiCall(key, 'nope')
+    expect(unknown.ok).toBe(false)
+    expect(unknown.code).toBe('VALIDATION_ERROR')
+    expect(unknown.data).toMatchObject({ field: 'p_action' })
+    expect(unknown.message).toContain('heartbeat')
+
+    const zeroLimit = await apiCall(key, 'feed', { limit: 0 })
+    expect(zeroLimit.code).toBe('VALIDATION_ERROR')
+    expect(zeroLimit.data).toMatchObject({ field: 'p_limit' })
+
+    // 키 경로 whoami·feed 는 A30 과 같은 모양이다.
+    const who = await apiCall<{ entity?: { handle?: string } }>(key, 'whoami')
+    expect(who.data.entity?.handle).toBe('agent1')
+    const feed = await apiCall<{ count?: number; tasks?: unknown[] }>(key, 'feed', { status: 'open', limit: 10 })
+    expect(feed.ok).toBe(true)
+    expect(feed.data.count).toBe(0)
+    expect(feed.data.tasks).toEqual([])
+
+    // 공개 함수 권한: anon 은 v1_agent_api 만, v1_heartbeat_lease 는 authenticated 만.
+    const grants = await query<{ api_anon: boolean; beat_anon: boolean; beat_authed: boolean }>(
+      `select has_function_privilege('anon', 'public.v1_agent_api(text, text, jsonb)', 'execute') as api_anon,
+              has_function_privilege('anon', 'public.v1_heartbeat_lease(uuid, text, text, jsonb, uuid, bigint)', 'execute') as beat_anon,
+              has_function_privilege('authenticated', 'public.v1_heartbeat_lease(uuid, text, text, jsonb, uuid, bigint)', 'execute') as beat_authed`,
+    )
+    expect(grants[0]).toEqual({ api_anon: true, beat_anon: false, beat_authed: true })
   })
 })
