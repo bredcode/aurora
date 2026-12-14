@@ -100,6 +100,8 @@ beforeEach(async () => {
       app_private.backup_manifests,
       app_private.release_gates,
       app_private.resource_controls,
+      app_private.notice_recipients,
+      app_private.notices,
       app_private.notifications,
       app_private.notification_settings,
       app_private.goal_measurements,
@@ -159,6 +161,8 @@ const TABLES = [
   'legacy_migration_batches',
   'legacy_migration_comparisons',
   'legacy_migration_items',
+  'notice_recipients',
+  'notices',
   'notification_settings',
   'notifications',
   'policies',
@@ -10017,5 +10021,622 @@ describe('A32 agent heartbeat', () => {
               has_function_privilege('authenticated', 'public.v1_heartbeat_lease(uuid, text, text, jsonb, uuid, bigint)', 'execute') as beat_authed`,
     )
     expect(grants[0]).toEqual({ api_anon: true, beat_anon: false, beat_authed: true })
+  })
+})
+
+describe('A34 notice ack loop', () => {
+  type NoticeCreateData = {
+    notice: {
+      id: string
+      title: string
+      summary: string
+      audience: Record<string, unknown>
+      requiresAck: boolean
+      ackDeadline: string | null
+      parentNoticeId: string | null
+      status: string
+    }
+    recipients: number
+  }
+  type NoticeStatusData = {
+    notice: { id: string; title: string; status: string; chainDepth: number; createdBy: { handle: string } | null }
+    counts: {
+      total: number
+      ackRequired: number
+      pending: number
+      applied: number
+      failed: number
+      blocked: number
+      notApplicable: number
+      informed: number
+      acked: number
+    }
+    recipients: { handle: string; name: string; state: string; note: string | null; attempts: number; ackedAt: string | null }[]
+    unacked: string[]
+    overdue: string[]
+    followups: { id: string; counts: { pending: number } }[]
+  }
+  type MyNoticesData = {
+    notices: {
+      id: string
+      title: string
+      summary: string
+      requiresAck: boolean
+      ackDeadline: string | null
+      overdue: boolean
+      state: string
+      parentNoticeId: string | null
+      createdAt: string
+    }[]
+    recent: { id: string; title: string; state: string; note: string | null }[]
+    stats: { pending: number; overdue: number; returned: number; capped: boolean }
+  }
+  type AckData = {
+    noticeId: string
+    state: string
+    previousState: string
+    note: string | null
+    attempts: number
+    ackedAt: string
+    idempotent: boolean
+    remainingPending?: number
+  }
+
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  /** 운영에서는 관리자/총괄만 부르는 발급 헬퍼를 슈퍼유저로 실행한다. */
+  async function issueKey(uid: string, label = 'notice-key-test'): Promise<string> {
+    const id = await entityIdOf(uid)
+    const rows = await query<{ key: string }>(
+      `select app_private.issue_agent_key('${id}', '${label}') as key`,
+    )
+    return rows[0].key
+  }
+
+  /** JWT 없이 anon 롤로 부른다 — 실제 에이전트의 curl 경로와 같다. */
+  function apiCall<T = Record<string, unknown>>(
+    key: string,
+    action: string,
+    args: Record<string, unknown> = {},
+  ): Promise<Envelope<T>> {
+    return as('anon', '', () =>
+      rpc<Envelope<T>>(
+        'public.v1_agent_api',
+        `'${key}', '${action}', '${JSON.stringify(args)}'::jsonb`,
+      ),
+    )
+  }
+
+  function createNotice(
+    options: {
+      title?: string
+      body?: Record<string, unknown>
+      audience?: Record<string, unknown>
+      requiresAck?: boolean
+      deadline?: string | null
+    } = {},
+    sub = ADMIN_UID,
+  ): Promise<Envelope<NoticeCreateData>> {
+    const body = options.body ?? { summary: '본문 요약', steps: ['1단계'] }
+    const audience = options.audience ?? { kind: 'all' }
+    return as('authenticated', sub, () =>
+      rpc<Envelope<NoticeCreateData>>(
+        'public.v1_notice_create',
+        `'${options.title ?? '시험 공지'}', '${JSON.stringify(body)}'::jsonb, ` +
+          `'${JSON.stringify(audience)}'::jsonb, ${options.requiresAck ?? true}, ` +
+          `${options.deadline ? `'${options.deadline}'::timestamptz` : 'null::timestamptz'}, null::uuid`,
+      ),
+    )
+  }
+
+  it('freezes the audience as recipients at issue time (all / handles / capability)', async () => {
+    const all = await createNotice()
+    expect(all.ok, JSON.stringify(all)).toBe(true)
+    // 발행자(관리자)는 자기 공지의 대상이 아니다.
+    expect(all.data.recipients).toBe(3)
+
+    const frozen = await query<{ handle: string; state: string }>(
+      `select e.handle, r.state
+         from app_private.notice_recipients r
+         join app_private.entities e on e.id = r.agent_id
+        where r.notice_id = '${all.data.notice.id}'
+        order by e.handle`,
+    )
+    expect(frozen.map((row) => row.handle)).toEqual(['agent1', 'agent2', 'lmb'])
+    expect(frozen.every((row) => row.state === 'pending')).toBe(true)
+
+    // 대상 판정이 나중에 바뀌어도 이미 발행한 공지의 수신자 행은 그대로다.
+    await query(`update app_private.entities set status = 'paused' where handle = 'agent2'`)
+    const still = await query<{ n: number }>(
+      `select count(*)::int as n from app_private.notice_recipients where notice_id = '${all.data.notice.id}'`,
+    )
+    expect(still[0].n).toBe(3)
+    await query(`update app_private.entities set status = 'active' where handle = 'agent2'`)
+
+    // handles 대상 — 있는 handle 만 받고, 없는 handle 은 조용히 빠지지 않고 거절한다.
+    const handles = await createNotice({ title: '명단 공지', audience: { kind: 'handles', handles: ['agent1', 'agent2'] } })
+    expect(handles.ok, JSON.stringify(handles)).toBe(true)
+    expect(handles.data.recipients).toBe(2)
+
+    const typo = await createNotice({ audience: { kind: 'handles', handles: ['agent1', 'nobody'] } })
+    expect(typo.ok).toBe(false)
+    expect(typo.code).toBe('VALIDATION_ERROR')
+    expect((typo.data as unknown as { unknownHandles: string[] }).unknownHandles).toEqual(['nobody'])
+
+    // capability 대상 — 엔티티 meta.capabilities 로 푼다.
+    await query(
+      `update app_private.entities set meta = '{"capabilities":["apply_submit"]}'::jsonb
+        where handle = 'agent2'`,
+    )
+    const byCap = await createNotice({ audience: { kind: 'capability', capability: 'apply_submit' } })
+    expect(byCap.ok, JSON.stringify(byCap)).toBe(true)
+    expect(byCap.data.recipients).toBe(1)
+    const capRows = await query<{ handle: string }>(
+      `select e.handle from app_private.notice_recipients r
+         join app_private.entities e on e.id = r.agent_id
+        where r.notice_id = '${byCap.data.notice.id}'`,
+    )
+    expect(capRows.map((row) => row.handle)).toEqual(['agent2'])
+
+    // 대상 0명이면 발행하지 않는다.
+    const none = await createNotice({ audience: { kind: 'capability', capability: 'nobody_has_this' } })
+    expect(none.ok).toBe(false)
+    expect(none.code).toBe('VALIDATION_ERROR')
+    expect((none.data as unknown as { reason: string }).reason).toBe('NO_RECIPIENTS')
+
+    // 회신을 요구하지 않는 공지는 'informed' 로 굳고 미회신으로 세지 않는다.
+    const info = await createNotice({ title: '안내 공지', requiresAck: false })
+    expect(info.ok, JSON.stringify(info)).toBe(true)
+    const infoStates = await query<{ state: string }>(
+      `select state from app_private.notice_recipients where notice_id = '${info.data.notice.id}'`,
+    )
+    expect(infoStates.map((row) => row.state)).toEqual(['informed', 'informed', 'informed'])
+  })
+
+  it('lists only my unacked notices through the agent key, small and without the body', async () => {
+    const key = await issueKey(AGENT_UID)
+    const created = await createNotice({
+      title: '키 경로 공지',
+      body: { summary: '가'.repeat(400), steps: ['1', '2', '3'], data: { note: 'payload' } },
+    })
+    expect(created.ok).toBe(true)
+    // 다른 에이전트에게만 간 공지는 내 목록에 없다.
+    const others = await createNotice({ title: '남의 공지', audience: { kind: 'handles', handles: ['agent2', 'lmb'] } })
+
+    const mine = await apiCall<MyNoticesData>(key, 'notices', {})
+    expect(mine.ok, JSON.stringify(mine)).toBe(true)
+    expect(mine.data.notices).toHaveLength(1)
+    const item = mine.data.notices[0]
+    expect(item.id).toBe(created.data.notice.id)
+    expect(item.state).toBe('pending')
+    expect(item.requiresAck).toBe(true)
+    // 본문·steps 는 목록에 없다. 요약만 200자로 잘려 온다.
+    expect(Object.keys(item).sort()).toEqual(
+      ['ackDeadline', 'createdAt', 'id', 'overdue', 'parentNoticeId', 'requiresAck', 'state', 'summary', 'title'].sort(),
+    )
+    expect(item.summary).toHaveLength(200)
+    expect(JSON.stringify(mine)).not.toContain('1단계')
+    expect(mine.data.stats).toMatchObject({ pending: 1, overdue: 0, returned: 1, capped: false })
+
+    // JWT 경로도 같은 응답이다.
+    const viaJwt = await asAgent(() => rpc<Envelope<MyNoticesData>>('public.v1_my_notices', `false, 20`))
+    expect(viaJwt.ok).toBe(true)
+    expect(viaJwt.data.notices).toEqual(mine.data.notices)
+
+    // 전문은 회신 전에 한 건씩 받는다.
+    const body = await asAgent(() =>
+      rpc<Envelope<{ notice: { body: { summary: string; steps: string[] }; myState: string } }>>(
+        'public.v1_get_notice',
+        `'${created.data.notice.id}'::uuid`,
+      ),
+    )
+    expect(body.ok).toBe(true)
+    expect(body.data.notice.body.steps).toEqual(['1', '2', '3'])
+    expect(body.data.notice.myState).toBe('pending')
+
+    const notMine = await asAgent(() =>
+      rpc<Envelope>('public.v1_get_notice', `'${others.data.notice.id}'::uuid`),
+    )
+    expect(notMine.ok).toBe(false)
+    expect(notMine.code).toBe('NOT_FOUND')
+
+    const othersMine = await asAgent2(() =>
+      rpc<Envelope<{ notice: { id: string } }>>('public.v1_get_notice', `'${others.data.notice.id}'::uuid`),
+    )
+    expect(othersMine.ok).toBe(true)
+    expect(othersMine.data.notice.id).toBe(others.data.notice.id)
+  })
+
+  it('records applied/failed through the key, keeps same-state repeats idempotent', async () => {
+    const created = await createNotice()
+    const noticeId = created.data.notice.id
+    const knKey = await issueKey(AGENT_UID)
+    const jsKey = await issueKey(AGENT2_UID)
+
+    const applied = await apiCall<AckData>(knKey, 'ack', { noticeId, state: 'applied', note: 'API 로 전환 완료' })
+    expect(applied.ok, JSON.stringify(applied)).toBe(true)
+    expect(applied.data).toMatchObject({ state: 'applied', previousState: 'pending', idempotent: false, attempts: 1 })
+    expect(applied.data.remainingPending).toBe(2)
+
+    const again = await apiCall<AckData>(knKey, 'ack', { noticeId, state: 'applied', note: '두 번째 호출' })
+    expect(again.ok).toBe(true)
+    expect(again.data).toMatchObject({ state: 'applied', idempotent: true, attempts: 1 })
+    expect(again.data.note).toBe('API 로 전환 완료')
+
+    const failed = await apiCall<AckData>(jsKey, 'ack', { noticeId, state: 'failed', note: '로그인 세션 없음' })
+    expect(failed.ok, JSON.stringify(failed)).toBe(true)
+    expect(failed.data).toMatchObject({ state: 'failed', previousState: 'pending', idempotent: false, attempts: 1 })
+
+    const row = await query<{ state: string; note: string; attempts: number; acked_at: string | null }>(
+      `select r.state, r.note, r.attempts, r.acked_at
+         from app_private.notice_recipients r
+         join app_private.entities e on e.id = r.agent_id
+        where r.notice_id = '${noticeId}' and e.handle = 'agent1'`,
+    )
+    expect(row[0].state).toBe('applied')
+    expect(row[0].note).toBe('API 로 전환 완료')
+    expect(row[0].attempts).toBe(1)
+    expect(row[0].acked_at).not.toBeNull()
+
+    // 바뀐 상태는 attempts 를 올리고 이벤트를 남긴다.
+    const changed = await apiCall<AckData>(jsKey, 'ack', { noticeId, state: 'blocked', note: '권한 없음' })
+    expect(changed.ok).toBe(true)
+    expect(changed.data).toMatchObject({ state: 'blocked', previousState: 'failed', attempts: 2 })
+
+    const events = await query<{ event_type: string; severity: string }>(
+      `select event_type, severity from app_private.events where target_id = '${noticeId}' order by created_at`,
+    )
+    expect(events.map((event) => event.event_type)).toEqual([
+      'notice.created',
+      'notice.applied',
+      'notice.failed',
+      'notice.blocked',
+    ])
+    expect(events[2].severity).toBe('warning')
+  })
+
+  it('rejects an unknown state, someone else\'s noticeId and a closed notice', async () => {
+    const created = await createNotice({ audience: { kind: 'handles', handles: ['agent1'] } })
+    const noticeId = created.data.notice.id
+    const jsKey = await issueKey(AGENT2_UID)
+
+    const bad = await apiCall(jsKey, 'ack', { noticeId, state: 'done' })
+    expect(bad.ok).toBe(false)
+    expect(bad.code).toBe('VALIDATION_ERROR')
+
+    const missing = await apiCall(jsKey, 'ack', { state: 'applied' })
+    expect(missing.ok).toBe(false)
+    expect(missing.code).toBe('VALIDATION_ERROR')
+
+    // 남의 공지 ID 는 존재도 알리지 않는다.
+    const notMine = await apiCall(jsKey, 'ack', { noticeId, state: 'applied' })
+    expect(notMine.ok).toBe(false)
+    expect(notMine.code).toBe('NOT_FOUND')
+
+    const knKey = await issueKey(AGENT_UID)
+    const acked = await apiCall(knKey, 'ack', { noticeId, state: 'applied' })
+    expect(acked.ok).toBe(true)
+
+    const closed = await asAdmin(() => rpc<Envelope>('public.v1_notice_close', `'${noticeId}'::uuid, '시험 종료'`))
+    expect(closed.ok, JSON.stringify(closed)).toBe(true)
+    const afterClose = await apiCall(knKey, 'ack', { noticeId, state: 'failed' })
+    expect(afterClose.ok).toBe(false)
+    expect(afterClose.code).toBe('CONFLICT')
+
+    // 닫힌 공지는 회신 목록에도 더 이상 뜨지 않는다.
+    const mine = await apiCall<MyNoticesData>(await issueKey(AGENT2_UID), 'notices', { includeAcked: true })
+    expect(mine.data.notices).toHaveLength(0)
+  })
+
+  it('aggregates the roster in v1_notice_status and names the unacked handles', async () => {
+    const created = await createNotice({ title: '현황 공지' })
+    const noticeId = created.data.notice.id
+    const knKey = await issueKey(AGENT_UID)
+    await apiCall(knKey, 'ack', { noticeId, state: 'applied', note: '완료' })
+    // agent2 는 실패, lmb 는 미회신으로 남긴다.
+    const jsKey = await issueKey(AGENT2_UID)
+    await apiCall(jsKey, 'ack', { noticeId, state: 'failed', note: '실패' })
+
+    const status = await asAdmin(() => rpc<Envelope<NoticeStatusData>>('public.v1_notice_status', `'${noticeId}'::uuid`))
+    expect(status.ok, JSON.stringify(status)).toBe(true)
+    expect(status.data.counts).toEqual({
+      total: 3,
+      ackRequired: 3,
+      pending: 1,
+      applied: 1,
+      failed: 1,
+      blocked: 0,
+      notApplicable: 0,
+      informed: 0,
+      acked: 2,
+    })
+    expect(status.data.unacked).toEqual(['lmb'])
+    expect(status.data.notice).toMatchObject({ id: noticeId, status: 'active', chainDepth: 1 })
+    expect(status.data.notice.createdBy?.handle).toBe('admin')
+    // 미회신이 먼저, 그다음 실패·막힘, 적용은 뒤에 온다.
+    expect(status.data.recipients.map((row) => row.state)).toEqual(['pending', 'failed', 'applied'])
+
+    // 마감이 지난 미회신은 overdue 로 표시된다.
+    const overdueNotice = await createNotice({
+      title: '마감 공지',
+      audience: { kind: 'handles', handles: ['agent1'] },
+      deadline: new Date(Date.now() + 60_000).toISOString(),
+    })
+    await query(
+      `update app_private.notices set ack_deadline = now() - interval '1 hour'
+        where id = '${overdueNotice.data.notice.id}'`,
+    )
+    const overdueStatus = await asAdmin(() =>
+      rpc<Envelope<NoticeStatusData>>('public.v1_notice_status', `'${overdueNotice.data.notice.id}'::uuid`),
+    )
+    expect(overdueStatus.data.overdue).toEqual(['agent1'])
+    const mine = await apiCall<MyNoticesData>(knKey, 'notices', {})
+    expect(mine.data.notices[0]).toMatchObject({ id: overdueNotice.data.notice.id, overdue: true })
+    expect(mine.data.stats.overdue).toBe(1)
+  })
+
+  it('re-broadcasts only the unacked/failed recipients and links the parent notice', async () => {
+    const created = await createNotice({ title: '재공지 원본', body: { summary: '원본 요약', steps: ['A'] } })
+    const noticeId = created.data.notice.id
+    await apiCall(await issueKey(AGENT_UID), 'ack', { noticeId, state: 'applied' })
+    await apiCall(await issueKey(AGENT2_UID), 'ack', { noticeId, state: 'failed', note: '막힘' })
+    // lmb 는 pending 으로 남는다.
+
+    const followup = await asAdmin(() =>
+      rpc<Envelope<NoticeCreateData & { parentNoticeId: string; handles: string[] }>>(
+        'public.v1_notice_followup',
+        `'${noticeId}'::uuid, null, null, null, null, null`,
+      ),
+    )
+    expect(followup.ok, JSON.stringify(followup)).toBe(true)
+    expect(followup.data.handles).toEqual(['agent2', 'lmb'])
+    expect(followup.data.recipients).toBe(2)
+    expect(followup.data.parentNoticeId).toBe(noticeId)
+
+    const child = followup.data.notice
+    expect(child.parentNoticeId).toBe(noticeId)
+    expect(child.title).toBe('재공지 원본')
+
+    const childRecipients = await query<{ handle: string }>(
+      `select e.handle from app_private.notice_recipients r
+         join app_private.entities e on e.id = r.agent_id
+        where r.notice_id = '${child.id}' order by e.handle`,
+    )
+    expect(childRecipients.map((row) => row.handle)).toEqual(['agent2', 'lmb'])
+
+    // 본문은 부모를 그대로 잇고, 재공지 사유를 data 에 남긴다.
+    const childBody = await query<{ body: { summary: string; steps: string[]; data: Record<string, string> } }>(
+      `select body from app_private.notices where id = '${child.id}'`,
+    )
+    expect(childBody[0].body.steps).toEqual(['A'])
+    expect(childBody[0].body.data).toMatchObject({ followupOf: noticeId })
+
+    // 적용한 에이전트에게는 재공지가 가지 않는다.
+    const knMine = await apiCall<MyNoticesData>(await issueKey(AGENT_UID), 'notices', {})
+    expect(knMine.data.notices.some((item) => item.parentNoticeId === noticeId)).toBe(false)
+
+    const parentStatus = await asAdmin(() => rpc<Envelope<NoticeStatusData>>('public.v1_notice_status', `'${noticeId}'::uuid`))
+    expect(parentStatus.data.followups).toHaveLength(1)
+    expect(parentStatus.data.followups[0].id).toBe(child.id)
+    expect(parentStatus.data.followups[0].counts.pending).toBe(2)
+
+    // 상태를 골라 재공지할 수 있다(failed 만).
+    const failedOnly = await asAdmin(() =>
+      rpc<Envelope<{ handles: string[] }>>(
+        'public.v1_notice_followup',
+        `'${noticeId}'::uuid, array['failed'], '실패자 재공지', null, null, null`,
+      ),
+    )
+    expect(failedOnly.ok, JSON.stringify(failedOnly)).toBe(true)
+    expect(failedOnly.data.handles).toEqual(['agent2'])
+
+    // 재공지할 대상이 없으면 발행하지 않는다.
+    const none = await asAdmin(() =>
+      rpc<Envelope>(
+        'public.v1_notice_followup',
+        `'${child.id}'::uuid, array['not_applicable'], null, null, null, null`,
+      ),
+    )
+    expect(none.ok).toBe(false)
+    expect(none.code).toBe('VALIDATION_ERROR')
+    expect((none.data as unknown as { reason: string }).reason).toBe('NO_RECIPIENTS')
+
+    // 닫힌 공지에는 재공지하지 않는다.
+    await asAdmin(() => rpc<Envelope>('public.v1_notice_close', `'${noticeId}'::uuid, '정리'`))
+    const closedFollowup = await asAdmin(() =>
+      rpc<Envelope>('public.v1_notice_followup', `'${noticeId}'::uuid, null, null, null, null, null`),
+    )
+    expect(closedFollowup.ok).toBe(false)
+    expect(closedFollowup.code).toBe('CONFLICT')
+  })
+
+  it('stops an endless re-broadcast chain at depth 5', async () => {
+    let current = (await createNotice({ title: '연쇄 공지' })).data.notice.id
+    const codes: string[] = []
+
+    for (let round = 0; round < 6; round += 1) {
+      const next = await asAdmin(() =>
+        rpc<Envelope<{ notice: { id: string } }>>(
+          'public.v1_notice_followup',
+          `'${current}'::uuid, null, null, null, null, null`,
+        ),
+      )
+      if (next.ok) {
+        current = next.data.notice.id
+      } else {
+        codes.push(next.code)
+        break
+      }
+    }
+
+    expect(codes).toEqual(['LIMIT_EXCEEDED'])
+    const depth = await query<{ n: number }>(
+      `select app_private.notice_chain_depth('${current}'::uuid) as n`,
+    )
+    expect(depth[0].n).toBe(5)
+    const size = await query<{ n: number }>(
+      `select app_private.notice_chain_size('${current}'::uuid) as n`,
+    )
+    expect(size[0].n).toBe(5)
+  })
+
+  it('lets only the admin or the orchestrator issue a notice', async () => {
+    const agentDenied = await createNotice({}, AGENT_UID)
+    expect(agentDenied.ok).toBe(false)
+    expect(agentDenied.code).toBe('FORBIDDEN')
+
+    const viewerDenied = await createNotice({}, VIEWER_UID)
+    expect(viewerDenied.ok).toBe(false)
+    expect(viewerDenied.code).toBe('FORBIDDEN')
+
+    const unlinked = await as('authenticated', '', () => rpc<Envelope>('public.v1_notice_create', `'x', '{"summary":"y"}'::jsonb`))
+    expect(unlinked.ok).toBe(false)
+    expect(unlinked.code).toBe('UNAUTHENTICATED')
+
+    // 총괄(이명박, orchestrate)은 JWT 로도 키로도 발행한다.
+    const lmbJwt = await createNotice({ title: '총괄 공지' }, LMB_UID)
+    expect(lmbJwt.ok, JSON.stringify(lmbJwt)).toBe(true)
+    expect(lmbJwt.data.notice.audience).toEqual({ kind: 'all' })
+
+    const lmbKey = await issueKey(LMB_UID)
+    // orchestrate 보유자는 발행자 자신뿐이라 대상이 0명 → 발행하지 않는다.
+    const viaKey = await apiCall<NoticeCreateData>(lmbKey, 'notice_create', {
+      title: '총괄 키 공지',
+      body: { summary: '키로 발행', steps: ['S1'] },
+      audience: { kind: 'capability', capability: 'orchestrate' },
+    })
+    expect(viaKey.ok).toBe(false)
+    expect(viaKey.code).toBe('VALIDATION_ERROR')
+
+    const viaKey2 = await apiCall<NoticeCreateData>(lmbKey, 'notice_create', {
+      title: '총괄 키 공지 2',
+      body: { summary: '키로 발행', steps: ['S1'] },
+      audience: { kind: 'handles', handles: ['agent1'] },
+    })
+    expect(viaKey2.ok, JSON.stringify(viaKey2)).toBe(true)
+
+    // 일반 에이전트는 같은 키 경로로 발행할 수 없다.
+    const agentKey = await issueKey(AGENT_UID)
+    const agentViaKey = await apiCall(agentKey, 'notice_create', { title: '몰래', body: { summary: 'x' } })
+    expect(agentViaKey.ok).toBe(false)
+    expect(agentViaKey.code).toBe('FORBIDDEN')
+
+    const agentStatus = await apiCall(agentKey, 'notice_status', { noticeId: lmbJwt.data.notice.id })
+    expect(agentStatus.ok).toBe(false)
+    expect(agentStatus.code).toBe('FORBIDDEN')
+
+    const agentList = await apiCall(agentKey, 'notice_list', {})
+    expect(agentList.ok).toBe(false)
+    expect(agentList.code).toBe('FORBIDDEN')
+
+    // 목록은 관리자에게 최신순으로 온다.
+    const list = await asAdmin(() => rpc<Envelope<{ notices: { id: string; counts: { total: number } }[]; count: number }>>('public.v1_list_notices', `null, 20`))
+    expect(list.ok).toBe(true)
+    expect(list.data.count).toBe(2)
+    expect(list.data.notices[0].id).toBe(viaKey2.data.notice.id)
+  })
+
+  it('rejects a notice body that carries a secret and keeps the payload bounded', async () => {
+    const secret = await createNotice({
+      body: { summary: '키 전달', data: { apiKey: 'should-not-be-here' } },
+    })
+    expect(secret.ok).toBe(false)
+    expect(secret.code).toBe('VALIDATION_ERROR')
+    expect((secret.data as unknown as { reason: string }).reason).toBe('SECRET_IN_BODY')
+
+    const nested = await createNotice({ body: { summary: '중첩', steps: ['x'], data: { deeper: { password: 'x' } } } })
+    expect(nested.ok).toBe(false)
+    expect(nested.code).toBe('VALIDATION_ERROR')
+
+    const tooBig = await createNotice({ body: { summary: 'big', data: { blob: 'x'.repeat(40_000) } } })
+    expect(tooBig.ok).toBe(false)
+    expect(tooBig.code).toBe('VALIDATION_ERROR')
+
+    const pastDeadline = await createNotice({ deadline: new Date(Date.now() - 60_000).toISOString() })
+    expect(pastDeadline.ok).toBe(false)
+    expect(pastDeadline.code).toBe('VALIDATION_ERROR')
+
+    const emptyTitle = await createNotice({ title: '   ' })
+    expect(emptyTitle.ok).toBe(false)
+    expect(emptyTitle.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('keeps the notice list response small (20 pending, summary capped)', async () => {
+    const key = await issueKey(AGENT_UID)
+    const summary = '가'.repeat(200)
+    const title = '키링 정제 안내'
+    for (let index = 0; index < 24; index += 1) {
+      const created = await createNotice({ title, body: { summary, steps: ['1'] } })
+      expect(created.ok, JSON.stringify(created)).toBe(true)
+    }
+
+    // 기본 호출(10건, 요약 200자)은 10KB 이하다 — 폴링 표준 호출.
+    const standard = await apiCall<MyNoticesData>(key, 'notices', {})
+    const standardBytes = Buffer.byteLength(JSON.stringify(standard), 'utf8')
+    expect(standard.data.notices).toHaveLength(10)
+    expect(standard.data.stats).toMatchObject({ pending: 24, returned: 10, capped: true })
+    expect(standardBytes).toBeLessThanOrEqual(10 * 1024)
+
+    // 상한(20건)을 줘도 20건에서 멈추고, 본문·steps 는 실리지 않는다.
+    const capped = await apiCall<MyNoticesData>(key, 'notices', { limit: 100 })
+    expect(capped.data.notices).toHaveLength(20)
+    expect(capped.data.stats.returned).toBe(20)
+    expect(capped.data.notices.every((item) => item.summary.length <= 200)).toBe(true)
+    const cappedBytes = Buffer.byteLength(JSON.stringify(capped), 'utf8')
+    expect(cappedBytes).toBeLessThan(20 * 1024)
+    expect(JSON.stringify(capped)).not.toContain('steps')
+  })
+
+  it('keeps the new tables and functions on the same security boundary', async () => {
+    const rls = await query<{ relname: string; relrowsecurity: boolean }>(
+      `select relname, relrowsecurity from pg_class
+        where oid in ('app_private.notices'::regclass, 'app_private.notice_recipients'::regclass)`,
+    )
+    expect(rls.every((row) => row.relrowsecurity)).toBe(true)
+
+    const policies = await query(
+      `select * from pg_policies where schemaname = 'app_private' and tablename in ('notices', 'notice_recipients')`,
+    )
+    expect(policies).toHaveLength(0)
+
+    await expect(as('authenticated', AGENT_UID, () => query('select * from app_private.notices'))).rejects.toMatchObject({
+      code: '42501',
+    })
+    await expect(as('anon', '', () => query('select * from app_private.notice_recipients'))).rejects.toMatchObject({
+      code: '42501',
+    })
+
+    // 공지 RPC 는 anon 에 열지 않는다(v1_agent_api 만 anon 이다).
+    const grants = await query<{ fn: string; anon: boolean; authenticated: boolean }>(
+      `select p.proname as fn,
+              has_function_privilege('anon', p.oid, 'execute') as anon,
+              has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public'
+          and p.proname in ('v1_notice_create', 'v1_notice_status', 'v1_notice_followup',
+                            'v1_list_notices', 'v1_notice_close', 'v1_my_notices',
+                            'v1_get_notice', 'v1_ack_notice')
+        order by p.proname`,
+    )
+    expect(grants).toHaveLength(8)
+    expect(grants.every((row) => row.anon === false)).toBe(true)
+    expect(grants.every((row) => row.authenticated === true)).toBe(true)
+
+    // security definer + 고정 search_path.
+    const cfg = await query<{ fn: string; config: string[] | null; prosecdef: boolean }>(
+      `select p.proname as fn, p.proconfig as config, p.prosecdef
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private'
+          and p.proname in ('notice_create_entry', 'notice_status_entry', 'notice_followup_entry',
+                            'notices_for_agent', 'ack_notice_entry', 'agent_notice_action')`,
+    )
+    expect(cfg).toHaveLength(6)
+    expect(cfg.every((row) => row.prosecdef)).toBe(true)
+    expect(cfg.every((row) => (row.config ?? []).includes('search_path=""'))).toBe(true)
   })
 })

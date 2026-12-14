@@ -1278,6 +1278,68 @@ export const auroraApi = {
       p_note: input.note ?? null,
     }),
 
+  // --- A34 공지·회신 순환 ---------------------------------------------------
+  listNotices: (client: RpcClient, filter: { status?: string | null; limit?: number } = {}) =>
+    callAurora<NoticeListData>(client, 'v1_list_notices', {
+      p_status: filter.status ?? null,
+      p_limit: filter.limit ?? 20,
+    }),
+
+  getNoticeStatus: (client: RpcClient, noticeId: string) =>
+    callAurora<NoticeStatusData>(client, 'v1_notice_status', { p_notice_id: noticeId }),
+
+  createNotice: (
+    client: RpcClient,
+    input: {
+      title: string
+      body: Record<string, unknown>
+      audience: Record<string, unknown>
+      requiresAck?: boolean
+      ackDeadline?: string | null
+    },
+  ) =>
+    callAurora<NoticeCreateData>(client, 'v1_notice_create', {
+      p_title: input.title,
+      p_body: input.body,
+      p_audience: input.audience,
+      p_requires_ack: input.requiresAck ?? true,
+      p_ack_deadline: input.ackDeadline ?? null,
+      p_parent_notice_id: null,
+    }),
+
+  followupNotice: (
+    client: RpcClient,
+    input: { noticeId: string; onlyStates?: string[]; title?: string | null; ackDeadline?: string | null },
+  ) =>
+    callAurora<NoticeFollowupData>(client, 'v1_notice_followup', {
+      p_notice_id: input.noticeId,
+      p_only_states: input.onlyStates ?? ['pending', 'failed', 'blocked'],
+      p_title: input.title ?? null,
+      p_body: null,
+      p_requires_ack: null,
+      p_ack_deadline: input.ackDeadline ?? null,
+    }),
+
+  closeNotice: (client: RpcClient, input: { noticeId: string; note?: string | null }) =>
+    callAurora<{ noticeId: string; status: string; closeNote?: string | null; idempotent?: boolean }>(
+      client,
+      'v1_notice_close',
+      { p_notice_id: input.noticeId, p_note: input.note ?? null },
+    ),
+
+  myNotices: (client: RpcClient, options: { includeAcked?: boolean; limit?: number } = {}) =>
+    callAurora<MyNoticesData>(client, 'v1_my_notices', {
+      p_include_acked: options.includeAcked ?? false,
+      p_limit: options.limit ?? 10,
+    }),
+
+  ackNotice: (client: RpcClient, input: { noticeId: string; state: string; note?: string | null }) =>
+    callAurora<NoticeAckData>(client, 'v1_ack_notice', {
+      p_notice_id: input.noticeId,
+      p_state: input.state,
+      p_note: input.note ?? null,
+    }),
+
   getOpsSummary: (client: RpcClient) => callAurora<OpsSummaryData>(client, 'v1_get_ops_summary'),
 
   getBriefing: (client: RpcClient, forDate?: string | null) =>
@@ -1723,6 +1785,121 @@ export interface NotificationListData {
   settings: NotificationSettingsData
   delivery: Record<string, { state: string; note?: string }>
   syncedAt: string
+}
+
+/** A34 — 공지·회신 순환. 대상자별 회신 상태는 발행 시점에 굳는다. */
+export type NoticeAckState = 'pending' | 'applied' | 'failed' | 'blocked' | 'not_applicable' | 'informed'
+
+export interface NoticeCounts {
+  total: number
+  pending: number
+  applied: number
+  failed: number
+  blocked: number
+  informed: number
+  ackRequired?: number
+  notApplicable?: number
+  acked?: number
+}
+
+export interface NoticeListItem {
+  id: string
+  title: string
+  summary: string
+  audience: Record<string, unknown>
+  requiresAck: boolean
+  ackDeadline: string | null
+  parentNoticeId: string | null
+  status: string
+  createdAt: string
+  counts: NoticeCounts
+}
+
+export interface NoticeListData {
+  notices: NoticeListItem[]
+  count: number
+}
+
+export interface NoticeRecipientRow {
+  handle: string | null
+  name: string
+  role: string
+  state: NoticeAckState
+  note: string | null
+  attempts: number
+  ackedAt: string | null
+  updatedAt: string
+}
+
+export interface NoticeStatusData {
+  notice: {
+    id: string
+    title: string
+    summary: string
+    audience: Record<string, unknown>
+    requiresAck: boolean
+    ackDeadline: string | null
+    parentNoticeId: string | null
+    status: string
+    closedAt: string | null
+    closeNote: string | null
+    createdAt: string
+    createdBy: { handle: string | null; name: string } | null
+    chainDepth: number
+  }
+  counts: NoticeCounts
+  recipients: NoticeRecipientRow[]
+  unacked: string[]
+  overdue: string[]
+  followups: { id: string; title: string; status: string; createdAt: string; counts: NoticeCounts }[]
+}
+
+export interface NoticeCreateData {
+  notice: {
+    id: string
+    title: string
+    summary: string
+    audience: Record<string, unknown>
+    requiresAck: boolean
+    ackDeadline: string | null
+    parentNoticeId: string | null
+    status: string
+  }
+  recipients: number
+}
+
+export interface NoticeFollowupData extends NoticeCreateData {
+  parentNoticeId: string
+  handles: string[]
+}
+
+export interface NoticeAckData {
+  noticeId: string
+  state: string
+  previousState: string
+  note: string | null
+  attempts: number
+  ackedAt: string
+  idempotent: boolean
+  remainingPending?: number
+}
+
+export interface MyNoticeItem {
+  id: string
+  title: string
+  summary: string
+  requiresAck: boolean
+  ackDeadline: string | null
+  overdue: boolean
+  state: NoticeAckState
+  parentNoticeId: string | null
+  createdAt: string
+}
+
+export interface MyNoticesData {
+  notices: MyNoticeItem[]
+  recent: { id: string; title: string; state: NoticeAckState; note: string | null; ackedAt: string | null }[]
+  stats: { pending: number; overdue: number; returned: number; capped: boolean }
 }
 
 export interface AckNotificationData {
