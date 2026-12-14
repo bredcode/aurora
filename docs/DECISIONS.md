@@ -888,6 +888,19 @@
 - **PR**: #66(`feat/a35-sia-publishing-strategy`).
 - **상태**: INTEGRATION_PASS (호스팅 DB 변경 없음 · 다음 슬롯 생성 뒤 REAL-APP 관찰)
 
+## D-097 에이전트 키는 본문 `p_api_key` 와 HTTP `x-api-key` 헤더 어느 쪽으로도 받는다 (A37)
+
+- **결정**: 새 마이그레이션 `20261215080000_a37_agent_api_header_key.sql`에서 ① 내부 헬퍼 `app_private.request_header(p_name text)` — PostgREST 가 요청마다 넣는 `request.headers` JSON 에서 헤더 하나를 읽고, 설정이 없거나(psql·cron·마이그레이션) 빈 문자열이거나 JSON 이 아니거나 객체가 아니면 **예외 없이 null** 을 돌려준다(public/anon/authenticated execute 회수, `security definer`·`search_path=""`) ② `public.v1_agent_api(p_api_key text default null, p_action text default null, p_args jsonb default '{}'::jsonb)` — 인자 3개에 기본값을 주고, 키 결정 순서만 바꾼다: `p_api_key` 가 있으면(공백 제외) 그 값, 없으면 `request.headers['x-api-key']`, 둘 다 없으면 기존과 같은 `UNAUTHENTICATED`. 헤더 이름은 소문자(PostgREST 정규화)를 먼저 찾고, 대소문자가 보존된 경우를 위해 대소문자 무시 조회를 한 번 더 하며, 값이 문자열이 아니면(중복 헤더로 배열·객체) 없는 것으로 본다. 액션 분기·인자·응답·A19/A22 마스킹은 A30·A32·A34 그대로 한 줄도 바꾸지 않는다.
+- **이유**: 2026-12-15 02:04 부터 잡스(`js`)의 폴링이 멈췄다 — 피클 런타임 VM 이 교체되면서 그 VM 안에 암호화해 두었던 에이전트 키 복호화가 깨진 것이 원인이다. 피클은 HTTP 요청 헤더로 시크릿을 주입할 수 있으므로, 서버가 `x-api-key` 를 읽으면 키가 VM 안에 저장되지 않아 런타임 교체와 무관하게 폴링이 돈다. 본문 인자 방식을 쓰는 12명은 그대로 살아야 하므로 하위 호환이 조건이다.
+- **본문 인자가 헤더보다 우선하는 이유**: 두 곳에 서로 다른 키가 온 요청은 인증 주체가 모호해진다. 명시 인자를 항상 이기게 하면 (a) 기존 호출 동작이 환경(프록시가 헤더를 덧붙이는지)에 따라 흔들리지 않고 (b) 본문 키를 잘못 넣은 호출이 헤더 때문에 우연히 성공해 오타를 숨기지 않는다.
+- **영향**: `v1_agent_api` 의 시그니처에 기본값이 생겨 `{"p_action":"whoami"}` 처럼 `p_api_key` 를 생략한 PostgREST 호출이 가능해진다(오버로드는 생기지 않는다 — 함수 1개). 키를 찾지 못했을 때의 응답·문구·`last_used_at` 갱신·execute 권한(anon·authenticated)·마스킹 경계는 그대로다. 헤더 값은 DB·로그·응답 어디에도 남기지 않는다(키 원문은 A30 과 같이 `agent_api_keys.key_hash` 의 sha256 만).
+- **보안 검토**: `request.headers` 는 PostgREST 가 매 요청 실제 HTTP 헤더로 덮어쓰는 세션 설정이라 클라이언트가 SQL 로 위조할 경로가 없다(공개 RPC 중 임의 SQL·`set_config` 를 실행하는 것은 없다). 헤더가 깨져도 500 이 아니라 `UNAUTHENTICATED` 로 떨어져 에이전트가 원인을 알 수 있고, 프록시·게이트웨이가 헤더를 보존하지 않으면 본문 키 방식이 그대로 폴백이 된다.
+- **테스트로 확인한 것**: INTEGRATION 9건 신규(`A37 x-api-key header support`) — ① 헤더만으로 `whoami` 성공(`p_api_key` null·빈 문자열 모두, 응답 키 집합 동일, `last_used_at` 갱신) ② 헤더 `feed` 가 본문 키 `feed` 와 같은 일감·count, payload 미노출(A29 경량 피드), `p_args` 생략 시 기본값 동작 ③ A30 회귀 — 본문 키만으로 성공, 2인자 호출(기본값), 본문 키 우선(본문 틀림+헤더 옳음 = `UNAUTHENTICATED`, 본문 옳음+헤더 틀림 = 성공) ④ 키 없음(설정 없음·빈 문자열·공백·헤더 없음·짧은 키) 전부 `UNAUTHENTICATED`, 응답에 키 원문 미노출 ⑤ 틀린·취소·비활성 엔티티 키 거절(같은 경로의 옳은 키는 성공) ⑥ `request.headers` 가 없음·빈 문자열·비 JSON·잘린 JSON·배열·문자열·`null`·숫자·비문자열 값·배열 값·숫자 값일 때 예외 없이 `UNAUTHENTICATED`, 같은 설정에서 본문 키는 정상 ⑦ 헤더 이름 대소문자 무시·값 앞뒤 공백 제거·소문자 우선 ⑧ 헤더 키로 `claim` 성공(`task.claimed` 이벤트·`claimed_by`), 제한 표식 일감 피드 비노출·수령 `NOT_FOUND`(A19 경계), 모르는 action `VALIDATION_ERROR` ⑨ 함수 1개(오버로드 없음)·인자 3개 모두 기본값·`security definer`·`search_path=""`·anon/authenticated execute, `request_header` 는 세 역할 execute 없음·직접 호출 42501. A37 마이그레이션을 빼면 9건 모두 실패(뮤테이션 확인). 전체 `npx vitest run --no-file-parallelism` **42파일 653건 통과**(INTEGRATION 347 · UNIT/MOCK 306, migrations 324→333). lint 0오류(기존 경고 2)·typecheck·build·scan:dist(7파일) 통과.
+- **확인하지 않은 것**: 로컬 Chromium 부재로 `npm run test:e2e` 미실행(CI가 실행). 실제 피클이 헤더로 폴링하는 REAL-APP 왕복은 각 런타임의 폴링 지침에 `x-api-key` 를 넣은 뒤 관찰 대상이다(운영 HTTP 왕복은 `ops/2026-12-15-a37/DEPLOY.md`).
+- **번호**: A35 가 **D-096** 을 쓰고 main 에 머지되어 **D-097** 로 두었다. 마이그레이션 타임스탬프 `20261215080000` 은 A34 `20261215010000` 다음이고 겹치지 않는다.
+- **PR**: #68(`feat/a37-x-api-key-header`).
+- **상태**: INTEGRATION_PASS (호스팅 DB 적용 전)
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |
