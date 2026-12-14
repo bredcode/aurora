@@ -809,6 +809,15 @@
 - **번호**: PR #59가 같은 함수를 고치며 A26·D-088과 `20261214120000`을 먼저 가져가, 이 PR을 **A27·D-089**로 재번호하고 마이그레이션 파일을 `20261214130000_a27_agent_active_lease_list.sql`로 옮겼다. 함수 정의는 #59의 A26 변경(열린 일감 `claim_task_eligible` 필터)을 그대로 품은 채 `active_lease` CTE·`merged` union만 더한다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
+## D-090 에이전트 업무 목록은 열린 일감과 자기 이력을 다른 상한으로 나눠 새 일감이 이력에 밀리지 않는다 (A28)
+
+- **결정**: 새 마이그레이션 `20261214140000_a28_agent_task_feed_priority.sql`에서 `public.v1_list_agent_tasks`를 다시 정의한다. `role='agent'`의 목록을 ① `open_feed` — 지금 수령할 수 있는 열린 일감(`status='open'` + `app_private.claim_task_eligible`, A26 유지) 최대 **50건**, 정렬 `priority desc, created_at asc` ② `history_feed` — 내가 가져갔거나(`claimed`) 내가 냈거나(`submitted`) 내가 만든 대기(`waiting_dependency`·`waiting_approval`) 일감 중 최근 **20건**, 정렬 `created_at desc` ③ `active_lease` — A27 그대로 내 활성 임대(상한 무관·중복 제거)로 나눠 합치고, 최종 순서는 `open_feed` 먼저, 그다음 이력으로 둔다(화면 맨 위에 항상 지금 받을 수 있는 일감). `count`는 실제 반환 건수. `role='admin'`은 A27 정의(전 상태 한 목록, `priority desc, created_at asc`, `limit 50`)를 그대로 두고, `p_status` 필터·`restrictedToAdmin`(A15·A19) 필터·응답 모양(`json_response` + `tasks`·`count`)·빈 `search_path=''`를 유지한다.
+- **이유**: 2026-12-14 운영 DB 실측 — 정형돈(`832a3035-…`, auth `8d240eca-…`)의 `v1_list_agent_tasks(null)`이 50건(제출 31 + 열린 19)만 돌려주고, `priority desc, created_at asc` 정렬이라 12/13~14 제출 이력 31건(우선순위 40)이 상한을 거의 다 채워 그날 14:45 이후 열린 슬롯 21건이 잘렸다. `claim_task_eligible`은 그 일감들에 `true`였으므로 자격 문제가 아니라 목록 상한·정렬 문제다. A27은 '이미 잡은' 활성 임대만 상한 밖에서 포함했고, 아직 안 잡은 열린 일감은 이력과 같은 50건을 나눠 썼다.
+- **영향**: 에이전트 화면의 이력 표시가 최근 20건으로 줄고(그 이전 이력은 `p_status` 지정 조회로도 20건까지만), 열린 일감은 이력과 무관하게 항상 최대 50건 보인다. 수령·하트비트·제출·실패 보고 경로와 `claim_task_eligible` 자체, 관리자 목록(`/agent` 관리자·`v1_list_tasks`)은 그대로다.
+- **테스트로 확인한 것**: INTEGRATION 6건 신규(`A28 agent task feed priority`) — ① 이력 31건 + 열린 40건에서 열린 40건이 하나도 잘리지 않고 목록 상단에 `created_at asc` 순서로 온다(합계 60건) ② 열린 60건·이력 30건에서 열린 50건·이력 20건 상한과 이력 최신순 ③ 열린 블록 안에서 `priority`가 `created_at`보다 먼저 ④ `p_status='open'`은 열린 일감만·`'submitted'`는 이력만, 관리자 목록은 50건 한 목록·우선순위 높은 관리자 전용 일감이 맨 위이며 에이전트에게는 안 보임 ⑤ 열린 50건+이력 20건을 채워도 이틀 전 활성 임대가 중복 없이 1건 포함(합계 71건) ⑥ 재정의 RPC `search_path=""`. 정책이 바뀐 A27 3건은 규칙(활성 임대 상한 무관 포함·restricted 비노출·만료 임대 미포함·중복 없음)은 그대로 두고 기대 건수만 이력 20건 기준으로 갱신했다(만료 임대는 이력 20건 밖으로 밀리도록 `created_at`을 이틀 전으로 두어 강제 포함 경로만 측정). 전체 `npx vitest run --no-file-parallelism` **41파일 604건 통과**(INTEGRATION 301 · UNIT/MOCK 303, migrations 281→287). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
+- **확인하지 않은 것**: 로컬 Chromium 부재로 `npm run test:e2e` 미실행(CI가 실행). 운영 DB 반영 뒤 정형돈의 실제 폴링 턴 수령(REAL-APP)은 반영 직후 관찰로 확인한다.
+- **상태**: INTEGRATION_PASS
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |

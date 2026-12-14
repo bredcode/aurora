@@ -8671,8 +8671,11 @@ describe('A26 agent task feed eligibility', () => {
 })
 
 // ---------------------------------------------------------------------------
-// A27 — 활성 임대 일감은 목록 상한(50건)과 무관하게 항상 보인다 (D-089)
+// A27 — 활성 임대 일감은 목록 상한과 무관하게 항상 보인다 (D-089)
 //   이력이 쌓여 방금 잡은 일감이 잘려도 현재 업무·임대 토큰·제출이 비지 않는다.
+//   A28(D-090)이 에이전트 목록을 열린 일감 50건 + 이력 20건으로 나눠 상한을
+//   바꿨으므로, 이 블록의 건수 단언은 A28 기준(이력 20건)으로 맞춰 두었다.
+//   이 블록이 고정하는 것은 '활성 임대는 상한과 무관하게 항상 포함'이라는 규칙이다.
 // ---------------------------------------------------------------------------
 describe('A27 agent active lease list', () => {
   async function entityIdOf(uid: string): Promise<string> {
@@ -8713,10 +8716,12 @@ describe('A27 agent active lease list', () => {
     expect(claimed.data.task.id).toBe(open[0].id)
     expect(claimed.data.task.status).toBe('claimed')
 
-    // 이력 55건(우선순위 70)이 상한 50을 채워도 방금 잡은 일감이 남는다.
+    // 이력 55건(우선순위 70)이 이력 상한(20건)을 넘어도 방금 잡은 일감이 남는다.
+    //   방금 잡은 일감은 created_at 이 가장 최근이라 이력 20건 안에 들어오고,
+    //   활성 임대 경로와 중복되지 않는다(55건짜리 옛 이력은 밀려난다).
     const list = await listAs('agent')
     expect(list.ok, JSON.stringify(list)).toBe(true)
-    expect(list.data.count).toBe(51)
+    expect(list.data.count).toBe(20)
     expect(list.data.tasks.map((task) => task.id)).toContain(open[0].id)
     expect(list.data.tasks.find((task) => task.id === open[0].id)?.status).toBe('claimed')
 
@@ -8725,7 +8730,7 @@ describe('A27 agent active lease list', () => {
 
     // 상태 필터는 존중한다: done 조회에 claimed 일감을 끼워 넣지 않는다.
     const doneOnly = await listAs('agent', 'done')
-    expect(doneOnly.data.count).toBe(50)
+    expect(doneOnly.data.count).toBe(20)
     expect(doneOnly.data.tasks.map((task) => task.id)).not.toContain(open[0].id)
   })
 
@@ -8742,7 +8747,7 @@ describe('A27 agent active lease list', () => {
     )
 
     const agentList = await listAs('agent')
-    expect(agentList.data.count).toBe(50)
+    expect(agentList.data.count).toBe(20)
     expect(agentList.data.tasks.map((task) => task.id)).not.toContain(restricted[0].id)
     expect(JSON.stringify(agentList)).not.toContain('관리자 전용 제약')
 
@@ -8753,15 +8758,16 @@ describe('A27 agent active lease list', () => {
   it('does not force-include an expired lease and does not duplicate a visible one', async () => {
     const agentEntity = await entityIdOf(AGENT_UID)
     await seedHistory(agentEntity)
+    // 이력 20건 밖으로 밀리도록 만드는 옛 임대 — 강제 포함 경로만 남는지 본다.
     const expired = await query<{ id: string }>(
       `insert into app_private.tasks
-         (title, kind, status, priority, claimed_by, lease_token, locked_until, payload)
+         (title, kind, status, priority, claimed_by, lease_token, locked_until, payload, created_at)
        values ('A27 만료 임대', 'EXECUTE', 'claimed', 10, '${agentEntity}',
-               gen_random_uuid(), now() - interval '1 minute', '{}'::jsonb)
+               gen_random_uuid(), now() - interval '1 minute', '{}'::jsonb, now() - interval '2 days')
        returning id`,
     )
     const list = await listAs('agent')
-    expect(list.data.count).toBe(50)
+    expect(list.data.count).toBe(20)
     expect(list.data.tasks.map((task) => task.id)).not.toContain(expired[0].id)
 
     await query(`delete from app_private.tasks where title like 'A27 이력%'`)
@@ -8776,6 +8782,161 @@ describe('A27 agent active lease list', () => {
     const ids = small.data.tasks.map((task) => task.id)
     expect(ids.filter((id) => id === active[0].id)).toHaveLength(1)
     expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('keeps a fixed empty search_path on the redefined list RPC', async () => {
+    const rows = await query<{ config: string[] | null }>(
+      `select p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_list_agent_tasks'`,
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0].config ?? []).toContain('search_path=""')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A28 — 새로 열린 일감은 자기 제출 이력에 밀려 목록에서 잘리지 않는다 (D-090)
+//   정형돈(jhd) 사고: 이력 31건이 50건 상한을 채워 그날 14:45 이후 열린 슬롯 21건이
+//   목록에서 사라졌다. 열린 일감(최대 50)과 내 이력(최근 20)을 다른 상한으로 나누고,
+//   항상 열린 일감이 목록 위에 오게 한다.
+// ---------------------------------------------------------------------------
+describe('A28 agent task feed priority', () => {
+  type FeedTask = { id: string; status: string; priority: number; createdAt: string; title: string }
+  type ListData = { tasks: FeedTask[]; count: number }
+
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  const listAs = (who: 'agent' | 'agent2' | 'admin', status?: string) =>
+    (who === 'agent' ? asAgent : who === 'agent2' ? asAgent2 : asAdmin)(() =>
+      rpc<Envelope<ListData>>('public.v1_list_agent_tasks', status ? `'${status}'` : ''),
+    )
+
+  /** The agent's own submission history — the rows that used to fill the 50-row cap. */
+  async function seedOwnSubmissions(agentEntity: string, count: number): Promise<void> {
+    await query(
+      `insert into app_private.tasks (title, kind, status, priority, claimed_by, payload, created_at)
+       select 'A28 이력 ' || lpad(g::text, 2, '0'), 'EXECUTE', 'submitted', 40, '${agentEntity}',
+              '{}'::jsonb, now() - interval '1 day' - (g * interval '1 minute')
+         from generate_series(1, ${count}) g`,
+    )
+  }
+
+  /** Open collection slots like the ones `[정기·부이] … (12-14 10:00)` every 15 minutes. */
+  async function seedOpenSlots(count: number, priority = 40): Promise<{ id: string; title: string }[]> {
+    return query<{ id: string; title: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload, created_at)
+       select 'A28 열린 ' || lpad(g::text, 2, '0'), 'EXECUTE', 'open', ${priority}, '{}'::jsonb,
+              now() - interval '10 hours' + (g * interval '15 minutes')
+         from generate_series(1, ${count}) g
+       returning id, title`,
+    )
+  }
+
+  it("keeps the day's open slots above the agent's own submission history", async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    await seedOwnSubmissions(agentEntity, 31)
+    const open = await seedOpenSlots(40)
+
+    const feed = await listAs('agent')
+    expect(feed.ok, JSON.stringify(feed)).toBe(true)
+    expect(feed.data.count).toBe(feed.data.tasks.length)
+    // 이력 31건 + 열린 40건 = 60건, 열린 40건이 하나도 잘리지 않는다.
+    expect(feed.data.count).toBe(60)
+    expect(feed.data.tasks.filter((task) => task.status === 'open')).toHaveLength(40)
+    expect(new Set(feed.data.tasks.map((task) => task.id)).size).toBe(60)
+
+    // 목록 맨 위는 항상 열린 일감이고, 열린 슬롯은 수령 순서(created_at asc) 그대로다.
+    expect(feed.data.tasks.slice(0, 40).every((task) => task.status === 'open')).toBe(true)
+    expect(feed.data.tasks.slice(0, 40).map((task) => task.id)).toEqual(open.map((task) => task.id))
+    // 마지막 20건만 이력이고, 이력은 최근 것부터다.
+    expect(feed.data.tasks.slice(40).every((task) => task.status === 'submitted')).toBe(true)
+    expect(feed.data.tasks[40].title).toBe('A28 이력 01')
+  })
+
+  it('caps the open block at 50 and the history block at 20, newest history first', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    await seedOwnSubmissions(agentEntity, 30)
+    const open = await seedOpenSlots(60)
+
+    const feed = await listAs('agent')
+    expect(feed.data.count).toBe(70)
+    expect(feed.data.tasks.filter((task) => task.status === 'open')).toHaveLength(50)
+    expect(feed.data.tasks.filter((task) => task.status === 'submitted')).toHaveLength(20)
+
+    // 열린 상한 50 뒤에 이력이 오고, 이력은 created_at desc(최근 20건)다.
+    expect(feed.data.tasks.slice(0, 50).map((task) => task.id)).toEqual(open.slice(0, 50).map((task) => task.id))
+    const history = feed.data.tasks.slice(50)
+    expect(history.every((task) => task.status === 'submitted')).toBe(true)
+    expect(history[0].title).toBe('A28 이력 01')
+    expect(history[19].title).toBe('A28 이력 20')
+    // 상한 밖으로 밀린 열린 슬롯은 51번째부터다 — 잘린 것이 아니다.
+    expect(feed.data.tasks.map((task) => task.id)).not.toContain(open[59].id)
+  })
+
+  it('keeps the open block in priority order before created_at', async () => {
+    await seedOpenSlots(3, 40)
+    const urgent = await query<{ id: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload, created_at)
+       values ('A28 열린 급한 슬롯', 'EXECUTE', 'open', 55, '{}'::jsonb, now() + interval '1 minute')
+       returning id`,
+    )
+
+    const feed = await listAs('agent')
+    // 우선순위가 높은 슬롯이 생성 시각이 늦어도 맨 위에 온다.
+    expect(feed.data.tasks[0].id).toBe(urgent[0].id)
+    expect(feed.data.tasks.slice(1).map((task) => task.priority)).toEqual([40, 40, 40])
+  })
+
+  it('honours the status filter on both blocks and leaves the admin feed as it was', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    await seedOwnSubmissions(agentEntity, 25)
+    await seedOpenSlots(52)
+    await query(
+      `insert into app_private.tasks (title, kind, status, priority, payload)
+       values ('A28 관리자 전용 열린 일감', 'EXECUTE', 'open', 99,
+               '{"restrictedToAdmin":true}'::jsonb)`,
+    )
+
+    const openOnly = await listAs('agent', 'open')
+    expect(openOnly.data.count).toBe(50)
+    expect(openOnly.data.tasks.every((task) => task.status === 'open')).toBe(true)
+    expect(JSON.stringify(openOnly)).not.toContain('A28 관리자 전용 열린 일감')
+
+    const submittedOnly = await listAs('agent', 'submitted')
+    expect(submittedOnly.data.count).toBe(20)
+    expect(submittedOnly.data.tasks.every((task) => task.status === 'submitted')).toBe(true)
+
+    // 관리자 목록은 A27 정의 그대로 — 전 상태를 한 목록으로 50건, 우선순위 높은 순.
+    const admin = await listAs('admin')
+    expect(admin.data.count).toBe(50)
+    expect(admin.data.tasks[0].title).toBe('A28 관리자 전용 열린 일감')
+  })
+
+  it('always includes a live lease even past both caps, without duplicating it', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    await seedOwnSubmissions(agentEntity, 40)
+    await seedOpenSlots(50)
+    const lease = await query<{ id: string }>(
+      `insert into app_private.tasks
+         (title, kind, status, priority, claimed_by, lease_token, locked_until, payload, created_at)
+       values ('A28 오래된 활성 임대', 'EXECUTE', 'claimed', 10, '${agentEntity}',
+               gen_random_uuid(), now() + interval '1 hour', '{}'::jsonb, now() - interval '2 days')
+       returning id`,
+    )
+
+    const feed = await listAs('agent')
+    // 열린 50 + 이력 20 + 활성 임대 1. 임대는 이력 20건 밖(이틀 전)이지만 남는다.
+    expect(feed.data.count).toBe(71)
+    const ids = feed.data.tasks.map((task) => task.id)
+    expect(ids.filter((id) => id === lease[0].id)).toHaveLength(1)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(feed.data.tasks.find((task) => task.id === lease[0].id)?.status).toBe('claimed')
   })
 
   it('keeps a fixed empty search_path on the redefined list RPC', async () => {
