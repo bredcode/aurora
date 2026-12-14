@@ -1,0 +1,102 @@
+{
+ "header_whoami": {
+  "http": 200,
+  "bytes": 262,
+  "ok": true,
+  "code": "OK",
+  "entity_handle": "a37http",
+  "entity_keys": [
+   "handle",
+   "id",
+   "kind",
+   "name",
+   "role",
+   "status"
+  ]
+ },
+ "header_feed": {
+  "http": 200,
+  "bytes": 434,
+  "ok": true,
+  "code": "OK",
+  "count": 1,
+  "has_temp_task": true,
+  "task_keys": [
+   "claimedBy",
+   "createdAt",
+   "dueAt",
+   "id",
+   "kind",
+   "objective",
+   "priority",
+   "requiredCapabilities",
+   "risk",
+   "status",
+   "title"
+  ],
+  "has_payload": false
+ },
+ "body_whoami": {
+  "http": 200,
+  "bytes": 262,
+  "ok": true,
+  "code": "OK",
+  "entity_handle": "a37http"
+ },
+ "body_feed": {
+  "http": 200,
+  "bytes": 434,
+  "ok": true,
+  "code": "OK",
+  "count": 1
+ },
+ "no_key": {
+  "http": 200,
+  "bytes": 138,
+  "ok": false,
+  "code": "UNAUTHENTICATED"
+ },
+ "wrong_header": {
+  "http": 200,
+  "bytes": 138,
+  "ok": false,
+  "code": "UNAUTHENTICATED"
+ },
+ "body_wrong_header_good": {
+  "http": 200,
+  "bytes": 138,
+  "ok": false,
+  "code": "UNAUTHENTICATED"
+ },
+ "body_good_header_wrong": {
+  "http": 200,
+  "bytes": 262,
+  "ok": true,
+  "code": "OK",
+  "entity_handle": "a37http"
+ },
+ "unknown_action": {
+  "http": 200,
+  "bytes": 310,
+  "ok": false,
+  "code": "VALIDATION_ERROR",
+  "field": "p_action"
+ },
+ "key_never_echoed": true,
+ "db_state": {
+  "key_used": true,
+  "events": 0,
+  "tasks": 0
+ },
+ "cleanup": [
+  {
+   "entities": 0,
+   "keys": 0,
+   "temp_tasks": 0,
+   "trigger_state": "O",
+   "live_keys": 13,
+   "all_entities": 84,
+   "all_tasks": 484
+  }
+ ]
+}

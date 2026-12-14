@@ -899,7 +899,8 @@
 - **확인하지 않은 것**: 로컬 Chromium 부재로 `npm run test:e2e` 미실행(CI가 실행). 실제 피클이 헤더로 폴링하는 REAL-APP 왕복은 각 런타임의 폴링 지침에 `x-api-key` 를 넣은 뒤 관찰 대상이다(운영 HTTP 왕복은 `ops/2026-12-15-a37/DEPLOY.md`).
 - **번호**: A35 가 **D-096** 을 쓰고 main 에 머지되어 **D-097** 로 두었다. 마이그레이션 타임스탬프 `20261215080000` 은 A34 `20261215010000` 다음이고 겹치지 않는다.
 - **PR**: #68(`feat/a37-x-api-key-header`).
-- **상태**: INTEGRATION_PASS (호스팅 DB 적용 전)
+- **운영 반영(2026-12-15 07:5x KST)**: `20261215080000_a37_agent_api_header_key.sql`(sha256 `094eb4da…666e1`)을 운영 프로젝트 `qhfkxytjtckkhchelwjl` 에 적용하고 `notify pgrst, 'reload schema'` 실행. 적용 전 정의는 `ops/2026-12-15-a37/pre/` 에 스냅샷(인자 3·기본값 1·md5 `d0d800c9…`). 적용 후 `v1_agent_api` 1개·기본값 3·md5 `3bbdc226…`, `request_header` 1개(anon/authenticated execute false). 롤백 트랜잭션 검증(`verify_rollback.sql`): 헤더만으로 `whoami`·`feed`(임시 일감 포함)·`claim` 성공, 본문 키 회귀 성공, 본문 우선 양방향, 키 없음·틀린 키·빈 값·`not-json`·`[]`·객체 값 모두 `UNAUTHENTICATED`, `X-Api-Key`+공백 값 성공. 실제 PostgREST 왕복(`http_verify.py`, `apikey` 만 + `x-api-key` 헤더): `whoami` 200·ok·262B, `feed` 200·ok·count 1(임시 일감)·434B·payload 미노출, 본문 키 경로와 같은 응답, 키 없음/틀린 헤더 `UNAUTHENTICATED`, 본문 틀림+헤더 옳음 `UNAUTHENTICATED`, 본문 옳음+헤더 틀림 ok, 응답에 키 원문 없음. 임시 에이전트·키·일감은 삭제해 운영 잔여 활성 키 **13개**·엔티티 **84**·일감 **484** 그대로이고 `events_no_update_delete` 트리거는 건드리지 않았다(읽기 전용 호출만 써서 이벤트 0건). 증거: `ops/2026-12-15-a37/` (`DEPLOY.md`·`verify_rollback.sql`·`http_verify_result.json`).
+- **상태**: RELEASED (PR #68 머지 `ccd7005` · 운영 DB 적용 · 실 HTTP 헤더 왕복 확인 · 시험 데이터 정리 완료). 각 피클 폴링 지침 파일은 저장소 밖이라 남은 일 — 잡스는 메인 에이전트의 새 키 발급 + 지침 반영 뒤 폴링 재개.
 
 ## 미결 — 사용자 결정이 필요한 항목
 
