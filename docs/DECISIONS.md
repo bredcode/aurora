@@ -789,6 +789,16 @@
 - **R3 후속(2026-12-14, PR #57 자동 수정 R3)** — Codex·뮤즈 P1(개인정보) 반영: 마이그레이션의 `codingAuthorEmails` 예외 목록에 있던 개인 이메일 리터럴을 지우고, 개인 주소를 코드에 박지 않는 일반 규칙으로 바꿨다 — 로컬파트가 `noreply`·`no-reply`·`donotreply`·`admin`·`info`·`support`·`contact`·`team`·`security`·`postmaster` 등인 공용 메일함과 `@users.noreply.github.com` GitHub noreply 주소는 차단에 쓰지 않고, 한 이메일에 여러 실행자가 걸리는 모호한 경우도 그대로 제외한다. 통합 테스트 픽스처의 개인 주소도 `info@example.test` 합성 공용 메일함으로 바꿔 공용 주소 제외 규칙을 검증한다(건수 불변). 추적표 D30·A25 수치를 실측(41파일 587건 — INTEGRATION 287 · UNIT/MOCK 300)으로 맞췄다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
+## D-088 에이전트 업무 피드는 수령할 수 있는 열린 일감만 보여 준다 (A26)
+
+- **결정**: 새 마이그레이션 `20261214120000_a26_agent_task_feed_eligibility.sql`에서 `public.v1_list_agent_tasks`의 **열린 일감(open) 분기만** 관리자와 에이전트로 나눈다. `role='admin'`은 기존대로 전체를 보고, `role='agent'`는 `app_private.claim_task_eligible(v_entity, tk)`가 참인 열린 일감만 본다(수령 판정과 목록 판정을 같은 함수 하나로 모은다). `claimed`(내가 가져감)·`submitted`(내가 냄)·`waiting_dependency`·`waiting_approval` 분기, `restrictedToAdmin` 필터, 정렬·50건 상한·응답 모양(`tasks`·`count`)은 바꾸지 않는다. 재정의 함수의 `search_path`는 AGENTS.md §4에 맞춰 빈 값(`''`)으로 고정한다(본문 객체는 모두 `app_private.*` 자격 이름 또는 pg_catalog 내장).
+- **이유**: 2026-12-14 운영 DB 실측 — 잡스(`js`)가 5분 폴링마다 `v1_list_agent_tasks`로 받은 열린 일감 중 PR #715 R2·#717 R1·#718 R2(자기가 수정한 PR의 리뷰)를 수령하려다 A21 교차검증에서 `FORBIDDEN`을 맞았다. 목록은 "보일 수 있는 일감", 수령은 "가져갈 수 있는 일감"을 따로 판정해 두 기준이 어긋났고, 그 결과 에이전트에게 PR 번호를 하나씩 제외하라는 폴링 지시 변경을 요구하게 됐다. A25(D-087)도 "목록에는 보일 수 있다"를 남겨 둔 상태였다.
+- **영향**: 에이전트 화면(`/agent`)의 미수령 열린 일감 목록이 줄어든다 — 자기 리뷰 금지·`excludedAgentIds`(A25 반납 제외)·역량 불일치·선행 미완료·타인 배정·`BLOCKED` 위험 일감은 보이지 않는다. 수령·하트비트·제출·실패 보고 경로와 `claim_task_eligible` 자체, 관리자 전체 조회(`v1_list_tasks`)는 그대로다. 화면 숨김은 권한이 아니므로 최종 판정은 여전히 수령 함수가 한다(AGENTS.md §4).
+- **테스트로 확인한 것**: INTEGRATION 4건 신규(`A26 agent task feed eligibility`) — ① `payload.codingAuthorIds`에 든 실행자에게 자기 리뷰 일감이 목록에서 빠지고 다른 뮤즈·관리자에게는 보이며, 빠진 일감 수령은 `FORBIDDEN`·다른 뮤즈는 수령 성공(목록과 수령 판정 일치) ② `excludedAgentIds`·역량 불일치·타인 배정 일감이 빠지고, 역량을 갖추면 같은 일감이 목록에 돌아옴(일괄 숨김 아님) ③ 관리자 피드는 그대로이고 내가 가져간·낸 일감은 상태 분기에서 계속 보임 ④ 재정의 함수 `pg_proc.proconfig`에 `search_path=""`. A26 마이그레이션을 빼면 새 테스트 4건이 모두 실패함을 확인(뮤테이션). 기존 273건(A25까지) 회귀 없음, 전체 `npx vitest run --no-file-parallelism` **41파일 591건 통과**(INTEGRATION 291 · UNIT/MOCK 300, migrations 273→277). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과.
+- **확인하지 않은 것**: 로컬에 Chromium이 없어 `npm run test:e2e`(브라우저 스모크)는 실행하지 못했다 — CI가 실행한다. REAL-APP(실제 잡스 로그인 화면의 피드)는 운영 DB 적용 뒤 확인 대상이다.
+- **번호**: A25·D-087 뒤이므로 A26·D-088, 마이그레이션 타임스탬프는 `20261214120000`(파일 이름 정렬상 A24 `20261213210000` 뒤).
+- **상태**: INTEGRATION_PASS
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |

@@ -8519,3 +8519,153 @@ describe('A25 capability mismatch exclusion', () => {
     }
   })
 })
+
+// ---------------------------------------------------------------------------
+// A26 — 에이전트 업무 피드는 '수령할 수 있는' 열린 일감만 보여 준다 (D-088)
+//   잡스(js)가 자기 PR 리뷰 일감을 목록에서 받아 수령을 시도했다가 FORBIDDEN 을
+//   맞던 문제. 목록 판정을 수령 판정(claim_task_eligible)과 같은 함수로 모은다.
+// ---------------------------------------------------------------------------
+describe('A26 agent task feed eligibility', () => {
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  async function setCapabilities(uid: string, capabilities: string[]): Promise<void> {
+    await query(
+      `update app_private.entities
+          set meta = jsonb_set(coalesce(meta, '{}'::jsonb), '{capabilities}', '${JSON.stringify(capabilities)}'::jsonb)
+        where auth_user_id = '${uid}'`,
+    )
+  }
+
+  async function insertTask(options: {
+    title: string
+    kind?: string
+    requiredCapabilities?: string[]
+    payload?: Record<string, unknown>
+    assignedTo?: string | null
+    status?: string
+  }): Promise<string> {
+    const id = crypto.randomUUID()
+    const capabilities = options.requiredCapabilities?.length
+      ? `array[${options.requiredCapabilities.map((c) => `'${c}'`).join(', ')}]::text[]`
+      : `'{}'::text[]`
+    await query(
+      `insert into app_private.tasks
+         (id, title, kind, status, priority, required_capabilities, payload, assigned_to)
+       values
+         ('${id}', '${options.title}', '${options.kind ?? 'EXECUTE'}', '${options.status ?? 'open'}', 50,
+          ${capabilities}, '${JSON.stringify(options.payload ?? {})}'::jsonb,
+          ${options.assignedTo ? `'${options.assignedTo}'` : 'null'})`,
+    )
+    return id
+  }
+
+  async function feedIds(actor: Actor, status?: string): Promise<string[]> {
+    const args = status ? `'${status}'` : ''
+    const listed = await call<{ tasks: { id: string; status: string }[]; count: number }>(
+      actor,
+      'public.v1_list_agent_tasks',
+      args,
+    )
+    expect(listed.ok, JSON.stringify(listed)).toBe(true)
+    expect(listed.data.count).toBe(listed.data.tasks.length)
+    return listed.data.tasks.map((task) => task.id)
+  }
+
+  it('hides a self-authored PR review from the author feed and keeps it for another reviewer', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    await setCapabilities(AGENT_UID, ['code_review_muse'])
+    await setCapabilities(AGENT2_UID, ['code_review_muse'])
+
+    const reviewTask = await insertTask({
+      title: 'PR 리뷰(뮤즈 풀): PR #715 수정본 재검토 (자동 수정 R2)',
+      requiredCapabilities: ['code_review_muse'],
+      payload: { prNumber: '715', codingAuthorIds: [agentEntity] },
+    })
+
+    // 수정을 한 실행자(잡스 대역)의 목록에서는 빠진다.
+    expect(await feedIds('agent', 'open')).not.toContain(reviewTask)
+    // 다른 뮤즈와 관리자에게는 그대로 보인다.
+    expect(await feedIds('agent2', 'open')).toContain(reviewTask)
+    expect(await feedIds('admin', 'open')).toContain(reviewTask)
+
+    // 목록에서 빠진 일감은 수령도 거절된다 — 목록과 수령 판정이 같은 함수임을 고정한다.
+    const refused = await claimTask(reviewTask, 'agent')
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe('FORBIDDEN')
+    const other = await claimTask(reviewTask, 'agent2')
+    expect(other.ok, JSON.stringify(other)).toBe(true)
+  })
+
+  it('hides tasks that exclude the agent or need a capability it lacks, and restores them when it qualifies', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    const agent2Entity = await entityIdOf(AGENT2_UID)
+
+    const excluded = await insertTask({
+      title: 'A25 반납 제외 일감',
+      payload: { excludedAgentIds: [agentEntity] },
+    })
+    const needsCapability = await insertTask({
+      title: '코딩 일감(develop 필요)',
+      requiredCapabilities: ['develop'],
+    })
+    const assignedElsewhere = await insertTask({
+      title: '다른 실행자 배정 일감',
+      assignedTo: agent2Entity,
+    })
+
+    let agentFeed = await feedIds('agent', 'open')
+    expect(agentFeed).not.toContain(excluded)
+    expect(agentFeed).not.toContain(needsCapability)
+    expect(agentFeed).not.toContain(assignedElsewhere)
+
+    // 다른 에이전트에게는 제외 일감이 보인다(제외는 그 일감 1건·그 실행자에게만).
+    expect(await feedIds('agent2', 'open')).toContain(excluded)
+    // 관리자는 전부 본다.
+    const adminFeed = await feedIds('admin', 'open')
+    expect(adminFeed).toEqual(expect.arrayContaining([excluded, needsCapability, assignedElsewhere]))
+
+    // 역량을 갖추면 같은 일감이 목록에 돌아온다 — 일괄 숨김이 아니다.
+    await setCapabilities(AGENT_UID, ['develop'])
+    agentFeed = await feedIds('agent', 'open')
+    expect(agentFeed).toContain(needsCapability)
+    expect(agentFeed).not.toContain(excluded)
+    expect(agentFeed).not.toContain(assignedElsewhere)
+  })
+
+  it('keeps the admin feed and the non-open branches unchanged', async () => {
+    const claimedTask = await insertTask({ title: '내가 가져간 일감' })
+    const claimed = await claimTask(claimedTask, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    const agentEntity = await entityIdOf(AGENT_UID)
+    const hiddenOpen = await insertTask({
+      title: '수령할 수 없는 열린 일감',
+      payload: { excludedAgentIds: [agentEntity] },
+    })
+
+    // 내가 가져간(claimed)·내가 낸(submitted) 일감은 수령 자격과 무관하게 계속 보인다.
+    expect(await feedIds('agent')).toEqual(expect.arrayContaining([claimedTask]))
+    const submitted = await call('agent', 'public.v1_submit_task_result', `'${claimedTask}', '확인 완료', '{"schema":"aurora.agent-result.v1"}'::jsonb`)
+    expect(submitted.ok, JSON.stringify(submitted)).toBe(true)
+    expect(await feedIds('agent', 'submitted')).toContain(claimedTask)
+    expect(await feedIds('agent', 'open')).not.toContain(hiddenOpen)
+
+    // 관리자 목록은 상태 필터·모양 그대로이고 숨긴 일감도 들어 있다.
+    expect(await feedIds('admin', 'open')).toContain(hiddenOpen)
+    expect(await feedIds('admin')).toEqual(expect.arrayContaining([claimedTask, hiddenOpen]))
+  })
+
+  it('keeps a fixed empty search_path on the redefined feed function', async () => {
+    const rows = await query<{ config: string[] | null }>(
+      `select p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_list_agent_tasks'`,
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0].config ?? []).toContain('search_path=""')
+  })
+})
