@@ -9,6 +9,7 @@
  * had the SQL applied yet. Labelled INTEGRATION (AGENTS.md §3), never REAL-APP.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
@@ -94,6 +95,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.exec(`
     truncate table
+      app_private.agent_api_keys,
       app_private.events,
       app_private.backup_manifests,
       app_private.release_gates,
@@ -144,6 +146,7 @@ afterAll(async () => {
 })
 
 const TABLES = [
+  'agent_api_keys',
   'backup_manifests',
   'effect_keys',
   'entities',
@@ -9246,5 +9249,353 @@ describe('A29 agent feed slim list', () => {
               has_function_privilege('authenticated', 'public.v1_agent_feed(text, integer)', 'execute') as authenticated`,
     )
     expect(grants[0]).toEqual({ anon: false, authenticated: true })
+  })
+})
+
+describe('A30 agent API keys', () => {
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  /** 운영에서는 관리자만 부르는 발급 헬퍼를 슈퍼유저로 실행한다. */
+  async function issueKey(uid = AGENT_UID, label = 'agent-key-test'): Promise<string> {
+    const agentId = await entityIdOf(uid)
+    const rows = await query<{ key: string }>(
+      `select app_private.issue_agent_key('${agentId}', '${label}') as key`,
+    )
+    return rows[0].key
+  }
+
+  /** JWT 없이 anon 롤로 부른다 — 실제 에이전트의 curl 경로와 같다. */
+  function apiCall<T = Record<string, unknown>>(
+    key: string,
+    action: string,
+    args: Record<string, unknown> = {},
+  ): Promise<Envelope<T>> {
+    return as('anon', '', () =>
+      rpc<Envelope<T>>(
+        'public.v1_agent_api',
+        `'${key}', '${action}', '${JSON.stringify(args)}'::jsonb`,
+      ),
+    )
+  }
+
+  async function insertTask(options: {
+    title: string
+    status?: string
+    payload?: Record<string, unknown>
+  }): Promise<string> {
+    const id = crypto.randomUUID()
+    await query(
+      `insert into app_private.tasks (id, title, kind, status, priority, payload)
+       values ('${id}', '${options.title}', 'EXECUTE', '${options.status ?? 'open'}', 40,
+               '${JSON.stringify(options.payload ?? {})}'::jsonb)`,
+    )
+    return id
+  }
+
+  type AgentEntity = { id: string; role: string; kind: string; name: string; handle: string | null; status: string }
+  type TaskData = {
+    task?: {
+      id: string
+      status: string
+      version: number
+      leaseToken?: string | null
+      payload?: Record<string, unknown> | null
+    }
+    tasks?: { id: string; status: string; title: string }[]
+    count?: number
+    reportId?: string
+    taskStatus?: string
+    taskId?: string
+    entity?: AgentEntity
+  }
+
+  it('issues one long-lived key per agent and stores only its sha256 hash', async () => {
+    const key = await issueKey()
+    expect(key).toMatch(/^aur_live_[0-9a-f]{64}$/)
+
+    const rows = await query<{
+      key_hash: string
+      agent_id: string
+      label: string | null
+      revoked_at: string | null
+      last_used_at: string | null
+    }>('select key_hash, agent_id, label, revoked_at, last_used_at from app_private.agent_api_keys')
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].key_hash).toBe(createHash('sha256').update(key).digest('hex'))
+    expect(rows[0].key_hash).toHaveLength(64)
+    expect(rows[0].agent_id).toBe(await entityIdOf(AGENT_UID))
+    expect(rows[0].label).toBe('agent-key-test')
+    expect(rows[0].revoked_at).toBeNull()
+    expect(rows[0].last_used_at).toBeNull()
+    // 원문은 DB 어디에도 남지 않는다.
+    expect(JSON.stringify(rows)).not.toContain(key)
+
+    // 발급은 호출마다 새 키를 만든다(한 에이전트가 여러 키를 가질 수 있다).
+    const second = await issueKey()
+    expect(second).not.toBe(key)
+    expect((await query('select id from app_private.agent_api_keys')).length).toBe(2)
+  })
+
+  it('answers whoami for an agent with no JWT (anon role + publishable apikey)', async () => {
+    const key = await issueKey()
+    const who = await apiCall<TaskData>(key, 'whoami')
+
+    expect(who.ok, JSON.stringify(who)).toBe(true)
+    expect(who.code).toBe('OK')
+    expect(who.data.entity).toMatchObject({
+      id: await entityIdOf(AGENT_UID),
+      role: 'agent',
+      kind: 'agent',
+      name: 'Agent One',
+      handle: 'agent1',
+      status: 'active',
+    })
+  })
+
+  it('rejects a wrong, revoked or inactive-agent key with UNAUTHENTICATED', async () => {
+    const key = await issueKey()
+    const agentId = await entityIdOf(AGENT_UID)
+
+    const wrong = await apiCall(`aur_live_${'0'.repeat(64)}`, 'whoami')
+    expect(wrong.ok).toBe(false)
+    expect(wrong.code).toBe('UNAUTHENTICATED')
+
+    const tooShort = await apiCall('aur_live_short', 'whoami')
+    expect(tooShort.code).toBe('UNAUTHENTICATED')
+
+    const revoked = await query<{ ok: boolean }>(
+      `select app_private.revoke_agent_key(id) as ok from app_private.agent_api_keys where agent_id = '${agentId}'`,
+    )
+    expect(revoked[0].ok).toBe(true)
+    const afterRevoke = await apiCall(key, 'whoami')
+    expect(afterRevoke.ok).toBe(false)
+    expect(afterRevoke.code).toBe('UNAUTHENTICATED')
+
+    // 같은 키를 다시 취소해도 true 가 되지 않는다(멱등 판정).
+    const again = await query<{ ok: boolean }>(
+      `select app_private.revoke_agent_key(id) as ok from app_private.agent_api_keys where agent_id = '${agentId}'`,
+    )
+    expect(again[0].ok).toBe(false)
+
+    // 엔티티가 paused 면 키가 살아 있어도 막힌다.
+    const other = await issueKey()
+    await query(`update app_private.entities set status = 'paused' where auth_user_id = '${AGENT_UID}'`)
+    const paused = await apiCall(other, 'whoami')
+    expect(paused.ok).toBe(false)
+    expect(paused.code).toBe('UNAUTHENTICATED')
+  })
+
+  it('serves the same slim feed as v1_agent_feed, without a JWT', async () => {
+    const key = await issueKey()
+    const first = await insertTask({ title: 'A30 피드 1' })
+    const second = await insertTask({ title: 'A30 피드 2', payload: { objective: '피드 목적' } })
+
+    const viaKey = await apiCall<TaskData>(key, 'feed', { status: 'open', limit: 10 })
+    expect(viaKey.ok, JSON.stringify(viaKey)).toBe(true)
+    expect(viaKey.data.count).toBe(2)
+    expect((viaKey.data.tasks ?? []).map((task) => task.id).sort()).toEqual([first, second].sort())
+    // A29 경량 피드 그대로 — payload 는 목록에 없다.
+    expect(JSON.stringify(viaKey.data)).not.toContain('"payload"')
+
+    const viaJwt = await call<TaskData>('agent', 'public.v1_agent_feed', `'open', 10`)
+    expect(viaJwt.data).toEqual(viaKey.data)
+  })
+
+  it('runs claim → context → submit over the key path (anon, no JWT)', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: 'A30 왕복', payload: { objective: '왕복 검증' } })
+
+    const claimed = await apiCall<TaskData>(key, 'claim', { taskId, requestId: crypto.randomUUID() })
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    expect(claimed.data.task?.status).toBe('claimed')
+    const leaseToken = claimed.data.task?.leaseToken
+    expect(leaseToken).toBeTruthy()
+
+    const context = await apiCall<TaskData>(key, 'context', { taskId, leaseToken })
+    expect(context.ok, JSON.stringify(context)).toBe(true)
+    expect(context.data.taskId).toBe(taskId)
+
+    const submitted = await apiCall<TaskData>(key, 'submit', {
+      taskId,
+      summary: 'A30 키 경로 제출',
+      result: { schema: 'aurora.agent-result.v1', note: 'ok' },
+    })
+    expect(submitted.ok, JSON.stringify(submitted)).toBe(true)
+    expect(submitted.data.taskStatus).toBe('submitted')
+
+    const taskRows = await query<{ status: string }>(
+      `select status from app_private.tasks where id = '${taskId}'`,
+    )
+    expect(taskRows[0].status).toBe('submitted')
+    const reports = await query<{ author_entity_id: string }>(
+      'select author_entity_id from app_private.reports',
+    )
+    expect(reports).toHaveLength(1)
+    expect(reports[0].author_entity_id).toBe(await entityIdOf(AGENT_UID))
+
+    // 키 사용 기록이 남는다(운영에서 마지막 사용 시각을 볼 수 있다).
+    const used = await query<{ last_used_at: string | null }>(
+      'select last_used_at from app_private.agent_api_keys',
+    )
+    expect(used[0].last_used_at).not.toBeNull()
+  })
+
+  it('keeps the admin-only task boundary on the key path (A19)', async () => {
+    const key = await issueKey()
+    const restricted = await insertTask({
+      title: 'A30 관리자 전용',
+      payload: { restrictedToAdmin: true, objective: '관리자만 보는 목적' },
+    })
+
+    const feed = await apiCall<TaskData>(key, 'feed', { status: 'open', limit: 10 })
+    expect((feed.data.tasks ?? []).map((task) => task.id)).not.toContain(restricted)
+    expect(JSON.stringify(feed)).not.toContain('관리자만 보는 목적')
+
+    const denied = await apiCall(key, 'claim', { taskId: restricted })
+    expect(denied.ok).toBe(false)
+    expect(denied.code).toBe('NOT_FOUND')
+  })
+
+  it('masks a restricted payload in a key write response (A19·A22 boundary)', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: 'A30 마스킹' })
+
+    const claimed = await apiCall(key, 'claim', { taskId })
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+
+    const submitted = await apiCall(key, 'submit', {
+      taskId,
+      summary: 'A30 마스킹 1차',
+      result: { schema: 'aurora.agent-result.v1' },
+    })
+    expect(submitted.ok, JSON.stringify(submitted)).toBe(true)
+
+    // 제출 뒤에 관리자 전용 표식이 붙는 경쟁 상황을 재현한다.
+    await query(
+      `update app_private.tasks set payload = payload || '{"restrictedToAdmin":true,"constraints":["관리자 전용 제약"]}'::jsonb
+        where id = '${taskId}'`,
+    )
+
+    const replay = await apiCall<TaskData>(key, 'submit', {
+      taskId,
+      summary: 'A30 마스킹 2차',
+      result: { schema: 'aurora.agent-result.v1' },
+    })
+    expect(replay.ok).toBe(false)
+    expect(replay.code).toBe('CONFLICT')
+    expect(replay.data.task?.payload).toBeNull()
+    expect(JSON.stringify(replay)).not.toContain('관리자 전용 제약')
+  })
+
+  it('validates the action and its arguments instead of failing with SQL errors', async () => {
+    const key = await issueKey()
+
+    const unknown = await apiCall(key, 'nope')
+    expect(unknown.ok).toBe(false)
+    expect(unknown.code).toBe('VALIDATION_ERROR')
+    expect(unknown.data).toMatchObject({ field: 'p_action' })
+
+    const zeroLimit = await apiCall(key, 'feed', { limit: 0 })
+    expect(zeroLimit.ok).toBe(false)
+    expect(zeroLimit.code).toBe('VALIDATION_ERROR')
+    expect(zeroLimit.data).toMatchObject({ field: 'p_limit' })
+
+    const badStatus = await apiCall(key, 'feed', { status: '???' })
+    expect(badStatus.code).toBe('VALIDATION_ERROR')
+
+    const badTaskId = await apiCall(key, 'claim', { taskId: 'not-a-uuid' })
+    expect(badTaskId.ok).toBe(false)
+    expect(badTaskId.code).toBe('VALIDATION_ERROR')
+    expect(badTaskId.data).toMatchObject({ field: 'p_task_id' })
+
+    const noResult = await apiCall(key, 'submit', {
+      taskId: crypto.randomUUID(),
+      summary: '결과 없이',
+    })
+    expect(noResult.ok).toBe(false)
+    expect(noResult.code).toBe('VALIDATION_ERROR')
+
+    // 키가 없으면 SQL 오류가 아니라 UNAUTHENTICATED 다.
+    const noKey = await as('anon', '', () => rpc<Envelope>('public.v1_agent_api', `null, 'whoami'`))
+    expect(noKey.ok).toBe(false)
+    expect(noKey.code).toBe('UNAUTHENTICATED')
+  })
+
+  it('keeps the JWT path on the same internal implementations and behaviour', async () => {
+    const defs = await query<{ fn: string; def: string }>(
+      `select n.nspname || '.' || p.proname as fn, pg_get_functiondef(p.oid) as def
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where (n.nspname = 'public' and p.proname in
+                 ('v1_claim_task', 'v1_agent_feed', 'v1_get_task_context',
+                  'v1_submit_task_result', 'v1_report_task_failure'))
+           or (n.nspname = 'app_private' and p.proname in
+                 ('claim_task_entry', 'agent_feed_for', 'task_context_for',
+                  'submit_task_result_entry', 'report_task_failure_entry'))`,
+    )
+    const defOf = (name: string) => defs.find((row) => row.fn === name)?.def ?? ''
+    expect(defs).toHaveLength(10)
+
+    // 공개 껍데기는 current_entity() 로 내부 구현을 부르고, 내부 구현은 기존 impl 을 쓴다.
+    expect(defOf('public.v1_claim_task')).toContain('app_private.claim_task_entry(app_private.current_entity()')
+    expect(defOf('app_private.claim_task_entry')).toContain('app_private.claim_task_impl')
+    expect(defOf('public.v1_agent_feed')).toContain('app_private.agent_feed_for(app_private.current_entity()')
+    expect(defOf('public.v1_get_task_context')).toContain('app_private.task_context_for(app_private.current_entity()')
+    expect(defOf('public.v1_submit_task_result')).toContain('app_private.submit_task_result_entry')
+    expect(defOf('public.v1_report_task_failure')).toContain('app_private.report_task_failure_entry')
+
+    // JWT 경로의 왕복과 응답 키 모양이 그대로다.
+    const jwtTask = await insertTask({ title: 'A30 JWT 회귀' })
+    const jwtClaim = await claimTask(jwtTask, 'agent')
+    expect(jwtClaim.ok, JSON.stringify(jwtClaim)).toBe(true)
+    expect(jwtClaim.data.task.status).toBe('claimed')
+    const jwtSubmit = await submitWithRequest(jwtTask, null, 'agent')
+    expect(jwtSubmit.ok, JSON.stringify(jwtSubmit)).toBe(true)
+
+    // 키 경로 수령 응답도 같은 키 집합을 준다.
+    const key = await issueKey()
+    const keyTask = await insertTask({ title: 'A30 키 응답 모양' })
+    const keyClaim = await apiCall<TaskData>(key, 'claim', { taskId: keyTask })
+    expect(Object.keys(keyClaim.data).sort()).toEqual(Object.keys(jwtClaim.data).sort())
+    expect(Object.keys(keyClaim.data.task ?? {}).sort()).toEqual(
+      Object.keys(jwtClaim.data.task ?? {}).sort(),
+    )
+  })
+
+  it('exposes only v1_agent_api to anon and keeps the key table closed', async () => {
+    const grants = await query<{ anon: boolean; authenticated: boolean }>(
+      `select has_function_privilege('anon', 'public.v1_agent_api(text, text, jsonb)', 'execute') as anon,
+              has_function_privilege('authenticated', 'public.v1_agent_api(text, text, jsonb)', 'execute') as authenticated`,
+    )
+    expect(grants[0]).toEqual({ anon: true, authenticated: true })
+
+    const cfg = await query<{ config: string[] | null; prosecdef: boolean }>(
+      `select p.proconfig as config, p.prosecdef
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_agent_api'`,
+    )
+    expect(cfg[0].config ?? []).toContain('search_path=""')
+    expect(cfg[0].prosecdef).toBe(true)
+
+    const rls = await query<{ relrowsecurity: boolean }>(
+      `select relrowsecurity from pg_class where oid = 'app_private.agent_api_keys'::regclass`,
+    )
+    expect(rls[0].relrowsecurity).toBe(true)
+    const policies = await query(
+      `select * from pg_policies where schemaname = 'app_private' and tablename = 'agent_api_keys'`,
+    )
+    expect(policies).toHaveLength(0)
+
+    await expect(
+      as('anon', '', () => query('select * from app_private.agent_api_keys')),
+    ).rejects.toMatchObject({ code: '42501' })
+    await expect(
+      as('authenticated', AGENT_UID, () => query('select * from app_private.agent_api_keys')),
+    ).rejects.toMatchObject({ code: '42501' })
   })
 })
