@@ -8970,3 +8970,281 @@ describe('A28 agent task feed priority', () => {
     expect(rows[0].config ?? []).toContain('search_path=""')
   })
 })
+
+// ---------------------------------------------------------------------------
+// A29 — 에이전트 폴링용 경량 목록 RPC (D-091)
+//   기존 v1_list_agent_tasks 는 64건 156KB(payload·constraints·acceptance·
+//   allowed_actions·reviews 포함)라 8개 에이전트의 5분 폴링이 Supabase Free
+//   이그레스를 넘길 수 있었다. v1_agent_feed 는 페이로드 없는 얇은 목록만 주고,
+//   전문은 수령(v1_claim_task) 뒤 v1_get_task_context 로 한 번만 받는다.
+//   선별 규칙은 A28(D-090) 그대로다: 수령 가능한 open ≤ p_limit + 내 이력 20 +
+//   활성 임대 항상 포함, 열린 일감 먼저.
+// ---------------------------------------------------------------------------
+describe('A29 agent feed slim list', () => {
+  const SLIM_KEYS = [
+    'claimedBy',
+    'createdAt',
+    'dueAt',
+    'id',
+    'kind',
+    'objective',
+    'priority',
+    'requiredCapabilities',
+    'risk',
+    'status',
+    'title',
+  ]
+
+  type FeedItem = {
+    id: string
+    title: string
+    status: string
+    kind: string
+    priority: number
+    risk: string | null
+    dueAt: string | null
+    requiredCapabilities: string[]
+    createdAt: string
+    claimedBy: string | null
+    objective?: string | null
+    slotAt?: string
+  }
+  type FeedData = { tasks: FeedItem[]; count: number }
+
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  function feedArgs(status?: string | null, limit?: number): string {
+    if (status === undefined && limit === undefined) return ''
+    const statusSql = status == null ? 'null' : `'${status}'`
+    return limit === undefined ? statusSql : `${statusSql}, ${limit}`
+  }
+
+  async function feed(
+    actor: Actor,
+    status?: string | null,
+    limit?: number,
+  ): Promise<Envelope<FeedData>> {
+    return call<FeedData>(actor, 'public.v1_agent_feed', feedArgs(status, limit))
+  }
+
+  async function insertFeedTask(options: {
+    title: string
+    status?: string
+    priority?: number
+    claimedBy?: string | null
+    lockedUntil?: string | null
+    leaseToken?: boolean
+    payload?: Record<string, unknown>
+    createdAtOffset?: string
+  }): Promise<string> {
+    const id = crypto.randomUUID()
+    const lease = options.leaseToken ? 'gen_random_uuid()' : 'null'
+    const locked = options.lockedUntil ? `'${options.lockedUntil}'` : 'null'
+    await query(
+      `insert into app_private.tasks
+         (id, title, kind, status, priority, claimed_by, lease_token, locked_until, payload, created_at)
+       values
+         ('${id}', '${options.title}', 'EXECUTE', '${options.status ?? 'open'}',
+          ${options.priority ?? 40}, ${options.claimedBy ? `'${options.claimedBy}'` : 'null'},
+          ${lease}, ${locked}, '${JSON.stringify(options.payload ?? {})}'::jsonb,
+          now() ${options.createdAtOffset ? `- interval '${options.createdAtOffset}'` : ''})`,
+    )
+    return id
+  }
+
+  it('returns only the slim fields and never the heavy payload keys', async () => {
+    const longObjective = '목적'.repeat(150) // 300자 — 200자로 잘려야 한다.
+    const taskId = await insertFeedTask({
+      title: 'A29 경량 필드 확인',
+      payload: {
+        objective: longObjective,
+        slotAt: '2026-12-14T10:00:00+09:00',
+        constraints: ['제약 1', '제약 2'],
+        acceptance: ['수용 기준'],
+        allowed_actions: ['claim'],
+        reviews: [{ body: '리뷰 본문'.repeat(50) }],
+        meta: { secretish: true },
+      },
+    })
+
+    const listed = await feed('agent', 'open', 20)
+    expect(listed.ok, JSON.stringify(listed)).toBe(true)
+    const item = listed.data.tasks.find((task) => task.id === taskId)
+    expect(item).toBeDefined()
+
+    // 허용된 얇은 필드만 있다(slotAt 은 payload 에 있을 때만).
+    expect(Object.keys(item!).sort()).toEqual([...SLIM_KEYS, 'slotAt'].sort())
+    expect(item!.objective).toHaveLength(200)
+    expect(item!.slotAt).toBe('2026-12-14T10:00:00+09:00')
+    expect(item!.requiredCapabilities).toEqual([])
+
+    // 무거운 키는 응답 어디에도 실리지 않는다.
+    const body = JSON.stringify(listed)
+    for (const heavy of ['"payload"', '"constraints"', '"acceptance"', '"allowed_actions"', '"reviews"', '"meta"']) {
+      expect(body).not.toContain(heavy)
+    }
+    expect(body).not.toContain('제약 1')
+    expect(body).not.toContain('리뷰 본문')
+  })
+
+  it('keeps the open block above my history and caps it at p_limit', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    const open: string[] = []
+    for (let index = 0; index < 5; index += 1) {
+      open.push(
+        await insertFeedTask({
+          title: `A29 열린 ${index}`,
+          createdAtOffset: `${50 - index} minutes`,
+        }),
+      )
+    }
+    for (let index = 0; index < 25; index += 1) {
+      await insertFeedTask({
+        title: `A29 이력 ${String(index).padStart(2, '0')}`,
+        status: 'submitted',
+        claimedBy: agentEntity,
+        createdAtOffset: `${1 + index} days`,
+      })
+    }
+
+    const limited = await feed('agent', null, 3)
+    expect(limited.ok, JSON.stringify(limited)).toBe(true)
+    expect(limited.data.count).toBe(limited.data.tasks.length)
+    // 열린 일감 3건(상한) + 이력 20건.
+    expect(limited.data.tasks.filter((task) => task.status === 'open')).toHaveLength(3)
+    expect(limited.data.tasks.filter((task) => task.status === 'submitted')).toHaveLength(20)
+    // A28 정렬: 열린 일감이 먼저(created_at asc), 그다음 이력(최신순).
+    expect(limited.data.tasks.slice(0, 3).map((task) => task.id)).toEqual(open.slice(0, 3))
+    expect(limited.data.tasks[3].title).toBe('A29 이력 00')
+  })
+
+  it('clamps p_limit at 100 and rejects a limit below 1 or an unknown status', async () => {
+    for (let index = 0; index < 105; index += 1) {
+      await insertFeedTask({ title: `A29 대량 ${index}`, createdAtOffset: `${200 - index} minutes` })
+    }
+
+    const clamped = await feed('agent', 'open', 1000)
+    expect(clamped.ok, JSON.stringify(clamped)).toBe(true)
+    expect(clamped.data.count).toBe(100)
+
+    const zero = await feed('agent', null, 0)
+    expect(zero.ok).toBe(false)
+    expect(zero.code).toBe('VALIDATION_ERROR')
+    expect(zero.data).toMatchObject({ field: 'p_limit' })
+
+    const negative = await feed('agent', 'open', -5)
+    expect(negative.ok).toBe(false)
+    expect(negative.code).toBe('VALIDATION_ERROR')
+
+    const badStatus = await feed('agent', 'nope', 20)
+    expect(badStatus.ok).toBe(false)
+    expect(badStatus.code).toBe('VALIDATION_ERROR')
+    expect(badStatus.data).toMatchObject({ field: 'p_status' })
+  })
+
+  it('refuses a viewer role, an unlinked account and an anonymous caller', async () => {
+    const viewer = await feed('viewer')
+    expect(viewer.ok).toBe(false)
+    expect(viewer.code).toBe('FORBIDDEN')
+
+    const unlinked = await feed('unlinked')
+    expect(unlinked.ok).toBe(false)
+    expect(unlinked.code).toBe('UNAUTHENTICATED')
+
+    // anon 에는 execute 권한이 없다(AGENTS.md §4: 필요한 함수에만 grant).
+    await expect(as('anon', '', () => rpc('public.v1_agent_feed'))).rejects.toMatchObject({
+      code: '42501',
+    })
+  })
+
+  it('keeps my live lease past both caps and never leaks an admin-only task', async () => {
+    const agentEntity = await entityIdOf(AGENT_UID)
+    for (let index = 0; index < 20; index += 1) {
+      await insertFeedTask({ title: `A29 열린 채움 ${index}`, createdAtOffset: `${80 - index} minutes` })
+    }
+    for (let index = 0; index < 25; index += 1) {
+      await insertFeedTask({
+        title: `A29 이력 채움 ${index}`,
+        status: 'submitted',
+        claimedBy: agentEntity,
+        createdAtOffset: `${2 + index} days`,
+      })
+    }
+    const lease = await insertFeedTask({
+      title: 'A29 오래된 활성 임대',
+      status: 'claimed',
+      claimedBy: agentEntity,
+      leaseToken: true,
+      lockedUntil: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      createdAtOffset: '40 days',
+    })
+    const restricted = await insertFeedTask({
+      title: 'A29 관리자 전용',
+      payload: { restrictedToAdmin: true, objective: '관리자만 보는 목적' },
+    })
+
+    const listed = await feed('agent', null, 20)
+    expect(listed.ok, JSON.stringify(listed)).toBe(true)
+    // 열린 20 + 이력 20 + 활성 임대 1 — 임대는 두 상한 밖이어도 한 번만 들어온다.
+    expect(listed.data.count).toBe(41)
+    const ids = listed.data.tasks.map((task) => task.id)
+    expect(ids.filter((id) => id === lease)).toHaveLength(1)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(listed.data.tasks.find((task) => task.id === lease)?.status).toBe('claimed')
+    // 관리자 전용 일감과 그 목적문은 에이전트에게 새지 않는다.
+    expect(ids).not.toContain(restricted)
+    expect(JSON.stringify(listed)).not.toContain('관리자만 보는 목적')
+
+    // 관리자에게는 보이고 목적문도 실린다(상한 100으로 전부 열람).
+    const admin = await feed('admin', null, 100)
+    expect(admin.ok, JSON.stringify(admin)).toBe(true)
+    const adminItem = admin.data.tasks.find((task) => task.id === restricted)
+    expect(adminItem?.objective).toBe('관리자만 보는 목적')
+  })
+
+  it('leaves the full detail for the claim response, not the list', async () => {
+    const taskId = await insertFeedTask({
+      title: 'A29 전문은 수령 뒤',
+      payload: {
+        objective: '경량 목록에서는 200자까지만',
+        constraints: ['계좌 비밀번호는 요청하지 않는다'],
+        acceptance: ['제출물에 링크가 있다'],
+      },
+    })
+
+    const listed = await feed('agent', 'open', 10)
+    const item = listed.data.tasks.find((task) => task.id === taskId)
+    expect(item).toBeDefined()
+    expect(JSON.stringify(listed)).not.toContain('계좌 비밀번호는 요청하지 않는다')
+
+    // 수령 응답은 전문(payload)을 그대로 준다 — 폴링 목록에서 뺀 것을 여기서 한 번 받는다.
+    const claimed = await claimTask(taskId, 'agent')
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    const payload = claimed.data.task.payload as { constraints?: string[]; acceptance?: string[] } | null
+    expect(payload?.constraints).toEqual(['계좌 비밀번호는 요청하지 않는다'])
+    expect(payload?.acceptance).toEqual(['제출물에 링크가 있다'])
+    expect(claimed.data.task.leaseToken).toBeTruthy()
+  })
+
+  it('keeps a fixed empty search_path on both new functions and grants only authenticated', async () => {
+    const rows = await query<{ proname: string; config: string[] | null }>(
+      `select p.proname, p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where (n.nspname = 'public' and p.proname = 'v1_agent_feed')
+           or (n.nspname = 'app_private' and p.proname = 'agent_feed_item_json')`,
+    )
+    expect(rows).toHaveLength(2)
+    for (const row of rows) expect(row.config ?? []).toContain('search_path=""')
+
+    const grants = await query<{ anon: boolean; authenticated: boolean }>(
+      `select has_function_privilege('anon', 'public.v1_agent_feed(text, integer)', 'execute') as anon,
+              has_function_privilege('authenticated', 'public.v1_agent_feed(text, integer)', 'execute') as authenticated`,
+    )
+    expect(grants[0]).toEqual({ anon: false, authenticated: true })
+  })
+})
