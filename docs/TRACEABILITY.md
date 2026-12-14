@@ -191,7 +191,7 @@ P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세�
 | T20 | 암호화 backup→격리 복원 | `backupRestore.test.ts`(UNIT/INTEGRATION)·`v1_apply_retention_policy` 게이트 | INTEGRATION_PASS · CLI_PASS (실데이터 아님) |
 | T21 | 실제 앱 예약→로그인→claim→submit | — | **BLOCKED(미실측)** |
 | T22 | 저성능 앱 텍스트 폼·연속 처리 | `/agent` 폼·MOCK | UNIT_PASS(MOCK) · 실제 앱 없음 |
-| T23 | UI 전체 메뉴·모바일·빈/오류 | `adminPages.test.tsx`·`adminShell.test.tsx`·`migrationPage.test.tsx`·`uiPages.test.tsx`, `scripts/browser-smoke.mjs` | UNIT_PASS(MOCK) — 실제 기기 없음. 실제 Chromium 스모크가 4라우트×9해상도(320×568~1920×1080) 가로 넘침·라이트/다크 팔레트·900/901 셸 전환·휴대폰 메뉴(20화면 — #49 회의실 포함)·콘솔 오류 0을 확인(D-065). iOS/Android 실제 키보드·safe-area는 미확인 |
+| T23 | UI 전체 메뉴·모바일·빈/오류 | `adminPages.test.tsx`·`adminShell.test.tsx`·`migrationPage.test.tsx`·`uiPages.test.tsx`, `scripts/browser-smoke.mjs` | UNIT_PASS(MOCK) — 실제 기기 없음. 실제 Chromium 스모크가 4라우트×9해상도(320×568~1920×1080) 가로 넘침·라이트/다크 팔레트·900/901 셸 전환·휴대폰 메뉴(21화면 — #49 회의실·A34 `/notices` 포함)·콘솔 오류 0을 확인(D-065). iOS/Android 실제 키보드·safe-area는 미확인 |
 | T24 | 긴급 정지·권한 회수 | `migrations.test.ts` 정지 중 claim·효과 준비 차단 | INTEGRATION_PASS |
 | T25 | 코드 변경/PR/CI/원복 | 브랜치·PR·CI, `release_gates` | PARTIAL — 실제 배포·원복 실행 없음 |
 | T26 | 기존 업무 전환 | `migrations.test.ts` P8 25건(읽기 전용 수집·멱등 재수집·비교 기록·미확인 시 차단·중복 승인 0·원복·권한), `legacyMapper.test.ts` 16건, CLI 수동 실행 | INTEGRATION_PASS · UNIT_PASS · CLI_PASS — **SNS·응모 실제 전환 0건** |
