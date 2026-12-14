@@ -47,6 +47,20 @@ def now_kst():
     return datetime.now(ac.KST)
 
 
+def resolve_now(value=None):
+    """`--at` 문자열 → KST aware 시각. 슬롯 날짜 계산은 항상 KST 기준이다.
+
+    UTC 오프셋이 붙은 ISO(예: 2026-12-14T15:05:00+00:00)를 그대로 `now.date()` 로 쓰면
+    KST 기준 다음 날 슬롯을 놓치므로, 넘겨받은 시각을 KST 로 바꿔 돌려준다.
+    """
+    if not value:
+        return now_kst()
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=ac.KST)
+    return parsed.astimezone(ac.KST)
+
+
 def _at(day, hhmm):
     hh, mm = (int(x) for x in hhmm.split(":"))
     return day.replace(hour=hh, minute=mm, second=0, microsecond=0)
@@ -550,9 +564,7 @@ def main(argv=None):
         p.error("--dry-run 또는 --apply 중 하나가 필요합니다.")
 
     if args.at:
-        now = datetime.fromisoformat(args.at)
-        if now.tzinfo is None:
-            now = now.replace(tzinfo=ac.KST)
+        now = resolve_now(args.at)
     else:
         now = now_kst()
 

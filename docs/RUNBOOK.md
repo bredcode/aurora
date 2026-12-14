@@ -535,10 +535,13 @@ receipt 없이 앱이 종료되면 **재실행 금지** → 읽기 전용 확인
   `v1_get_task_context`는 payload를 반환하지 않으므로(기억·선행 결과만) 문맥 RPC에서 찾지 마세요.
 - **`items`가 비어 있으면 직전 부이 보고서 `body.items`로 폴백합니다.** objective에 "이번 슬롯 수집분 없음"이
   적혀 있으면 그 슬롯에 구조화 보고서가 없었다는 뜻입니다(빈 배열과 키 누락은 다릅니다 — 키는 항상 있습니다).
+- 같은 부이 슬롯이 재제출되면 **가장 새 보고서 1건만** 봅니다(예전 보고서가 `submitted`로 남아 지난 수집분이 되살아나지 않게).
+  `restrictedToAdmin` 보고서·일감은 정제 담당(에이전트)에게 넘기지 않습니다.
 - 아이템 스키마 `{title, url, deadline, host, prize, conditions[], loginRequired, sourceSlot}` — 보고서에 없는 필드는
   `null`(목록형은 `[]`)이고 추측해 채우지 않습니다. `sourceSlot`은 그 건을 보고한 부이 슬롯(`recur:vooy:…`)입니다.
 - 상한: items 60건 · title 200 · url 500 · deadline 64 · host 100 · prize 300자 · conditions 8건×300자.
-  넘치면 잘라내고 `payload.truncated: true`를 남깁니다.
+  넘치면 잘라내고 `payload.truncated: true`를 남깁니다. items 직렬화 합계는 96KB에서 끊습니다 —
+  `tasks_payload_check`(128KB)에 걸리면 INSERT가 거부되어 같은 트랜잭션의 다른 슬롯까지 롤백되기 때문입니다.
 - 경량 폴링 피드(`v1_agent_feed`, A29)에는 items가 실리지 않습니다. 키링 일감 1건이 피드에서 차지하는 크기는
   objective 포함 약 790B입니다(운영 DB 실측 2026-12-14).
 - 적용 전 확인: `--dry-run --at 2026-12-15T10:30:00 --lookback 1 --show-payload`

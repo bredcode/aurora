@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """keyring_items 단위 테스트 (A31) — python3 -m unittest test_keyring_items"""
+import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
+import dispatch_recurring
 import keyring_items as ki
 
 KST = timezone(timedelta(hours=9))
@@ -128,6 +130,24 @@ class BuildPayloadTest(unittest.TestCase):
         self.assertEqual(payload["itemsCollected"], ki.MAX_ITEMS + 5)
         self.assertTrue(payload["truncated"])
 
+    def test_byte_budget_stops_before_database_limit(self):
+        # 조건 8건×300자를 가진 건이 많으면 60건 상한 안에서도 131072B 를 넘길 수 있다.
+        heavy = {"link": "https://a.test/heavy", "conditions": ["가" * 300] * 8,
+                 "prize": "상" * 300, "title": "제목" * 100}
+        items = [dict(heavy, link=f"https://a.test/{i}") for i in range(ki.MAX_ITEMS)]
+        payload = ki.build_payload([report("slot", *items)])
+        self.assertTrue(payload["truncated"])
+        self.assertLessEqual(payload["itemsBytes"], ki.MAX_ITEMS_BYTES)
+        self.assertLess(len(payload["items"]), ki.MAX_ITEMS)
+        self.assertLessEqual(
+            len(json.dumps(payload["items"], ensure_ascii=False, separators=(",", ":")).encode()),
+            ki.MAX_ITEMS_BYTES)
+
+    def test_small_payload_is_not_flagged_truncated(self):
+        payload = ki.build_payload([report("slot", FULL)])
+        self.assertFalse(payload["truncated"])
+        self.assertLess(payload["itemsBytes"], ki.MAX_ITEMS_BYTES)
+
     def test_empty_and_malformed_reports_fall_to_empty_array(self):
         for reports in ([], None, [("slot", {})], [("slot", {"items": None})],
                         [("slot", {"items": "문자열"})], [("slot", {"body": "본문만 있는 보고서"})],
@@ -179,6 +199,16 @@ class KeyringPayloadTest(unittest.TestCase):
         self.assertIn("r.status in ('submitted', 'verified')", query)
         self.assertIn(f"limit {ki.VOOY_REPORT_LIMIT};", query)
 
+    def test_sql_keeps_only_latest_report_per_slot(self):
+        query = ki.reports_sql(AT)
+        self.assertIn("distinct on (task_id)", query)
+        self.assertIn("order by task_id, created_at desc", query)
+
+    def test_sql_excludes_admin_restricted_sources(self):
+        query = ki.reports_sql(AT)
+        self.assertIn("not app_private.restricted_to_admin(t.payload)", query)
+        self.assertIn("not app_private.restricted_to_admin(r.body)", query)
+
 
 class ObjectiveNoteTest(unittest.TestCase):
     def test_note_states_count_or_empty(self):
@@ -193,6 +223,21 @@ class ObjectiveNoteTest(unittest.TestCase):
         items = [{"title": f"이벤트{i}", "link": f"https://a.test/{i}"} for i in range(ki.MAX_ITEMS + 1)]
         note = ki.objective_note(ki.build_payload([report("s", *items)]))
         self.assertIn("truncated=true", note)
+
+
+class ResolveNowTest(unittest.TestCase):
+    def test_utc_at_becomes_kst_so_next_day_slots_are_seen(self):
+        # 2026-12-14T15:05Z == 2026-12-15T00:05 KST → KST 기준 다음 날 00:00 슬롯이 도래해야 한다.
+        now = dispatch_recurring.resolve_now("2026-12-14T15:05:00+00:00")
+        self.assertEqual(now.utcoffset(), timedelta(hours=9))
+        self.assertEqual(now.date(), datetime(2026, 12, 15).date())
+        keys = [it["effect_key"] for it in dispatch_recurring.due_items(now, 15)]
+        self.assertIn("recur:kn:2026-12-15T00:00", keys)
+
+    def test_naive_at_is_read_as_kst(self):
+        now = dispatch_recurring.resolve_now("2026-12-14T21:30:00")
+        self.assertEqual(now.utcoffset(), timedelta(hours=9))
+        self.assertEqual((now.hour, now.minute), (21, 30))
 
 
 if __name__ == "__main__":

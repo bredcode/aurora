@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+import json
+
 VOOY_SLOT = "vooy"
 
 # 직전 부이 슬롯을 몇 시간까지 거슬러 볼지(키링은 1시간 간격, 부이는 15분 간격).
@@ -25,6 +27,10 @@ VOOY_REPORT_STATUSES = ("submitted", "verified")
 
 # payload.items 상한과 필드 길이 상한(넘으면 잘라내고 truncated=true).
 MAX_ITEMS = 60
+# items 직렬화 바이트 예산. tasks_payload_check(pg_column_size(payload) <= 131072)을
+# 넘으면 INSERT 자체가 거부되어 같은 트랜잭션의 다른 슬롯까지 롤백되므로,
+# 아이템 합계를 미리 96KB 로 끊고 나머지는 truncated=true 로 남긴다.
+MAX_ITEMS_BYTES = 96000
 FIELD_LIMITS = {
     "title": 200,
     "url": 500,
@@ -129,6 +135,11 @@ def _fingerprint(item):
     return "\x01".join((url, title, host, deadline))
 
 
+def _item_bytes(item):
+    """저장될 때의 대략적인 크기(UTF-8 직렬화 바이트)."""
+    return len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode())
+
+
 def _raw_items(body):
     """보고서 body → items 원본 목록. 형식이 다르면 빈 목록(예외 없음)."""
     if not isinstance(body, dict):
@@ -165,25 +176,46 @@ def build_payload(reports):
             seen.add(fingerprint)
             items.append(item)
     collected = len(items)
-    truncated = collected > MAX_ITEMS or clipped
-    return {"items": items[:MAX_ITEMS], "truncated": truncated, "itemsCollected": collected}
+    kept, used = [], 0
+    for item in items[:MAX_ITEMS]:
+        size = _item_bytes(item)
+        if used + size > MAX_ITEMS_BYTES:
+            # 바이트 예산을 넘기면 남은 건은 싣지 않는다(INSERT 거부로 다른 슬롯까지 롤백되는 것을 막는다).
+            break
+        kept.append(item)
+        used += size
+    truncated = len(kept) < collected or clipped
+    return {"items": kept, "truncated": truncated, "itemsCollected": collected, "itemsBytes": used}
 
 
 def reports_sql(at, *, hours=VOOY_WINDOW_HOURS, limit=VOOY_REPORT_LIMIT):
-    """`at` 시각 직전 hours 시간 안에 도래한 부이 슬롯들의 최근 성공 보고서."""
+    """`at` 시각 직전 hours 시간 안에 도래한 부이 슬롯들의 **슬롯당 최신** 성공 보고서.
+
+    같은 슬롯이 재제출되면 예전 보고서도 `submitted` 로 남을 수 있어(재작성 경로),
+    슬롯당 가장 새 보고서 하나만 고른다 — 지난 수집분이 되살아나지 않도록.
+    관리자 전용(`restrictedToAdmin`) 보고서·일감은 정제 담당(에이전트)에게 넘기지 않는다.
+    """
     from aurora_common import lit  # 순환 import 를 피하려고 함수 안에서 가져온다.
 
     statuses = ", ".join(lit(s) for s in VOOY_REPORT_STATUSES)
+    at_lit = lit(at.isoformat())
     return (
-        "select t.effect_key, r.id, r.status, r.body\n"
-        "from app_private.reports r\n"
-        "join app_private.tasks t on t.id = r.task_id\n"
-        f"where t.payload->>'slot' = {lit(VOOY_SLOT)}\n"
-        f"  and t.due_at > {lit(at.isoformat())}::timestamptz - interval '{int(hours)} hours'\n"
-        f"  and t.due_at <= {lit(at.isoformat())}::timestamptz\n"
-        f"  and r.status in ({statuses})\n"
-        "  and jsonb_typeof(r.body) = 'object'\n"
-        "order by t.due_at desc, r.created_at desc, r.id\n"
+        "with recent as (\n"
+        "  select t.id as task_id, t.effect_key, t.due_at, r.id as report_id, r.created_at, r.body\n"
+        "  from app_private.reports r\n"
+        "  join app_private.tasks t on t.id = r.task_id\n"
+        f"  where t.payload->>'slot' = {lit(VOOY_SLOT)}\n"
+        f"    and t.due_at > {at_lit}::timestamptz - interval '{int(hours)} hours'\n"
+        f"    and t.due_at <= {at_lit}::timestamptz\n"
+        f"    and r.status in ({statuses})\n"
+        "    and jsonb_typeof(r.body) = 'object'\n"
+        "    and not app_private.restricted_to_admin(t.payload)\n"
+        "    and not app_private.restricted_to_admin(r.body)\n"
+        "), latest as (\n"
+        "  select distinct on (task_id) * from recent order by task_id, created_at desc, report_id\n"
+        ")\n"
+        "select effect_key, report_id as id, body from latest\n"
+        "order by due_at desc, created_at desc, report_id\n"
         f"limit {int(limit)};"
     )
 
@@ -193,7 +225,7 @@ def keyring_payload(at, sql_fn, *, hours=VOOY_WINDOW_HOURS, limit=VOOY_REPORT_LI
     try:
         rows = sql_fn(reports_sql(at, hours=hours, limit=limit))
     except Exception as exc:  # DB 오류(토큰·네트워크·타임아웃) → 일감은 만들되 정제 대상 없음
-        return {"items": [], "truncated": False, "itemsCollected": 0,
+        return {"items": [], "truncated": False, "itemsCollected": 0, "itemsBytes": 0,
                 "reports": 0, "error": type(exc).__name__}
     reports = []
     for row in rows or []:
