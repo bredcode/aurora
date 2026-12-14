@@ -1,0 +1,567 @@
+{
+ "create": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "notice": {
+      "id": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+      "title": "A34 운영 왕복 시험",
+      "status": "active",
+      "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+      "audience": {
+       "kind": "handles",
+       "handles": [
+        "kn",
+        "js"
+       ]
+      },
+      "ackDeadline": null,
+      "requiresAck": true,
+      "parentNoticeId": null
+     },
+     "recipients": 2
+    },
+    "message": "공지를 발행했습니다.",
+    "requestId": "7d0e0fc5-d195-4030-a9ee-968ad9ee6987"
+   }
+  }
+ ],
+ "status_before": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "counts": {
+      "acked": 0,
+      "total": 2,
+      "failed": 0,
+      "applied": 0,
+      "blocked": 0,
+      "pending": 2,
+      "informed": 0,
+      "ackRequired": 2,
+      "notApplicable": 0
+     },
+     "notice": {
+      "id": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+      "title": "A34 운영 왕복 시험",
+      "status": "active",
+      "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+      "audience": {
+       "kind": "handles",
+       "handles": [
+        "kn",
+        "js"
+       ]
+      },
+      "closedAt": null,
+      "closeNote": null,
+      "createdAt": "2026-12-14T15:40:37.004285+00:00",
+      "createdBy": {
+       "name": "이명박",
+       "handle": "admin"
+      },
+      "chainDepth": 1,
+      "ackDeadline": null,
+      "requiresAck": true,
+      "parentNoticeId": null
+     },
+     "overdue": [],
+     "unacked": [
+      "js",
+      "kn"
+     ],
+     "followups": [],
+     "recipients": [
+      {
+       "name": "잡스",
+       "note": null,
+       "role": "agent",
+       "state": "pending",
+       "handle": "js",
+       "ackedAt": null,
+       "attempts": 0,
+       "updatedAt": "2026-12-14T15:40:37.004285+00:00"
+      },
+      {
+       "name": "코난",
+       "note": null,
+       "role": "agent",
+       "state": "pending",
+       "handle": "kn",
+       "ackedAt": null,
+       "attempts": 0,
+       "updatedAt": "2026-12-14T15:40:37.004285+00:00"
+      }
+     ]
+    },
+    "message": "OK",
+    "requestId": "de129000-4ed0-407a-8127-0fb378547d4b"
+   }
+  }
+ ],
+ "kn_notices": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "stats": {
+      "capped": false,
+      "overdue": 0,
+      "pending": 1,
+      "returned": 1
+     },
+     "recent": [],
+     "notices": [
+      {
+       "id": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+       "state": "pending",
+       "title": "A34 운영 왕복 시험",
+       "overdue": false,
+       "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+       "createdAt": "2026-12-14T15:40:37.004285+00:00",
+       "ackDeadline": null,
+       "requiresAck": true,
+       "parentNoticeId": null
+      }
+     ]
+    },
+    "message": "OK",
+    "requestId": "8dc55cd1-fc6c-4302-8111-ee888b88119b"
+   }
+  }
+ ],
+ "js_notices": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "stats": {
+      "capped": false,
+      "overdue": 0,
+      "pending": 1,
+      "returned": 1
+     },
+     "recent": [],
+     "notices": [
+      {
+       "id": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+       "state": "pending",
+       "title": "A34 운영 왕복 시험",
+       "overdue": false,
+       "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+       "createdAt": "2026-12-14T15:40:37.004285+00:00",
+       "ackDeadline": null,
+       "requiresAck": true,
+       "parentNoticeId": null
+      }
+     ]
+    },
+    "message": "OK",
+    "requestId": "56f4fb5f-1eaf-41b9-90a2-d26810eb634a"
+   }
+  }
+ ],
+ "kn_ack": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "note": "시험: 반영 완료로 회신",
+     "state": "applied",
+     "ackedAt": "2026-12-14T15:40:44.272145+00:00",
+     "attempts": 1,
+     "noticeId": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+     "idempotent": false,
+     "previousState": "pending",
+     "remainingPending": 1
+    },
+    "message": "회신을 기록했습니다.",
+    "requestId": "d76d2039-62f1-47de-a2a7-8d6aa158bdc1"
+   }
+  }
+ ],
+ "kn_ack_repeat": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "note": "시험: 반영 완료로 회신",
+     "state": "applied",
+     "ackedAt": "2026-12-14T15:40:44.272145+00:00",
+     "attempts": 1,
+     "noticeId": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+     "idempotent": true,
+     "previousState": "applied"
+    },
+    "message": "이미 같은 상태로 회신했습니다.",
+    "requestId": "acf76ece-ed7a-46bd-ad41-19a3d20e3894"
+   }
+  }
+ ],
+ "js_ack": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "note": "시험: 일부러 실패로 회신",
+     "state": "failed",
+     "ackedAt": "2026-12-14T15:40:46.761131+00:00",
+     "attempts": 1,
+     "noticeId": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+     "idempotent": false,
+     "previousState": "pending",
+     "remainingPending": 0
+    },
+    "message": "회신을 기록했습니다.",
+    "requestId": "0f690117-a12a-4b76-a298-4b41421a221e"
+   }
+  }
+ ],
+ "status_after": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "counts": {
+      "acked": 2,
+      "total": 2,
+      "failed": 1,
+      "applied": 1,
+      "blocked": 0,
+      "pending": 0,
+      "informed": 0,
+      "ackRequired": 2,
+      "notApplicable": 0
+     },
+     "notice": {
+      "id": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+      "title": "A34 운영 왕복 시험",
+      "status": "active",
+      "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+      "audience": {
+       "kind": "handles",
+       "handles": [
+        "kn",
+        "js"
+       ]
+      },
+      "closedAt": null,
+      "closeNote": null,
+      "createdAt": "2026-12-14T15:40:37.004285+00:00",
+      "createdBy": {
+       "name": "이명박",
+       "handle": "admin"
+      },
+      "chainDepth": 1,
+      "ackDeadline": null,
+      "requiresAck": true,
+      "parentNoticeId": null
+     },
+     "overdue": [],
+     "unacked": [],
+     "followups": [],
+     "recipients": [
+      {
+       "name": "잡스",
+       "note": "시험: 일부러 실패로 회신",
+       "role": "agent",
+       "state": "failed",
+       "handle": "js",
+       "ackedAt": "2026-12-14T15:40:46.761131+00:00",
+       "attempts": 1,
+       "updatedAt": "2026-12-14T15:40:46.761131+00:00"
+      },
+      {
+       "name": "코난",
+       "note": "시험: 반영 완료로 회신",
+       "role": "agent",
+       "state": "applied",
+       "handle": "kn",
+       "ackedAt": "2026-12-14T15:40:44.272145+00:00",
+       "attempts": 1,
+       "updatedAt": "2026-12-14T15:40:44.272145+00:00"
+      }
+     ]
+    },
+    "message": "OK",
+    "requestId": "d1c2af28-b758-4254-8b79-8114e6ba2bfe"
+   }
+  }
+ ],
+ "followup": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "notice": {
+      "id": "2e0ff04e-3da9-4ff7-8d95-ca1c4d50f5f1",
+      "title": "A34 운영 왕복 시험",
+      "status": "active",
+      "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+      "audience": {
+       "kind": "handles",
+       "handles": [
+        "js"
+       ]
+      },
+      "ackDeadline": null,
+      "requiresAck": true,
+      "parentNoticeId": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013"
+     },
+     "handles": [
+      "js"
+     ],
+     "recipients": 1,
+     "parentNoticeId": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013"
+    },
+    "message": "미회신·실패자에게 재공지했습니다.",
+    "requestId": "82077014-23e2-4fba-becd-cdf4725b7f3b"
+   }
+  }
+ ],
+ "status_parent_after_followup": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "counts": {
+      "acked": 2,
+      "total": 2,
+      "failed": 1,
+      "applied": 1,
+      "blocked": 0,
+      "pending": 0,
+      "informed": 0,
+      "ackRequired": 2,
+      "notApplicable": 0
+     },
+     "notice": {
+      "id": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+      "title": "A34 운영 왕복 시험",
+      "status": "active",
+      "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+      "audience": {
+       "kind": "handles",
+       "handles": [
+        "kn",
+        "js"
+       ]
+      },
+      "closedAt": null,
+      "closeNote": null,
+      "createdAt": "2026-12-14T15:40:37.004285+00:00",
+      "createdBy": {
+       "name": "이명박",
+       "handle": "admin"
+      },
+      "chainDepth": 1,
+      "ackDeadline": null,
+      "requiresAck": true,
+      "parentNoticeId": null
+     },
+     "overdue": [],
+     "unacked": [],
+     "followups": [
+      {
+       "id": "2e0ff04e-3da9-4ff7-8d95-ca1c4d50f5f1",
+       "title": "A34 운영 왕복 시험",
+       "counts": {
+        "total": 1,
+        "failed": 0,
+        "applied": 0,
+        "blocked": 0,
+        "pending": 1
+       },
+       "status": "active",
+       "createdAt": "2026-12-14T15:40:49.189022+00:00"
+      }
+     ],
+     "recipients": [
+      {
+       "name": "잡스",
+       "note": "시험: 일부러 실패로 회신",
+       "role": "agent",
+       "state": "failed",
+       "handle": "js",
+       "ackedAt": "2026-12-14T15:40:46.761131+00:00",
+       "attempts": 1,
+       "updatedAt": "2026-12-14T15:40:46.761131+00:00"
+      },
+      {
+       "name": "코난",
+       "note": "시험: 반영 완료로 회신",
+       "role": "agent",
+       "state": "applied",
+       "handle": "kn",
+       "ackedAt": "2026-12-14T15:40:44.272145+00:00",
+       "attempts": 1,
+       "updatedAt": "2026-12-14T15:40:44.272145+00:00"
+      }
+     ]
+    },
+    "message": "OK",
+    "requestId": "bcbc71c9-8860-4ea4-83cb-fe1e96924b16"
+   }
+  }
+ ],
+ "js_notices_after_followup": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "stats": {
+      "capped": false,
+      "overdue": 0,
+      "pending": 1,
+      "returned": 1
+     },
+     "recent": [],
+     "notices": [
+      {
+       "id": "2e0ff04e-3da9-4ff7-8d95-ca1c4d50f5f1",
+       "state": "pending",
+       "title": "A34 운영 왕복 시험",
+       "overdue": false,
+       "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+       "createdAt": "2026-12-14T15:40:49.189022+00:00",
+       "ackDeadline": null,
+       "requiresAck": true,
+       "parentNoticeId": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013"
+      }
+     ]
+    },
+    "message": "OK",
+    "requestId": "4d21024c-4b70-4008-94f5-49b202a40d6f"
+   }
+  }
+ ],
+ "kn_notices_after_followup": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "stats": {
+      "capped": false,
+      "overdue": 0,
+      "pending": 0,
+      "returned": 0
+     },
+     "recent": [],
+     "notices": []
+    },
+    "message": "OK",
+    "requestId": "6078b1e4-d14d-4241-ae84-ae8a173d6d0d"
+   }
+  }
+ ],
+ "admin_list": [
+  {
+   "r": {
+    "ok": true,
+    "code": "OK",
+    "data": {
+     "count": 2,
+     "notices": [
+      {
+       "id": "2e0ff04e-3da9-4ff7-8d95-ca1c4d50f5f1",
+       "title": "A34 운영 왕복 시험",
+       "counts": {
+        "total": 1,
+        "failed": 0,
+        "applied": 0,
+        "blocked": 0,
+        "pending": 1,
+        "informed": 0
+       },
+       "status": "active",
+       "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+       "audience": {
+        "kind": "handles",
+        "handles": [
+         "js"
+        ]
+       },
+       "createdAt": "2026-12-14T15:40:49.189022+00:00",
+       "ackDeadline": null,
+       "requiresAck": true,
+       "parentNoticeId": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013"
+      },
+      {
+       "id": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+       "title": "A34 운영 왕복 시험",
+       "counts": {
+        "total": 2,
+        "failed": 1,
+        "applied": 1,
+        "blocked": 0,
+        "pending": 0,
+        "informed": 0
+       },
+       "status": "active",
+       "summary": "A34 시험 공지입니다. 실제 업무 지시가 아니며 발행 직후 정리됩니다.",
+       "audience": {
+        "kind": "handles",
+        "handles": [
+         "kn",
+         "js"
+        ]
+       },
+       "createdAt": "2026-12-14T15:40:37.004285+00:00",
+       "ackDeadline": null,
+       "requiresAck": true,
+       "parentNoticeId": null
+      }
+     ]
+    },
+    "message": "OK",
+    "requestId": "7a8e6b0c-6cef-4b32-ad1d-ebf25e5fd13f"
+   }
+  }
+ ],
+ "secret_reject": [
+  {
+   "r": {
+    "ok": false,
+    "code": "VALIDATION_ERROR",
+    "data": {
+     "field": "p_body",
+     "reason": "SECRET_IN_BODY"
+    },
+    "message": "공지 본문에 비밀·키로 보이는 필드가 있습니다. 비밀은 본문이 아니라 볼트에 두고, 공지에는 위치와 받는 방법만 적으세요.",
+    "requestId": "47e62618-a81f-4b57-b80e-2ace92a73623"
+   }
+  }
+ ],
+ "agent_forbidden": [
+  {
+   "r": {
+    "ok": false,
+    "code": "FORBIDDEN",
+    "data": {},
+    "message": "공지 발행은 관리자·총괄만 할 수 있습니다.",
+    "requestId": "558d7f78-d1fd-4b70-8f02-5620caa47306"
+   }
+  }
+ ],
+ "counts_and_bytes": {
+  "noticeId": "8dbbcbaa-b23f-4afb-99b7-d000f9b59013",
+  "followupId": "2e0ff04e-3da9-4ff7-8d95-ca1c4d50f5f1",
+  "create_bytes": 505,
+  "status_bytes": 1282,
+  "notices_bytes": 558
+ }
+}
