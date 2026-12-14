@@ -525,6 +525,25 @@ claim이 거절됩니다. 복구는 관리자 관측(`v1_observe_binding_availab
 receipt 없이 앱이 종료되면 **재실행 금지** → 읽기 전용 확인 → 확인 불가 시 사용자 보고.
 효과 키 = `account + target + action + canonical payload hash + scheduled occurrence`.
 
+## 6-1. 키링(정제) 일감의 `payload.items` (A31·D-093)
+
+정기 슬롯 디스패처(운영 `work/aurora-seed/dispatch_recurring.py`, 저장소 사본 `ops/dispatch/`)가 키링 슬롯 일감을
+만들 때, 직전 6시간 안에 도래한 부이(vooy) 슬롯의 최근 성공 보고서(`app_private.reports`,
+`status in ('submitted','verified')`, 최대 40건)의 `body.items`를 모아 `payload.items`에 싣습니다.
+
+- **정제는 `payload.items`를 씁니다.** 그 값은 수령 응답(`v1_claim_task` → `data.task.payload.items`)으로 옵니다.
+  `v1_get_task_context`는 payload를 반환하지 않으므로(기억·선행 결과만) 문맥 RPC에서 찾지 마세요.
+- **`items`가 비어 있으면 직전 부이 보고서 `body.items`로 폴백합니다.** objective에 "이번 슬롯 수집분 없음"이
+  적혀 있으면 그 슬롯에 구조화 보고서가 없었다는 뜻입니다(빈 배열과 키 누락은 다릅니다 — 키는 항상 있습니다).
+- 아이템 스키마 `{title, url, deadline, host, prize, conditions[], loginRequired, sourceSlot}` — 보고서에 없는 필드는
+  `null`(목록형은 `[]`)이고 추측해 채우지 않습니다. `sourceSlot`은 그 건을 보고한 부이 슬롯(`recur:vooy:…`)입니다.
+- 상한: items 60건 · title 200 · url 500 · deadline 64 · host 100 · prize 300자 · conditions 8건×300자.
+  넘치면 잘라내고 `payload.truncated: true`를 남깁니다.
+- 경량 폴링 피드(`v1_agent_feed`, A29)에는 items가 실리지 않습니다. 키링 일감 1건이 피드에서 차지하는 크기는
+  objective 포함 약 790B입니다(운영 DB 실측 2026-12-14).
+- 적용 전 확인: `--dry-run --at 2026-12-15T10:30:00 --lookback 1 --show-payload`
+  (일감을 만들지 않고 그 슬롯에 들어갈 payload를 그대로 출력). 단위 테스트는 `python3 -m unittest test_keyring_items`.
+
 ## 7. 긴급 정지
 
 P4부터 `v1_emergency_stop(p_scope, p_target_id, p_reason)`이 `global`·`binding` 범위를 지원합니다. 정지

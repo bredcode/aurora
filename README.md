@@ -28,6 +28,7 @@
 - Supabase Auth 실제 로그인·로그아웃·세션 구독과 `v1_whoami` 엔티티·역할 표시
 - `/agent`에서 `v1_list_agent_tasks` 목록 → `v1_claim_task` 가져오기(임대 토큰 포함) → `v1_heartbeat_lease` 임대 연장·체크포인트 → `v1_submit_task_result` 제출 / `v1_report_task_failure` 실패·부분 결과 보고
 - 에이전트 폴링은 `/agent` 화면 대신 `v1_agent_feed(p_status, p_limit)` RPC로 경량 목록(수령 가능 open ≤ `p_limit`·내 이력 20건·활성 임대)만 받는다 — payload·constraints·acceptance 없이 1~22KB, 전문은 수령 응답에서 한 번에 (A29·D-091). 표준 폴링 호출 `{'open', 10}`
+- 정기 슬롯 **키링(정제) 일감**은 만들 때 직전 6시간 부이 수집 보고서(`app_private.reports.body.items`)를 정규화해 `payload.items`(제목·링크·마감일·주최·경품·조건·로그인 필요·sourceSlot, 최대 60건, 넘치면 `truncated`)로 싣는다. 정제는 `payload.items`(수령 응답 `data.task.payload`)를 쓰고, 비어 있으면 직전 부이 보고서 `body.items`로 폴백한다 — 경량 피드에는 items가 실리지 않는다 (A31·D-093)
 - `/agent` P3: 새로고침 시 임대 자동 복원, §9.4 반복 지침 표준·짧은 버전 복사, 일반 필드 ↔ JSON/요약 전환과 Markdown 복사, 세션 종료(로그아웃)
 - `/apps`: 내 바인딩(및 admin 전체)의 lifecycle·availability·관측 시각, admin 상태 변경, 실측 체크리스트
 - 관리자 검수: `v1_review_task`(완료/재작업/차단/재개) · `v1_cancel_task` · `v1_reclaim_expired_leases`
