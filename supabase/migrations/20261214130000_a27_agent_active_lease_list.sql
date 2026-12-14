@@ -1,7 +1,7 @@
--- A26: /agent 다음 업무(pick-next) 수령 시 현재 업무·임대 토큰 미표시 수정 (D-088)
+-- A27: /agent 다음 업무(pick-next) 수령 시 현재 업무·임대 토큰 미표시 수정 (D-089)
 --
--- 원인: public.v1_list_agent_tasks(A15 정의)는 에이전트에게 보이는 일감을
--- priority desc, created_at asc 로 정렬해 limit 50 으로 잘랐다. 에이전트
+-- 원인: public.v1_list_agent_tasks(A15 정의, A26 개정)는 에이전트에게 보이는
+-- 일감을 priority desc, created_at asc 로 정렬해 limit 50 으로 잘랐다. 에이전트
 -- 이력이 50건을 넘으면 방금 pick-next 로 잡은 낮은 우선순위 일감이 목록에서
 -- 빠지고, AgentPage 의 selectedTask 가 tasks 배열에서만 찾으므로 claim 응답을
 -- 받아도 곧바로 이어지는 목록 새로고침에서 현재 업무·임대 토큰이 '없음'으로
@@ -16,6 +16,16 @@
 -- 호출(인자 없음·p_status)은 그대로다. count 는 강제 포함으로 51건이 될 수 있다.
 -- 프론트(B)는 AgentPage 가 claim 응답의 task 를 별도 슬롯으로 유지해, 이
 -- 마이그레이션이 아직 적용되지 않은 배포에서도 화면 상태가 비지 않게 한다.
+--
+-- A26 유지: PR #59(A26·D-088, `20261214120000_a26_agent_task_feed_eligibility.sql`)가
+-- 같은 함수의 열린 일감 분기를 `app_private.claim_task_eligible(v_entity, tk)` 로
+-- 좁혀 두었다(자기 리뷰 금지·A25 반납 제외·역량 불일치·선행 미완료·타인 배정·
+-- BLOCKED 위험 일감 숨김, 관리자 예외 포함). 이 파일은 그 판정을 **그대로** 품고
+-- `active_lease` CTE·`merged` union 만 더한다 — 목록과 수령 판정이 다시 어긋나지
+-- 않도록 A26 필터를 되돌리지 않는다.
+--
+-- PR #59 가 A26 번호를 먼저 가져가 이 마이그레이션은 A27·D-089 로 재번호했다
+-- (파일 이름 정렬상 `20261214120000` 뒤).
 
 create or replace function public.v1_list_agent_tasks(p_status text default null)
 returns jsonb
@@ -60,8 +70,11 @@ begin
          v_entity.role = 'admin'
          or tk.claimed_by = v_entity.id
          or (
+           -- A26: 열린 일감은 '수령할 수 있는 것'만 보여 준다. 판정은 수령과 같은
+           --   함수(claim_task_eligible) 하나로 모아, 목록에 보이지만 수령은 거절되는
+           --   일감(자기 리뷰 금지·A25 제외·역량 불일치·선행 미완료 등)이 없다.
            tk.status = 'open'
-           and (tk.assigned_to is null or tk.assigned_to = v_entity.id)
+           and app_private.claim_task_eligible(v_entity, tk)
          )
          or (
            tk.status = 'submitted'
