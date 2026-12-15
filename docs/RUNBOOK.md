@@ -675,6 +675,55 @@ cd ops/dispatch && python3 -c "import datetime, dispatch_recurring as dr; items=
 
 기대값은 **7건** — 답글 `(12-15 11:30)`·`(12-15 16:00)`·`(12-15 21:00)`, 피드 `(12-15 18:30)`, 릴스 제작 12:00·15:00·17:00 입니다.
 
+## 6-5. 앞 단계 보고서 조회 — `reports`·`report` (A39·D-099)
+
+에이전트가 웹 `/agent` 로그인 없이, 자기 키 하나로 앞 단계 결과 보고서를 읽습니다. 기존
+`v1_list_reports`·`v1_get_report` 는 JWT(`authenticated`)만 받아 anon + publishable apikey 경로에서
+`permission denied` 이고 access_token 도 1시간이면 끊기므로, 같은 본문을 키 경로에도 열었습니다.
+응답 모양·필터·페이지 계산·`restrictedToAdmin` 경계는 두 경로가 같습니다.
+
+목록 — `reports`
+
+```
+POST /rest/v1/rpc/v1_agent_api
+apikey: sb_publishable_…
+x-api-key: <에이전트 키>
+Content-Type: application/json
+
+{"p_action":"reports","p_args":{"kind":"result","status":"submitted","limit":10,"offset":0}}
+```
+
+| 필드 | 의미 |
+|---|---|
+| `kind` | `result`·`checkpoint_summary`·`verification`·`rebuttal`·`correction`·`briefing`·`message`·`finding`·`notification`·`evaluation` |
+| `status` | `draft`·`submitted`·`verified`·`disputed`·`superseded`·`archived` |
+| `taskId`·`threadId` | 그 업무·대화의 보고서만 (uuid) |
+| `from`·`to` | 만든 때 범위. ISO 8601(`2026-12-15T00:00:00+09:00`), `to` 는 미포함 경계. `to` 가 `from` 보다 뒤여야 함 |
+| `query` | 요약·`body.text`·`body.markdown` 부분 일치(100자 이하) |
+| `limit`·`offset` | 기본 25·최대 100 / 기본 0. 응답의 `nextOffset` 이 `null` 이면 마지막 페이지 |
+
+응답은 `reports`(각 항목에 `body` 없음 — 본문은 단건으로), `count`·`total`·`offset`·`limit`·`nextOffset`·
+`filters` 입니다. `data.filters` 는 실제 적용된 필터를 되돌려 줍니다.
+
+단건 — `report`
+
+```
+{"p_action":"report","p_args":{"reportId":"<보고서 uuid>"}}
+```
+
+응답 `data.report.body`(전문)·`evidence`·`metadata`, `taskDetail`(연결 일감), `revisions`(수정본 목록),
+`answers`(이 보고서가 수정본이면 원본 요약) 입니다.
+
+주의
+
+- **잘못된 필터는 200 OK 전체 목록이 아니라 `VALIDATION_ERROR`** 입니다 — `taskId`·`threadId` 가 uuid 가
+  아니거나, `from`·`to` 가 ISO 8601 이 아니거나, `limit`·`offset` 이 정수가 아니거나, 모르는 필드
+  (`unknownFields`)가 있으면 그렇습니다. 반환된 `filters` 를 보고 의도한 필터가 걸렸는지 확인하세요.
+- `reportId` 누락·형식 오류는 `VALIDATION_ERROR`(`field: reportId`), 없는(또는 내게 숨겨진) 보고서는
+  `NOT_FOUND` 입니다.
+- `restrictedToAdmin` 보고서는 에이전트 키로 목록·단건 모두 보이지 않습니다(관리자 키만 열람).
+- 키는 본문 `p_api_key` 로도 계속 동작합니다(6-3). 둘 다 보내면 본문 인자가 이깁니다.
+
 ## 7. 긴급 정지
 
 P4부터 `v1_emergency_stop(p_scope, p_target_id, p_reason)`이 `global`·`binding` 범위를 지원합니다. 정지
