@@ -1,0 +1,41 @@
+test_byte_budget_stops_before_database_limit (test_keyring_items.BuildPayloadTest.test_byte_budget_stops_before_database_limit) ... ok
+test_dedupes_repeated_reports_and_keeps_newest_slot (test_keyring_items.BuildPayloadTest.test_dedupes_repeated_reports_and_keeps_newest_slot) ... ok
+test_distinct_events_sharing_an_aggregator_link_are_kept (test_keyring_items.BuildPayloadTest.test_distinct_events_sharing_an_aggregator_link_are_kept) ... ok
+test_empty_and_malformed_reports_fall_to_empty_array (test_keyring_items.BuildPayloadTest.test_empty_and_malformed_reports_fall_to_empty_array) ... ok
+test_item_cap_sets_truncated (test_keyring_items.BuildPayloadTest.test_item_cap_sets_truncated) ... ok
+test_nested_body_items_is_accepted (test_keyring_items.BuildPayloadTest.test_nested_body_items_is_accepted) ... ok
+test_same_link_and_title_with_different_deadline_are_kept_apart (test_keyring_items.BuildPayloadTest.test_same_link_and_title_with_different_deadline_are_kept_apart) ... ok
+test_small_payload_is_not_flagged_truncated (test_keyring_items.BuildPayloadTest.test_small_payload_is_not_flagged_truncated) ... ok
+test_db_error_falls_back_to_empty_items (test_keyring_items.KeyringPayloadTest.test_db_error_falls_back_to_empty_items) ... ok
+test_reads_reports_and_counts_them (test_keyring_items.KeyringPayloadTest.test_reads_reports_and_counts_them) ... ok
+test_sql_excludes_admin_restricted_sources (test_keyring_items.KeyringPayloadTest.test_sql_excludes_admin_restricted_sources) ... ok
+test_sql_keeps_only_latest_report_per_slot (test_keyring_items.KeyringPayloadTest.test_sql_keeps_only_latest_report_per_slot) ... ok
+test_sql_limits_and_status_filter (test_keyring_items.KeyringPayloadTest.test_sql_limits_and_status_filter) ... ok
+test_alternate_key_names_and_bool_strings (test_keyring_items.NormalizeTest.test_alternate_key_names_and_bool_strings) ... ok
+test_conditions_list_is_bounded (test_keyring_items.NormalizeTest.test_conditions_list_is_bounded) ... ok
+test_full_item_maps_to_payload_schema (test_keyring_items.NormalizeTest.test_full_item_maps_to_payload_schema) ... ok
+test_long_fields_are_clipped_and_flagged (test_keyring_items.NormalizeTest.test_long_fields_are_clipped_and_flagged) ... ok
+test_missing_fields_stay_null_and_are_not_invented (test_keyring_items.NormalizeTest.test_missing_fields_stay_null_and_are_not_invented) ... ok
+test_url_only_item_is_kept_and_unusable_item_is_dropped (test_keyring_items.NormalizeTest.test_url_only_item_is_kept_and_unusable_item_is_dropped) ... ok
+test_whitespace_is_collapsed (test_keyring_items.NormalizeTest.test_whitespace_is_collapsed) ... ok
+test_note_mentions_truncation (test_keyring_items.ObjectiveNoteTest.test_note_mentions_truncation) ... ok
+test_note_states_count_or_empty (test_keyring_items.ObjectiveNoteTest.test_note_states_count_or_empty) ... ok
+test_naive_at_is_read_as_kst (test_keyring_items.ResolveNowTest.test_naive_at_is_read_as_kst) ... ok
+test_utc_at_becomes_kst_so_next_day_slots_are_seen (test_keyring_items.ResolveNowTest.test_utc_at_becomes_kst_so_next_day_slots_are_seen) ... ok
+test_address_hold_still_stands (test_jdy_items.JdySubjectiveAnswerTest.test_address_hold_still_stands) ... ok
+test_every_jdy_item_allows_subjective_answers (test_jdy_items.JdySubjectiveAnswerTest.test_every_jdy_item_allows_subjective_answers) ... ok
+test_exceptions_are_kept (test_jdy_items.JdySubjectiveAnswerTest.test_exceptions_are_kept) ... ok
+test_keyring_does_not_drop_subjective_items (test_jdy_items.JdySubjectiveAnswerTest.test_keyring_does_not_drop_subjective_items) ... ok
+test_missing_subjective_question_is_not_a_hold_reason (test_jdy_items.JdySubjectiveAnswerTest.test_missing_subjective_question_is_not_a_hold_reason) ... ok
+test_payload_carries_rule (test_jdy_items.JdySubjectiveAnswerTest.test_payload_carries_rule) ... ok
+test_guardrails_are_unchanged (test_mhj_items.MhjNonWeddingCategoryTest.test_guardrails_are_unchanged) ... ok
+test_payload_carries_the_new_wording (test_mhj_items.MhjNonWeddingCategoryTest.test_payload_carries_the_new_wording) ... ok
+test_reply_and_reels_reference_hmc_criteria (test_mhj_items.MhjNonWeddingCategoryTest.test_reply_and_reels_reference_hmc_criteria) ... ok
+test_reply_categories_are_non_wedding (test_mhj_items.MhjNonWeddingCategoryTest.test_reply_categories_are_non_wedding) ... ok
+test_reply_slots_are_three_and_still_present (test_mhj_items.MhjNonWeddingCategoryTest.test_reply_slots_are_three_and_still_present) ... ok
+test_wedding_pool_is_left_to_freesia (test_mhj_items.MhjNonWeddingCategoryTest.test_wedding_pool_is_left_to_freesia) ... ok
+
+----------------------------------------------------------------------
+Ran 36 tests in 0.015s
+
+OK
