@@ -1,0 +1,171 @@
+{
+ "header_reports": {
+  "http": 200,
+  "bytes": 24932,
+  "ok": true,
+  "code": "OK",
+  "total": 509,
+  "count": 25,
+  "limit": 25,
+  "next_offset": 25,
+  "first_id": "4bc77c7b-6291-4835-b920-1f770c7610f0",
+  "list_item_has_body": false,
+  "filters": {
+   "to": null,
+   "from": null,
+   "kind": null,
+   "query": null,
+   "status": null,
+   "taskId": null,
+   "threadId": null
+  }
+ },
+ "header_reports_kind": {
+  "http": 200,
+  "bytes": 2192,
+  "ok": true,
+  "code": "OK",
+  "count": 2,
+  "total": 445,
+  "all_result": true
+ },
+ "header_reports_query_keyring": {
+  "http": 200,
+  "bytes": 4817,
+  "ok": true,
+  "code": "OK",
+  "count": 3,
+  "total": 40
+ },
+ "header_report_kdh": {
+  "http": 200,
+  "bytes": 2532,
+  "ok": true,
+  "code": "OK",
+  "id": "f373311b-65d0-43f8-8034-686e5b974581",
+  "kind": "result",
+  "status": "submitted",
+  "summary_len": 94,
+  "body_keys": [
+   "body",
+   "completion",
+   "observedAt",
+   "schema",
+   "sourceUrl",
+   "unknowns"
+  ],
+  "body_text_len": 544,
+  "evidence_count": 0,
+  "metadata_keys": [],
+  "has_task_detail": true,
+  "revisions": 0
+ },
+ "header_report_kjj_snake": {
+  "http": 200,
+  "bytes": 2048,
+  "ok": true,
+  "code": "OK",
+  "id": "0ae5e427-92b8-4482-a5c2-2109c0a7c896"
+ },
+ "body_key_reports": {
+  "http": 200,
+  "bytes": 24932,
+  "ok": true,
+  "code": "OK"
+ },
+ "body_and_header_reports_equal": true,
+ "missing_report_id": {
+  "http": 200,
+  "bytes": 164,
+  "ok": false,
+  "code": "VALIDATION_ERROR",
+  "expected": "VALIDATION_ERROR",
+  "field": "reportId",
+  "unknown_fields": null
+ },
+ "bad_report_id": {
+  "http": 200,
+  "bytes": 173,
+  "ok": false,
+  "code": "VALIDATION_ERROR",
+  "expected": "VALIDATION_ERROR",
+  "field": "reportId",
+  "unknown_fields": null
+ },
+ "absent_report": {
+  "http": 200,
+  "bytes": 129,
+  "ok": false,
+  "code": "NOT_FOUND",
+  "expected": "NOT_FOUND",
+  "field": null,
+  "unknown_fields": null
+ },
+ "bad_from": {
+  "http": 200,
+  "bytes": 197,
+  "ok": false,
+  "code": "VALIDATION_ERROR",
+  "expected": "VALIDATION_ERROR",
+  "field": "from",
+  "unknown_fields": null
+ },
+ "bad_limit": {
+  "http": 200,
+  "bytes": 154,
+  "ok": false,
+  "code": "VALIDATION_ERROR",
+  "expected": "VALIDATION_ERROR",
+  "field": "limit",
+  "unknown_fields": null
+ },
+ "unknown_field": {
+  "http": 200,
+  "bytes": 191,
+  "ok": false,
+  "code": "VALIDATION_ERROR",
+  "expected": "VALIDATION_ERROR",
+  "field": "p_args",
+  "unknown_fields": [
+   "since"
+  ]
+ },
+ "unknown_action": {
+  "http": 200,
+  "bytes": 325,
+  "ok": false,
+  "code": "VALIDATION_ERROR",
+  "expected": "VALIDATION_ERROR",
+  "field": "p_action",
+  "unknown_fields": null
+ },
+ "no_key": {
+  "http": 200,
+  "bytes": 138,
+  "ok": false,
+  "code": "UNAUTHENTICATED"
+ },
+ "wrong_header": {
+  "http": 200,
+  "bytes": 138,
+  "ok": false,
+  "code": "UNAUTHENTICATED"
+ },
+ "key_never_echoed": true,
+ "db_state": {
+  "key_used": true,
+  "events": 0,
+  "reports": 509
+ },
+ "cleanup": [
+  {
+   "entities": 0,
+   "keys": 0,
+   "trigger_state": "O",
+   "live_keys": 18,
+   "all_entities": 84,
+   "all_tasks": 503,
+   "all_reports": 509
+  }
+ ]
+}

@@ -1,0 +1,72 @@
+{
+ "ok": true,
+ "rows": [
+  {
+   "summary": {
+    "note": "A39 reports/report rollback verification",
+    "helpers": [
+     "agent_report_action",
+     "arg_timestamptz",
+     "get_report_for",
+     "list_reports_for"
+    ],
+    "api_args": 3,
+    "api_anon_exec": true,
+    "bad_from_code": "VALIDATION_ERROR",
+    "jwt_report_id": "f373311b-65d0-43f8-8034-686e5b974581",
+    "jwt_report_ok": true,
+    "key_report_id": "f373311b-65d0-43f8-8034-686e5b974581",
+    "key_report_ok": true,
+    "api_signatures": 1,
+    "bad_from_field": "from",
+    "bad_limit_code": "VALIDATION_ERROR",
+    "events_trigger": "O",
+    "jwt_reports_ok": true,
+    "key_reports_ok": true,
+    "api_authed_exec": true,
+    "api_search_path": [
+     "search_path=\"\""
+    ],
+    "bad_limit_field": "limit",
+    "api_arg_defaults": 3,
+    "helper_anon_exec": false,
+    "key_report_bytes": 2532,
+    "jwt_reports_total": "509",
+    "key_reports_bytes": 24932,
+    "key_reports_count": "25",
+    "key_reports_limit": "25",
+    "key_reports_total": "509",
+    "wrong_header_code": "UNAUTHENTICATED",
+    "absent_report_code": "NOT_FOUND",
+    "bad_report_id_code": "VALIDATION_ERROR",
+    "body_key_report_ok": true,
+    "unknown_field_code": "VALIDATION_ERROR",
+    "unknown_field_list": [
+     "since"
+    ],
+    "bad_report_id_field": "reportId",
+    "body_key_reports_ok": true,
+    "key_report_body_len": 544,
+    "key_report_snake_id": "0ae5e427-92b8-4482-a5c2-2109c0a7c896",
+    "unknown_action_code": "VALIDATION_ERROR",
+    "get_report_anon_exec": false,
+    "key_reports_first_id": "4bc77c7b-6291-4835-b920-1f770c7610f0",
+    "get_report_signatures": 1,
+    "key_report_summary_len": 94,
+    "key_report_task_detail": true,
+    "key_reports_kind_count": "2",
+    "list_reports_anon_exec": false,
+    "missing_report_id_code": "VALIDATION_ERROR",
+    "key_reports_query_total": "40",
+    "list_reports_signatures": 1,
+    "missing_report_id_field": "reportId",
+    "restricted_reports_in_prod": 0,
+    "key_and_jwt_kind_page_equal": true,
+    "key_reports_kind_all_result": true,
+    "key_and_jwt_list_total_equal": true,
+    "key_reports_has_body_in_list": false,
+    "key_and_jwt_detail_report_equal": true
+   }
+  }
+ ]
+}
