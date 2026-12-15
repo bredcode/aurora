@@ -1,0 +1,21 @@
+# A38 슬롯 검증 (2026-12-15, KST)
+
+## 1) 저장소 사본 ops/dispatch/dispatch_recurring.py
+mhj total: 7
+2026-12-15 11:30:00 mhj-reply 55 [정기·민희진] @invia_film 스레드 답글 발행 (12-15 11:30)
+2026-12-15 12:00:00 reels 58 [정기·릴스제작] @invia_film 인스타 탐색·제미나이 영상 생성·DB 업로드 (12-15 12:00)
+2026-12-15 15:00:00 reels 58 [정기·릴스제작] @invia_film 인스타 탐색·제미나이 영상 생성·DB 업로드 (12-15 15:00)
+2026-12-15 16:00:00 mhj-reply 55 [정기·민희진] @invia_film 스레드 답글 발행 (12-15 16:00)
+2026-12-15 17:00:00 reels 58 [정기·릴스제작] @invia_film 인스타 탐색·제미나이 영상 생성·DB 업로드 (12-15 17:00)
+2026-12-15 18:30:00 mhj-feed 58 [정기·민희진] @invia_film 스레드·인스타 피드 발행 (12-15 18:30)
+2026-12-15 21:00:00 mhj-reply 55 [정기·민희진] @invia_film 스레드 답글 발행 (12-15 21:00)
+total slots: 131
+
+## 2) 운영 사본 work/aurora-seed/dispatch_recurring.py
+mhj total: 7
+total slots: 131
+
+## 3) 바이트 동일 확인
+diff: identical
+7a988c1af6a51d7f618177a9f2ac6d88  /workspace/work/aurora-seed/dispatch_recurring.py
+7a988c1af6a51d7f618177a9f2ac6d88  /workspace/tmp/aurora-sync/ops/dispatch/dispatch_recurring.py

@@ -55,13 +55,38 @@ python3 -c "import datetime, dispatch_recurring as dr; items=dr.slots_for_day(da
 스케줄 실행(`scheduled-actions/🔄-aurora-정기-일감-생성`)은 운영 사본만 import 하므로, 여기만 고치면 운영에는
 반영되지 않습니다.
 
+## A38 — 민희진(`@invia_film`) 스레드·인스타 홍보 4슬롯 (D-098)
+
+민희진(mhj)이 `@invia_film` 계정으로 하는 홍보는 **답글 3슬롯(11:30·16:00·21:00) + 피드 1슬롯(18:30)** 입니다.
+슬롯 시각은 `slots_for_day()` 의 `("11:30", "16:00", "18:30", "21:00")` 루프가, 일감 문구는 `_mhj_sns_items()` 의
+acceptance·constraints 가 원본입니다. 같은 mhj 의 릴스 제작 3슬롯(12:00·15:00·17:00, `_invia_reels()`)은 그대로 둡니다.
+
+| 슬롯 | 키 | 일감 | 하는 일 |
+| --- | --- | --- | --- |
+| 11:30·16:00·21:00 | `mhj-reply` | `[정기·민희진] @invia_film 스레드 답글 발행` | 결혼 준비·모바일 청첩장·식전영상 고민 글에 감성 계정 톤 답글 1건(후보 없으면 0건 정상) |
+| 18:30 | `mhj-feed` | `[정기·민희진] @invia_film 스레드·인스타 피드 발행` | 그날 만든 invia 릴스가 있으면 스레드+인스타 게시, 없으면 감성 숏피드 1건 |
+
+- **게시 담당 분리**: 12:00·15:00·17:00 릴스 슬롯은 **제작·드라이브 저장만** 하고(프롬프트·영상·제목에 실제 이름 금지),
+  SNS 게시는 18:30 피드 슬롯이 맡습니다. 예전 문구("SNS 게시는 프리지아 담당")는 실제 운영과 달라 이번에 고쳤습니다.
+- **프리지아와 겹치지 않게**: `@invia_official`(sia)이 이미 답글을 단 원글·계정은 제외하고, 채널은 스레드 `@invia_film`,
+  톤은 딱딱한 홍보문·안내문·AI 추천체·최상급 표현 없이 감성 계정으로 유지합니다.
+- **가드레일은 프리지아와 같은 안전선**: 24시간 쓰기(답글+피드) 합산 8건 이내, 같은 60분 안 2건 초과 금지·최소 5분 간격,
+  피드 상한 2건/일. 계정 경고·발행 제한이 뜨면 즉시 중단하고 사용자에게 보고합니다.
+- DB·RPC·화면·테스트 코드는 바뀌지 않습니다(마이그레이션 없음). 스케줄 실행은 운영 사본만 import 하므로 다음 도래 슬롯부터 적용됩니다.
+
+슬롯 검증(기대값 — mhj 7건: 답글 3 + 피드 1 + 릴스 제작 3):
+
+```
+python3 -c "import datetime, dispatch_recurring as dr; items=dr.slots_for_day(datetime.datetime(2026,12,15)); mhj=[i for i in items if i.get('assignee')=='mhj']; print(len(mhj)); [print(i['at'], i['slot'], i['title']) for i in mhj]"
+```
+
 ## 실행
 
 ```
 python3 dispatch_recurring.py --dry-run                  # 도래 슬롯 미리보기(DB 쓰기 없음)
 python3 dispatch_recurring.py --dry-run --at 2026-12-15T10:30:00 --lookback 1 --show-payload
 python3 dispatch_recurring.py --apply                    # 실제 INSERT
-python3 -m unittest test_keyring_items -v                # 단위 테스트 18건
+python3 -m unittest test_keyring_items -v                # 단위 테스트 24건
 ```
 
 `--show-payload` 는 이미 만들어진 슬롯이라도 "지금 만들었다면 들어갔을 payload" 를 그대로 출력합니다
