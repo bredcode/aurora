@@ -10994,3 +10994,470 @@ describe('A37 x-api-key header support', () => {
     ).rejects.toMatchObject({ code: '42501' })
   })
 })
+
+// ---------------------------------------------------------------------------
+// A39 — v1_agent_api 보고서 조회 reports·report
+//   앞 단계 결과 보고서를 에이전트 키 하나로 읽는다. 기존 v1_list_reports·v1_get_report
+//   (authenticated 전용)는 그대로 두고, 같은 본문을 엔티티 인자로 옮겨 두 경로가 같은 응답을 낸다.
+//   restrictedToAdmin 경계(A15)는 키 경로에서도 같다.
+// ---------------------------------------------------------------------------
+describe('A39 agent API reports', () => {
+  async function entityIdOf(uid: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${uid}'`,
+    )
+    return rows[0].id
+  }
+
+  async function issueKey(uid = AGENT_UID, label = 'a39-key-test'): Promise<string> {
+    const agentId = await entityIdOf(uid)
+    const rows = await query<{ key: string }>(
+      `select app_private.issue_agent_key('${agentId}', '${label}') as key`,
+    )
+    return rows[0].key
+  }
+
+  /** JWT 없이 anon 롤로 부른다 — 실제 에이전트의 curl 경로와 같다. */
+  function apiCall<T = Record<string, unknown>>(
+    key: string,
+    action: string,
+    args: Record<string, unknown> = {},
+  ): Promise<Envelope<T>> {
+    return as('anon', '', () =>
+      rpc<Envelope<T>>(
+        'public.v1_agent_api',
+        `'${key}', '${action}', '${JSON.stringify(args)}'::jsonb`,
+      ),
+    )
+  }
+
+  /** A37 헤더 경로 — 본문 키 없이 x-api-key 만 붙인 호출. */
+  async function headerCall<T = Record<string, unknown>>(
+    key: string,
+    action: string,
+    args: Record<string, unknown> = {},
+  ): Promise<Envelope<T>> {
+    const headers = JSON.stringify({ 'x-api-key': key, accept: '*/*' }).replace(/'/g, "''")
+    await db.exec(`set request.headers = '${headers}';`)
+    try {
+      return await as('anon', '', () =>
+        rpc<Envelope<T>>(
+          'public.v1_agent_api',
+          `null, '${action}', '${JSON.stringify(args)}'::jsonb`,
+        ),
+      )
+    } finally {
+      await db.exec('reset request.headers;')
+    }
+  }
+
+  async function insertReport(options: {
+    summary: string
+    kind?: string
+    status?: string
+    taskId?: string | null
+    threadId?: string | null
+    restricted?: boolean
+    created?: string
+    revisionOf?: string | null
+  }): Promise<string> {
+    const body = options.restricted
+      ? `'{"text":"관리자 전용 본문","markdown":"# 관리자만","restrictedToAdmin":true}'::jsonb`
+      : `'{"text":"근거 본문 전체","markdown":"# 근거"}'::jsonb`
+    const rows = await query<{ id: string }>(
+      `insert into app_private.reports
+         (task_id, thread_id, author_entity_id, kind, status, summary, body, evidence, metadata,
+          revision_of, created_at)
+       values (
+         ${options.taskId ? `'${options.taskId}'` : 'null'},
+         ${options.threadId ? `'${options.threadId}'` : 'null'},
+         (select id from app_private.entities where auth_user_id = '${AGENT_UID}'),
+         '${options.kind ?? 'result'}',
+         '${options.status ?? 'submitted'}',
+         '${options.summary}',
+         ${body},
+         '[{"source_url":"https://example.org/a","source_title":"공식 공고","source_type":"official"}]'::jsonb,
+         '{"verdict":"pass"}'::jsonb,
+         ${options.revisionOf ? `'${options.revisionOf}'` : 'null'},
+         coalesce(nullif('${options.created ?? ''}', '')::timestamptz, now())
+       )
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  async function insertTask(options: {
+    title: string
+    restricted?: boolean
+  }): Promise<string> {
+    const payload = options.restricted ? `'{"restrictedToAdmin":true}'::jsonb` : `'{}'::jsonb`
+    const rows = await query<{ id: string }>(
+      `insert into app_private.tasks (title, kind, status, priority, payload)
+       values ('${options.title}', 'EXECUTE', 'open', 40, ${payload})
+       returning id`,
+    )
+    return rows[0].id
+  }
+
+  type ReportItem = { id: string; kind: string; status: string; summary: string; body?: unknown }
+  type ReportListData = {
+    reports: ReportItem[]
+    count: number
+    total: number
+    offset: number
+    limit: number
+    nextOffset: number | null
+    filters: Record<string, unknown>
+  }
+  type ReportDetailData = {
+    report: { id: string; summary: string; body: Record<string, unknown>; evidence: unknown[]; metadata: Record<string, unknown> }
+    taskDetail: { id: string; title: string } | null
+    revisions: { id: string }[]
+    answers: { id: string } | null
+  }
+
+  it('lists the same reports through the agent key as through the JWT path', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: 'A39 결과 업무' })
+    const first = await insertReport({ summary: 'A39 어제 결과', taskId, created: '2026-12-10T12:00:00Z' })
+    const second = await insertReport({
+      summary: 'A39 오늘 검증',
+      kind: 'verification',
+      created: '2026-12-12T12:00:00Z',
+    })
+
+    const viaKey = await apiCall<ReportListData>(key, 'reports')
+    const viaJwt = await call<ReportListData>('agent', 'public.v1_list_reports')
+
+    expect(viaKey.ok, JSON.stringify(viaKey)).toBe(true)
+    expect(viaKey.code).toBe('OK')
+    expect(viaKey.data).toEqual(viaJwt.data)
+    expect(viaKey.data.total).toBe(2)
+    expect(viaKey.data.count).toBe(2)
+    expect(viaKey.data.reports.map((r) => r.id)).toEqual([second, first])
+    // 목록은 본문을 싣지 않는다(P6 계약) — 전문은 report 액션 한 건으로 받는다.
+    for (const item of viaKey.data.reports) expect(item).not.toHaveProperty('body')
+    expect(viaKey.data.filters).toMatchObject({ kind: null, status: null, taskId: null })
+  })
+
+  it('filters by kind, status, task, thread, period and query, and paginates', async () => {
+    const key = await issueKey()
+    const thread = await query<{ id: string }>(
+      `insert into app_private.entities (kind, role, status, name)
+       values ('thread', 'agent', 'active', 'A39 인계 스레드')
+       returning id`,
+    )
+    const threadId = thread[0].id
+    const taskId = await insertTask({ title: 'A39 필터 업무' })
+    const old = await insertReport({ summary: 'A39 오래된 결과', taskId, created: '2026-12-10T12:00:00Z' })
+    const verified = await insertReport({
+      summary: 'A39 검증 보고',
+      kind: 'verification',
+      status: 'verified',
+      threadId,
+      created: '2026-12-12T12:00:00Z',
+    })
+    const recent = await insertReport({ summary: 'A39 최신 결과', taskId, created: '2026-12-13T12:00:00Z' })
+
+    const byKind = await apiCall<ReportListData>(key, 'reports', { kind: 'verification' })
+    expect(byKind.ok, JSON.stringify(byKind)).toBe(true)
+    expect(byKind.data.reports.map((r) => r.id)).toEqual([verified])
+    expect(byKind.data.total).toBe(1)
+
+    const byStatus = await apiCall<ReportListData>(key, 'reports', { status: 'verified' })
+    expect(byStatus.data.reports.map((r) => r.id)).toEqual([verified])
+
+    const byTask = await apiCall<ReportListData>(key, 'reports', { taskId })
+    expect(byTask.data.reports.map((r) => r.id)).toEqual([recent, old])
+
+    const byThread = await apiCall<ReportListData>(key, 'reports', { threadId })
+    expect(byThread.data.reports.map((r) => r.id)).toEqual([verified])
+
+    const byPeriod = await apiCall<ReportListData>(key, 'reports', {
+      from: '2026-12-11T00:00:00Z',
+      to: '2026-12-13T00:00:00Z',
+    })
+    expect(byPeriod.data.reports.map((r) => r.id)).toEqual([verified])
+
+    const byQuery = await apiCall<ReportListData>(key, 'reports', { query: '최신' })
+    expect(byQuery.data.reports.map((r) => r.id)).toEqual([recent])
+
+    const byBodyText = await apiCall<ReportListData>(key, 'reports', { query: '근거 본문' })
+    expect(byBodyText.data.total).toBe(3)
+
+    // 페이지 — 같은 필터를 JWT 경로로 부른 결과와 페이지 필드까지 같다.
+    const page1 = await apiCall<ReportListData>(key, 'reports', { limit: 2, offset: 0 })
+    const page2 = await apiCall<ReportListData>(key, 'reports', { limit: 2, offset: 2 })
+    expect(page1.data.count).toBe(2)
+    expect(page1.data.nextOffset).toBe(2)
+    expect(page2.data.count).toBe(1)
+    expect(page2.data.nextOffset).toBeNull()
+    const jwtPage = await call<ReportListData>(
+      'agent',
+      'public.v1_list_reports',
+      `null, null, null, null, null, null, null, 2, 2`,
+    )
+    expect(page2.data).toEqual(jwtPage.data)
+
+    // limit/offset 은 v1_list_reports 와 같은 클램프(1~100, 0 이상)를 따른다.
+    const clamped = await apiCall<ReportListData>(key, 'reports', { limit: 500, offset: -3 })
+    expect(clamped.ok).toBe(true)
+    expect(clamped.data.limit).toBe(100)
+    expect(clamped.data.offset).toBe(0)
+  })
+
+  it('returns one report with the full body and task detail', async () => {
+    const key = await issueKey()
+    const taskId = await insertTask({ title: 'A39 단건 업무' })
+    const original = await insertReport({ summary: 'A39 원본', taskId })
+    const reportId = await insertReport({
+      summary: 'A39 수정본',
+      kind: 'correction',
+      revisionOf: original,
+      taskId,
+    })
+
+    const detail = await apiCall<ReportDetailData>(key, 'report', { reportId })
+    const jwtDetail = await call<ReportDetailData>('agent', 'public.v1_get_report', `'${reportId}'`)
+
+    expect(detail.ok, JSON.stringify(detail)).toBe(true)
+    expect(detail.code).toBe('OK')
+    expect(detail.data).toEqual(jwtDetail.data)
+    expect(detail.data.report.body.text).toBe('근거 본문 전체')
+    expect(detail.data.report.metadata).toEqual({ verdict: 'pass' })
+    expect(detail.data.report.evidence).toHaveLength(1)
+    expect(detail.data.taskDetail?.id).toBe(taskId)
+    expect(detail.data.taskDetail?.title).toBe('A39 단건 업무')
+    // 원본 답변은 revisionOf 로 이어진다.
+    expect(detail.data.answers?.id).toBe(original)
+
+    // snake_case 별칭과 p_ 접두 별칭도 같은 reportId 로 읽는다.
+    const snake = await apiCall<ReportDetailData>(key, 'report', { report_id: reportId })
+    const prefixed = await apiCall<ReportDetailData>(key, 'report', { p_report_id: reportId })
+    expect(snake.data.report.id).toBe(reportId)
+    expect(prefixed.data.report.id).toBe(reportId)
+  })
+
+  it('rejects a missing or malformed reportId and unknown fields', async () => {
+    const key = await issueKey()
+
+    const missing = await apiCall(key, 'report')
+    expect(missing.ok).toBe(false)
+    expect(missing.code).toBe('VALIDATION_ERROR')
+    expect(missing.data).toMatchObject({ field: 'reportId' })
+
+    const malformed = await apiCall(key, 'report', { reportId: 'not-a-uuid' })
+    expect(malformed.code).toBe('VALIDATION_ERROR')
+    expect(malformed.data).toMatchObject({ field: 'reportId' })
+
+    const unknownField = await apiCall(key, 'report', { id: crypto.randomUUID() })
+    expect(unknownField.code).toBe('VALIDATION_ERROR')
+    expect(unknownField.data).toMatchObject({ field: 'p_args', unknownFields: ['id'] })
+
+    const tooMuch = await apiCall(key, 'report', { reportId: crypto.randomUUID(), wait: true })
+    expect(tooMuch.code).toBe('VALIDATION_ERROR')
+
+    const absent = await apiCall(key, 'report', { reportId: crypto.randomUUID() })
+    expect(absent.ok).toBe(false)
+    expect(absent.code).toBe('NOT_FOUND')
+  })
+
+  it('rejects malformed list filters instead of silently returning everything', async () => {
+    const key = await issueKey()
+    await insertReport({ summary: 'A39 필터 검증용' })
+
+    const cases: { args: Record<string, unknown>; field: string }[] = [
+      { args: { taskId: 'nope' }, field: 'taskId' },
+      { args: { threadId: 'nope' }, field: 'threadId' },
+      { args: { from: 'yesterday' }, field: 'from' },
+      { args: { to: '2026-13-40' }, field: 'to' },
+      { args: { limit: 'many' }, field: 'limit' },
+      { args: { offset: '1.5' }, field: 'offset' },
+    ]
+
+    for (const item of cases) {
+      const response = await apiCall(key, 'reports', item.args)
+      expect(response.ok, JSON.stringify({ item, response })).toBe(false)
+      expect(response.code, item.field).toBe('VALIDATION_ERROR')
+      expect(response.data, item.field).toMatchObject({ field: item.field })
+    }
+
+    // 모르는 필드(오타)는 전체 목록을 조용히 돌려주지 않는다.
+    const typo = await apiCall(key, 'reports', { since: '2026-12-01' })
+    expect(typo.code).toBe('VALIDATION_ERROR')
+    expect(typo.data).toMatchObject({ field: 'p_args', unknownFields: ['since'] })
+
+    // kind·status·기간 순서 검증은 v1_list_reports 본문 그대로다.
+    const badKind = await apiCall(key, 'reports', { kind: 'unknown' })
+    expect(badKind.code).toBe('VALIDATION_ERROR')
+    expect(badKind.data).toMatchObject({ field: 'p_kind' })
+
+    const badRange = await apiCall(key, 'reports', {
+      from: '2026-12-13T00:00:00Z',
+      to: '2026-12-12T00:00:00Z',
+    })
+    expect(badRange.code).toBe('VALIDATION_ERROR')
+    expect(badRange.data).toMatchObject({ field: 'p_to' })
+  })
+
+  it('keeps restrictedToAdmin reports hidden on the key path', async () => {
+    const agentKey = await issueKey()
+    const adminKey = await issueKey(ADMIN_UID, 'a39-admin')
+    const secretTask = await insertTask({ title: 'A39 관리자 전용 업무', restricted: true })
+    const openId = await insertReport({ summary: 'A39 팀 공개 보고서' })
+    const secretId = await insertReport({ summary: 'A39 관리자 전용 보고서', restricted: true, taskId: secretTask })
+
+    const agentList = await apiCall<ReportListData>(agentKey, 'reports')
+    expect(agentList.ok).toBe(true)
+    expect(agentList.data.total).toBe(1)
+    expect(agentList.data.reports.map((r) => r.id)).toEqual([openId])
+    expect(JSON.stringify(agentList)).not.toContain('관리자 전용')
+
+    const agentDetail = await apiCall(agentKey, 'report', { reportId: secretId })
+    expect(agentDetail.ok).toBe(false)
+    expect(agentDetail.code).toBe('NOT_FOUND')
+    expect(JSON.stringify(agentDetail)).not.toContain('관리자 전용 본문')
+
+    const adminList = await apiCall<ReportListData>(adminKey, 'reports')
+    expect(adminList.data.total).toBe(2)
+    const adminDetail = await apiCall<ReportDetailData>(adminKey, 'report', { reportId: secretId })
+    expect(adminDetail.ok, JSON.stringify(adminDetail)).toBe(true)
+    expect(adminDetail.data.report.body.text).toBe('관리자 전용 본문')
+    expect(adminDetail.data.taskDetail?.title).toBe('A39 관리자 전용 업무')
+  })
+
+  it('works from the x-api-key header and rejects wrong, revoked or missing keys', async () => {
+    const key = await issueKey()
+    const reportId = await insertReport({ summary: 'A39 헤더 조회' })
+
+    const viaHeader = await headerCall<ReportListData>(key, 'reports')
+    const viaBody = await apiCall<ReportListData>(key, 'reports')
+    expect(viaHeader.ok, JSON.stringify(viaHeader)).toBe(true)
+    expect(viaHeader.data.reports.map((r) => r.id)).toEqual(viaBody.data.reports.map((r) => r.id))
+
+    const headerDetail = await headerCall<ReportDetailData>(key, 'report', { reportId })
+    expect(headerDetail.ok).toBe(true)
+    expect(headerDetail.data.report.id).toBe(reportId)
+
+    const noKey = await as('anon', '', () => rpc<Envelope>('public.v1_agent_api', `null, 'reports'`))
+    expect(noKey.ok).toBe(false)
+    expect(noKey.code).toBe('UNAUTHENTICATED')
+
+    const wrong = await apiCall(`aur_live_${'a'.repeat(64)}`, 'reports')
+    expect(wrong.ok).toBe(false)
+    expect(wrong.code).toBe('UNAUTHENTICATED')
+
+    const agentId = await entityIdOf(AGENT_UID)
+    await query(
+      `select app_private.revoke_agent_key(id) from app_private.agent_api_keys where agent_id = '${agentId}'`,
+    )
+    const revoked = await apiCall<ReportListData>(key, 'reports')
+    expect(revoked.ok).toBe(false)
+    expect(revoked.code).toBe('UNAUTHENTICATED')
+    // 응답에 키 원문을 싣지 않는다.
+    expect(JSON.stringify(revoked)).not.toContain(key)
+  })
+
+  it('keeps the JWT report RPCs unchanged and delegates to the entity-argument bodies', async () => {
+    const defs = await query<{ proname: string; def: string; config: string[] | null }>(
+      `select p.proname, pg_get_functiondef(p.oid) as def, p.proconfig as config
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public'
+          and p.proname in ('v1_list_reports', 'v1_get_report')
+        order by p.proname`,
+    )
+    expect(defs).toHaveLength(2)
+    const listDef = defs.find((row) => row.proname === 'v1_list_reports')?.def ?? ''
+    const detailDef = defs.find((row) => row.proname === 'v1_get_report')?.def ?? ''
+    expect(listDef).toContain('app_private.list_reports_for')
+    expect(detailDef).toContain('app_private.get_report_for')
+    for (const row of defs) expect(row.config ?? []).toContain('search_path=""')
+
+    // 공개 보고서 RPC 권한은 그대로 — anon 없음, authenticated 있음.
+    const grants = await query<{
+      list_anon: boolean
+      list_authed: boolean
+      detail_anon: boolean
+      detail_authed: boolean
+    }>(
+      `select has_function_privilege('anon', 'public.v1_list_reports(text, text, uuid, uuid, timestamptz, timestamptz, text, integer, integer)', 'execute') as list_anon,
+              has_function_privilege('authenticated', 'public.v1_list_reports(text, text, uuid, uuid, timestamptz, timestamptz, text, integer, integer)', 'execute') as list_authed,
+              has_function_privilege('anon', 'public.v1_get_report(uuid)', 'execute') as detail_anon,
+              has_function_privilege('authenticated', 'public.v1_get_report(uuid)', 'execute') as detail_authed`,
+    )
+    expect(grants[0]).toEqual({
+      list_anon: false,
+      list_authed: true,
+      detail_anon: false,
+      detail_authed: true,
+    })
+
+    // anon 은 여전히 JWT 보고서 RPC 를 부를 수 없다(원래 막힌 그대로).
+    await expect(
+      as('anon', '', () => query(`select public.v1_list_reports()`)),
+    ).rejects.toMatchObject({ code: '42501' })
+
+    // 뷰어 역할은 키 경로와 같은 FORBIDDEN 경계다.
+    const viewer = await call('viewer', 'public.v1_list_reports')
+    expect(viewer.ok).toBe(false)
+    expect(viewer.code).toBe('FORBIDDEN')
+
+    // 내부 구현은 내부용 — 세 역할 모두 execute 권한이 없다.
+    const inner = await query<{ proname: string; anon: boolean; authenticated: boolean }>(
+      `select p.proname,
+              has_function_privilege('anon', p.oid, 'execute') as anon,
+              has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private'
+          and p.proname in ('list_reports_for', 'get_report_for', 'agent_report_action', 'arg_timestamptz')
+        order by p.proname`,
+    )
+    expect(inner).toHaveLength(4)
+    for (const row of inner) {
+      expect(row.anon, row.proname).toBe(false)
+      expect(row.authenticated, row.proname).toBe(false)
+    }
+
+    await expect(
+      as('authenticated', AGENT_UID, () => query(`select app_private.list_reports_for(null)`)),
+    ).rejects.toMatchObject({ code: '42501' })
+  })
+
+  it('keeps one agent API function with the same arguments and privileges', async () => {
+    const fns = await query<{
+      pronargs: number
+      pronargdefaults: number
+      prosecdef: boolean
+      config: string[] | null
+      anon: boolean
+      authenticated: boolean
+    }>(
+      `select p.pronargs,
+              p.pronargdefaults,
+              p.prosecdef,
+              p.proconfig as config,
+              has_function_privilege('anon', p.oid, 'execute') as anon,
+              has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_agent_api'`,
+    )
+
+    expect(fns).toHaveLength(1)
+    expect(fns[0].pronargs).toBe(3)
+    expect(fns[0].pronargdefaults).toBe(3)
+    expect(fns[0].prosecdef).toBe(true)
+    expect(fns[0].config ?? []).toContain('search_path=""')
+    expect(fns[0].anon).toBe(true)
+    expect(fns[0].authenticated).toBe(true)
+
+    // 기존 액션은 그대로 있고 안내 문구에 reports·report 가 더해진다.
+    const def = await query<{ def: string }>(
+      `select pg_get_functiondef(p.oid) as def
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = 'v1_agent_api'`,
+    )
+    for (const action of ['whoami', 'feed', 'claim', 'context', 'submit', 'fail', 'heartbeat', 'reports', 'report']) {
+      expect(def[0].def, action).toContain(`'${action}'`)
+    }
+  })
+})
