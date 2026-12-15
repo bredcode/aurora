@@ -57,5 +57,49 @@ class JdySubjectiveAnswerTest(unittest.TestCase):
         self.assertIn("주관식", joined)
 
 
+class JdyYoutubeEventTest(unittest.TestCase):
+    """2026-12-15 사용자 확정: 유튜브 구독·좋아요·댓글 이벤트도 장도연이 직접 응모한다(@reamc9466)."""
+
+    def test_every_jdy_slot_includes_youtube_events(self):
+        items = dispatch_recurring.slots_for_day(DAY)
+        jdy = [it for it in items if it["slot"] == "jdy"]
+        self.assertTrue(jdy, "jdy 정기 슬롯이 생성되어야 한다")
+        for it in jdy:
+            joined = " ".join(it["acceptance"] + it["constraints"])
+            self.assertIn("유튜브", joined, it["effect_key"])
+            self.assertIn("@reamc9466", joined, it["effect_key"])
+            self.assertIn("@invia_official", joined, it["effect_key"])
+
+    def test_youtube_is_not_a_login_exclusion(self):
+        it = jdy_slots()[0]
+        youtube_rules = [c for c in it["constraints"] if "유튜브" in c]
+        self.assertTrue(youtube_rules, "유튜브 예외 조항이 constraints 에 있어야 한다")
+        self.assertTrue(any("제외에 해당하지 않는다" in c for c in youtube_rules),
+                        "로그인 필수 제외에 걸리지 않는다는 문구가 필요하다")
+        self.assertTrue(all("@reamc9466" in t for t in it["acceptance"] + it["constraints"]
+                            if "유튜브" in t),
+                        "유튜브 문구에는 항상 개인 계정이 함께 적혀야 한다")
+
+    def test_invia_channel_is_never_used_for_events(self):
+        it = jdy_slots()[0]
+        joined = " ".join(c for c in it["acceptance"] + it["constraints"] if "유튜브" in c)
+        self.assertIn("@invia_official", joined)
+        self.assertIn("절대", joined)
+        self.assertNotIn("@invia_official로 응모", joined)
+
+    def test_keyring_passes_youtube_events_to_jdy(self):
+        items = dispatch_recurring._keyring_items(DAY, "10:30")
+        text = " ".join(items[0]["constraints"])
+        self.assertIn("유튜브", text)
+        self.assertIn("@reamc9466", text)
+        self.assertIn("@invia_official", text)
+        self.assertIn("포함한다", text)
+
+    def test_payload_carries_youtube_rule(self):
+        payload = dispatch_recurring.payload_of(jdy_slots()[0])
+        joined = " ".join(payload["acceptance"] + payload["constraints"])
+        self.assertIn("@reamc9466", joined)
+
+
 if __name__ == "__main__":
     unittest.main()
