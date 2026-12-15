@@ -41,3 +41,7 @@ migration-out/
 *.dump.enc
 *.aur
 *.manifest.json
+
+# Python
+__pycache__/
+*.pyc

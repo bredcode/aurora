@@ -95,6 +95,24 @@ python3 -c "import datetime, dispatch_recurring as dr; items=dr.slots_for_day(da
 - 후보가 없으면 그 회차는 건너뛰고 0건 정상 보고, 가드레일(24h 8건·60분 2건·최소 5분)은 A38 그대로입니다.
 - DB·RPC·화면은 바뀌지 않습니다(마이그레이션 없음). 새 문구를 고정하는 단위 테스트 `test_mhj_items.py`(6건)를 더합니다.
   슬롯 시각·개수도 그대로라 mhj 7건·전체 131건입니다.
+- **상태**: INTEGRATION_PASS (DB 변경 없음 · 운영 사본 반영 · 다음 슬롯 생성 뒤 REAL-APP 관찰)
+
+## A42 — 장도연 응모에 유튜브 이벤트 포함 (`@reamc9466`, D-102)
+
+2026-12-16부터 장도연(`jdy`) 정기 회차(매시 10:00~22:00, 13슬롯)는 **유튜브 구독·좋아요·댓글 이벤트도 직접 응모**합니다.
+문구는 `_jdy_items()` 의 acceptance·constraints 가, 정제 단계 문구는 `_keyring_items()` 의 constraints 가 원본입니다.
+
+- 개인 계정 **`@reamc9466`**(유튜브)으로만 참여하고, **`@invia_official` 채널은 이벤트 참여에 절대 쓰지 않습니다**(2026-11-25 규칙 유지).
+- 유튜브는 "회원가입·로그인 필수" 제외 사유에 해당하지 않습니다 — 사용자 본인 계정으로 참여하는 응모 대상입니다.
+  폼 응모는 계속 비로그인만 하고, AI 대리 제출 금지·집 주소 등 수령 정보 필수·유료 구매·기부·본인 경험 인증 건의 기존 선은 그대로입니다.
+- 키링(정제) 단계에서도 "로그인 필요"를 이유로 유튜브 건을 떨어뜨리지 않고 그대로 장도연에게 넘깁니다.
+- **상태**: INTEGRATION_PASS (DB 변경 없음 · 운영 사본 반영 · 다음 슬롯 생성 뒤 REAL-APP 관찰)
+
+검증(기대값 — jdy 13건 전부에 유튜브·`@reamc9466`·`@invia_official` 문구):
+
+```
+python3 -c "import datetime, dispatch_recurring as dr; items=dr._jdy_items(datetime.datetime(2026,12,15),'10:00'); print(len(items)); print(' '.join(items[0]['constraints']))"
+```
 
 ## 실행
 
