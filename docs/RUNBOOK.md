@@ -644,6 +644,37 @@ cd work/aurora-seed && python3 -c "import datetime, dispatch_recurring as dr; it
 에이전트 쪽 폴링 지침에 넣는 문구(예): `키는 본문에 쓰지 말고 HTTP 헤더 x-api-key 로 보내고, 본문에는
 p_action·p_args 만 넣어`.
 
+## 6-4. `@invia_film` 스레드·인스타 홍보 규칙 (A38·D-098)
+
+민희진(mhj)이 맡는 `@invia_film`(감성 영상·분위기 기록 계정) 홍보 슬롯입니다. 원본은 운영 코드
+`work/aurora-seed/dispatch_recurring.py` 의 `slots_for_day()`(슬롯 시각)·`_mhj_sns_items()`(문구)이고,
+저장소 사본 `ops/dispatch/dispatch_recurring.py` 는 같은 내용으로 맞춰 둡니다.
+
+| 항목 | 규칙 |
+|---|---|
+| 답글 슬롯 | **11:30 · 16:00 · 21:00** — 회차당 최대 1건, 적격 후보가 없으면 그 회차는 건너뜁니다(0건이 정상) |
+| 피드 슬롯 | **18:30** — 그날 만든 invia 릴스가 있으면 스레드 `@invia_film`·인스타 `@invia_film` 에 게시, 없으면 감성 숏피드 1건 |
+| 릴스 제작 슬롯 | 12:00·15:00·17:00 — **제작·구글 드라이브 저장만** 하며 SNS 게시는 하지 않습니다(게시는 18:30 피드) |
+| 채널 | 스레드 `@invia_film`, 인스타 `@invia_film`. `@invia_official`(프리지아)와 채널·역할을 섮지 않습니다 |
+
+**지키는 선**
+
+- `@invia_official`(sia)이 이미 답글을 단 원글·계정, `@invia_film`이 이미 답글한 원글은 제외합니다 — 같은 글에 두 계정이
+  붙으면 홍보로 보입니다.
+- 톤은 감성 계정: 딱딱한 홍보문·안내문·AI 추천체·최상급·단정을 썴지 않고, 필요할 때만 `invia.co.kr`·`@invia_film` 을 흔립니다.
+- **가드레일은 프리지아와 같은 안전선**(6-2): 24시간 쓰기(답글+피드) 합산 **8건 이내**, 같은 60분 안 2건 초과 금지·최소 5분 간격,
+  피드 상한 2건/일. 계정 경고·발행 제한이 1건이라도 뜨면 **즉시 중단**하고 사용자에게 보고합니다.
+- 실제 이름(라니·고관우)과 확인되지 않은 수치·후기는 영상·프롬프트·제목·본문 어디에도 넣지 않습니다.
+- 드라이브는 teambred.official@gmail.com 계정에만 올립니다.
+
+적용 전 확인(일감을 만들지 않고 슬롯만 뽑기):
+
+```
+cd ops/dispatch && python3 -c "import datetime, dispatch_recurring as dr; items=dr.slots_for_day(datetime.datetime(2026,12,15)); mhj=[i for i in items if i.get('assignee')=='mhj']; print(len(mhj)); [print(i['at'], i['slot'], i['title']) for i in mhj]"
+```
+
+기대값은 **7건** — 답글 `(12-15 11:30)`·`(12-15 16:00)`·`(12-15 21:00)`, 피드 `(12-15 18:30)`, 릴스 제작 12:00·15:00·17:00 입니다.
+
 ## 7. 긴급 정지
 
 P4부터 `v1_emergency_stop(p_scope, p_target_id, p_reason)`이 `global`·`binding` 범위를 지원합니다. 정지

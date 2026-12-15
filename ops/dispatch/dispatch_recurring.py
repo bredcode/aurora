@@ -318,7 +318,7 @@ def _invia_reels(day, hhmm):
             "⑦ 결과 보고(v1_submit_task_result)에 아래 필드를 모두 적어 제출한다 — title(릴스 한 줄 제목), slot_at(이 슬롯 시각), reference_url, invia_template_url, prompt(실제 쓴 프롬프트), video_url(구글 드라이브 공유 링크), storage_path(드라이브 파일명/파일 ID), note(생성 모델·길이·드라이브 폴더). public.invia_videos 테이블 INSERT는 보고를 받은 총괄(lmb)이 처리한다.",
         ],
         constraints=[
-            "영상은 인비아 홍보용으로 만들어 드라이브에 저장만 한다. 인스타·스레드 등 SNS 게시는 프리지아(sia) 담당이므로 직접 발행하지 않는다.",
+            "이 슬롯은 영상 제작·드라이브 저장만 수행한다. @invia_film SNS 게시는 18:30 피드 슬롯에서 처리한다.",
             "드라이브는 teambred.official@gmail.com 계정에만 올린다(본인 계정 드라이브에 중복 보관하지 않는다).",
             "실제 이름(라니·고관우)을 영상·프롬프트·제목에 넣지 않는다. 확인되지 않은 수치·후기를 넣지 않는다.",
             "제미나이 로그인이 풀렸거나 생성이 차단되면 우회·다계정 시도로 넘어가지 않고 차단 사유로 보고한다.",
@@ -333,6 +333,46 @@ def _invia_reels(day, hhmm):
             "결과 제출(v1_submit_task_result)",
         ],
     )
+
+
+def _mhj_sns_items(day, hhmm):
+    """매일 11:30·16:00·21:00 답글 + 18:30 피드 — 민희진(@invia_film) 스레드·인스타 홍보."""
+    at = _at(day, hhmm)
+    ts = f"({day:%m-%d} {hhmm})"
+    if hhmm == "18:30":
+        return [_item(
+            "mhj-feed", at, f"[정기·민희진] @invia_film 스레드·인스타 피드 발행 {ts}",
+            assignee="mhj", caps=["growth_research"], priority=58,
+            objective="인비아 @invia_film 스레드·인스타 계정에 감성 피드/릴스 1건을 발행한다.",
+            acceptance=[
+                "제작 완료된 invia_film 릴스 영상이 있으면 스레드 @invia_film과 인스타 @invia_film에 함께(또는 스레드 우선) 올리고, 영상이 없는 날은 웨딩·초대장 감성 숏피드 1건을 스레드 @invia_film에 발행한다.",
+                "발행 후 게시물 링크(스레드·인스타)와 본문 요약을 결과 보고(v1_submit_task_result)에 남긴다.",
+                "하루 피드 상한(2건)과 24시간 쓰기 합산 8건 가드레일을 지킨다.",
+            ],
+            constraints=[
+                "@invia_film 감성 영상·분위기 기록 계정 톤을 유지하고, 딱딱한 안내문·AI 추천체·최상급 표현을 쓰지 않는다.",
+                "실제 이름(라니·고관우)과 확인되지 않은 수치를 쓰지 않는다.",
+            ],
+            allowed=["스레드 @invia_film·인스타 @invia_film 발행", "결과 제출(v1_submit_task_result)"],
+        )]
+    return [_item(
+        "mhj-reply", at, f"[정기·민희진] @invia_film 스레드 답글 발행 {ts}",
+        assignee="mhj", caps=["growth_research"], priority=55,
+        objective="인비아 @invia_film 스레드 계정에 감성 계정 톤의 대화형 답글 1건을 작성·발행한다.",
+        acceptance=[
+            "결혼 준비·모바일 청첩장·식전영상·돌잔치 초대장 고민 글 중 적격 후보 1건을 고른다(없으면 이 회차는 건너뛰고 0건 정상 보고).",
+            "프리지아(@invia_official)가 이미 답글을 달았거나 @invia_film이 이미 답글한 원글·계정은 제외한다.",
+            "감성 영상·분위기 기록 계정(@invia_film) 톤으로 자연스럽게 공감하고 필요할 때만 invia.co.kr·@invia_film을 흘린다.",
+            "발행 후 게시물 링크·대상 계정·작성 문구를 결과 보고(v1_submit_task_result)에 남긴다.",
+        ],
+        constraints=[
+            "채널은 스레드 @invia_film을 사용한다.",
+            "@invia_official과 겹치는 딱딱한 홍보문·안내문·AI 추천체·최상급·단정을 쓰지 않는다.",
+            "24시간 쓰기(답글+피드) 합산 8건을 넘기지 않고, 같은 60분 안에 2건을 넘기지 않는다(최소 5분 간격).",
+            "실제 이름(라니·고관우)과 확인되지 않은 수치를 쓰지 않는다.",
+        ],
+        allowed=["스레드 @invia_film 답글 발행", "결과 제출(v1_submit_task_result)"],
+    )]
 
 
 def _vooy_items(day, hhmm):
@@ -411,6 +451,9 @@ def slots_for_day(day):
     # 인비아 릴스 제작: 매일 12:00·15:00·17:00 민희진(mhj) 전담 통합 1건씩 (2026-12-14 확정)
     for hhmm in ("12:00", "15:00", "17:00"):
         items.append(_invia_reels(day, hhmm))
+    # 2026-12-15 민희진(@invia_film) 스레드·인스타 홍보: 답글 3슬롯(11:30·16:00·21:00) + 피드 1슬롯(18:30)
+    for hhmm in ("11:30", "16:00", "18:30", "21:00"):
+        items.extend(_mhj_sns_items(day, hhmm))
     # 부이: 09:00~21:00 15분 간격
     minute = 9 * 60
     while minute <= 21 * 60:
