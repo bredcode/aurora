@@ -54,7 +54,26 @@ export const BACKUP_TABLES = [
   'app_private.legacy_migration_batches',
   'app_private.legacy_migration_items',
   'app_private.legacy_migration_comparisons',
+  // A43 승인 장부 — 결정·답변은 이벤트에 남지 않으므로 백업에서 빠지면 복원으로 되살릴 수 없다.
+  'app_private.agent_approvals',
 ]
+
+/**
+ * Tables a backup may legitimately lack because it was exported before the table
+ * existed. Older bundles must stay verifiable and restorable; only bundles whose
+ * schemaVersion is at or after the introducing migration are required to carry it.
+ */
+export const TABLE_INTRODUCED_IN = {
+  'app_private.agent_approvals': '20261217090000_a43_agent_approvals',
+}
+
+/** True when this bundle predates `table`, so an absent entry is not a defect. */
+function missingBeforeTableExisted(table, manifest) {
+  const introduced = TABLE_INTRODUCED_IN[table]
+  if (!introduced) return false
+  const version = typeof manifest?.schemaVersion === 'string' ? manifest.schemaVersion : ''
+  return version !== '' && version < introduced
+}
 
 /** Column names that must never leave the database in a backup. */
 export const SENSITIVE_COLUMN = /(password|passwd|secret|token|api_?key|cookie|credential|private_?key)/i
@@ -228,6 +247,8 @@ export function verifyDataset(dataset, manifest) {
     const expected = manifest.tables?.[table]
     const actual = dataset.tables?.[table]
     if (!expected || !actual) {
+      // A43 이후 새로 생긴 장부는 그 전에 뜬 백업에 없다 — 그 백업은 여전히 유효하다.
+      if (!expected && !actual && missingBeforeTableExisted(table, manifest)) continue
       problems.push({ code: 'TABLE_MISSING', table, message: `${table}가 manifest 또는 payload에 없습니다.` })
       continue
     }
