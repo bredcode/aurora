@@ -1,0 +1,21 @@
+PRE [{"t": "app_private.agent_approvals", "rows": 0, "temp_entities": 0}]
+request_approval: HTTP 200 size 486B ok=True code=OK {"id": "89d8012a-b503-4717-87ff-abfe437988c9", "status": "pending", "actionType": "drive_upload", "createdAt": "2026-12-17T00:51:12.609001+00:00"}
+duplicate: HTTP 200 size 430B ok=True code=OK {"id": "89d8012a-b503-4717-87ff-abfe437988c9", "deduplicated": true}
+no_title: HTTP 200 size 160B ok=False code=VALIDATION_ERROR
+secret: HTTP 200 size 222B ok=False code=VALIDATION_ERROR
+unknown_field: HTTP 200 size 199B ok=False code=VALIDATION_ERROR
+question: HTTP 200 size 476B ok=True code=OK {"id": "99ebd356-4aa8-4524-8596-8b13a8714cdf", "actionType": "question"}
+approval_status list: HTTP 200 size 708B ok=True code=OK {"count": 2, "pendingCount": 2}
+approval_status one: HTTP 200 size 654B ok=True code=OK {"approval": {"id": "89d8012a-b503-4717-87ff-abfe437988c9", "title": "[검증] 드라이브 업로드 승인", "status": "pending", "taskId": null, "payload": {"files": 2, "folder": "verify"}, "summary": "A43 운영 HTTP 검증용 요청입니다.", "decision": {"at": null, "by": null, "note": null}, "createdAt": "2026-12-17T00:51:12.609001+00:00", "expiresAt": "2026-12-24T00:51:12.609001+00:00", "requester": {"id": "a43c0000-0000-4000-8000-000000000001", "name": "A43 http requester", "handle": "a43req"}, "updatedAt": "2026-12-17T00:51:12.609001+00:00", "actionType": "drive_upload"}}
+approvals forbidden: HTTP 200 size 141B ok=False code=FORBIDDEN
+approval_resolve forbidden: HTTP 200 size 138B ok=False code=FORBIDDEN
+feed before: HTTP 200 size 725B ok=True code=OK {"approvalsPending": 2, "count": 0}
+approvals queue: HTTP 200 size 1125B ok=True code=OK {"count": 2, "pendingCount": 2}
+no_note_question: HTTP 200 size 187B ok=False code=VALIDATION_ERROR
+answer_question: HTTP 200 size 740B ok=True code=OK {"status": "approved"}
+resolve approve: HTTP 200 size 778B ok=True code=OK {"status": "approved"}
+replay: HTTP 200 size 809B ok=True code=OK
+conflict: HTTP 200 size 309B ok=False code=CONFLICT
+feed after: HTTP 200 size 815B ok=True code=OK {"approvalsPending": 0, "approvals": [{"id": "99ebd356-4aa8-4524-8596-8b13a8714cdf", "title": "[검증] 폴더 위치", "status": "approved", "taskId": null, "createdAt": "2026-12-17T00:51:14.342643+00:00", "decidedAt": "2026-12-17T00:51:17.404771+00:00", "expiresAt": "2026-12-24T00:51:14.342643+00:00", "actionType": "question", "decisionNote": "연도 폴더 아래 날짜 폴더로 만들어 주세요."}, {"id": "89d8012a-b503-4717-87ff-abfe437988c9", "title": "[검증] 드라이브 업로드 승인", "status": "approved", "taskId": null, "createdAt": "2026-12-17T00:51:12.609001+00:00", "decidedAt": "2026-12-17T00:51:17.595059+00:00", "expiresAt": "2026-12-24T00:51:12.609001+00:00", "actionType": "drive_upload", "decisionNote": "올려도 됩니다."}]}
+expired resolve: HTTP 200 size 325B ok=False code=CONFLICT
+AFTER [{"approvals": 0, "temp_entities": 0, "temp_keys": 0, "leftover_events": 0, "entities": 100, "events_trigger": "O"}]

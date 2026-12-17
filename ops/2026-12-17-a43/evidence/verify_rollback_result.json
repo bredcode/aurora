@@ -1,0 +1,142 @@
+{
+  "queue": {
+    "ok": true,
+    "count": 3,
+    "hasPayload": false,
+    "pendingCount": 3,
+    "requesterHandles": [
+      "a43req",
+      "a43req",
+      "a43req"
+    ]
+  },
+  "table": {
+    "rls": true,
+    "helpers": [
+      "agent_approval_action",
+      "agent_approval_detail_json",
+      "agent_approval_summary_json",
+      "approval_queue_for",
+      "approval_status_for",
+      "args_unknown",
+      "can_decide_approval",
+      "request_approval_entry",
+      "resolve_agent_approval_impl"
+    ],
+    "rows_in_tx": 3,
+    "helper_anon_exec": false,
+    "anon_select_blocked": true
+  },
+  "replay": {
+    "ok": true,
+    "replayed": true
+  },
+  "secret": {
+    "code": "VALIDATION_ERROR",
+    "reason": "SECRET_IN_PAYLOAD"
+  },
+  "created": {
+    "id": "2eb3f307-fc24-4852-8936-8bcd8a8b1b30",
+    "title": "[검증] 드라이브 업로드 승인",
+    "status": "pending",
+    "taskId": null,
+    "createdAt": "2026-12-17T00:50:45.389912+00:00",
+    "decidedAt": null,
+    "expiresAt": "2026-12-24T00:50:45.389912+00:00",
+    "actionType": "drive_upload",
+    "decisionNote": null,
+    "requestedAtKst": "2026-12-17T09:50"
+  },
+  "resolve": {
+    "by": "a43orch",
+    "ok": true,
+    "status": "approved"
+  },
+  "bad_task": {
+    "code": "VALIDATION_ERROR",
+    "field": "taskId"
+  },
+  "conflict": {
+    "code": "CONFLICT",
+    "reason": "ALREADY_DECIDED"
+  },
+  "no_title": {
+    "code": "VALIDATION_ERROR",
+    "field": "title"
+  },
+  "duplicate": {
+    "ok": true,
+    "same_id": true,
+    "deduplicated": true
+  },
+  "orch_feed": {
+    "approvals": [
+      {
+        "id": "823a5df7-b39f-4924-8b6d-51bf1d70d033",
+        "title": "[검증] 만료될 요청",
+        "status": "pending",
+        "taskId": null,
+        "createdAt": "2026-12-17T00:50:45.389912+00:00",
+        "decidedAt": null,
+        "expiresAt": "2026-12-24T00:50:45.389912+00:00",
+        "actionType": "general",
+        "decisionNote": null,
+        "requesterHandle": "a43req"
+      }
+    ],
+    "approvalsPending": 1
+  },
+  "created_ok": true,
+  "feed_after": {
+    "itemCount": 3,
+    "decisionNote": "올려도 됩니다.",
+    "approvedStatus": "approved",
+    "approvalsPending": 1
+  },
+  "status_one": {
+    "ok": true,
+    "status": "pending",
+    "payload": {
+      "files": 2,
+      "folder": "verify"
+    },
+    "requester": "a43req"
+  },
+  "feed_before": {
+    "tasks": 0,
+    "approvalStatus": "pending",
+    "approvalsPending": 3
+  },
+  "status_list": {
+    "ok": true,
+    "count": 3,
+    "pendingCount": 3,
+    "requesterHandlePresent": false
+  },
+  "unknown_field": {
+    "code": "VALIDATION_ERROR",
+    "unknownFields": [
+      "text"
+    ]
+  },
+  "events_trigger": "O",
+  "answer_question": {
+    "ok": true,
+    "note": "연도 폴더 아래 날짜 폴더로 만들어 주세요.",
+    "status": "approved"
+  },
+  "expired_resolve": {
+    "code": "CONFLICT",
+    "reason": "APPROVAL_EXPIRED"
+  },
+  "queue_forbidden": {
+    "code": "FORBIDDEN"
+  },
+  "no_note_question": {
+    "code": "VALIDATION_ERROR",
+    "reason": "NOTE_REQUIRED"
+  },
+  "resolve_forbidden": {
+    "code": "FORBIDDEN"
+  }
+}

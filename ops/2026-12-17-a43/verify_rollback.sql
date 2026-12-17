@@ -48,6 +48,11 @@ select set_config('a43.question', public.v1_agent_api(null, 'request_approval',
   '{"title":"[검증] 폴더 위치","summary":"어디에 만들까요","actionType":"question"}'::jsonb)::text, true);
 select set_config('a43.question_id', current_setting('a43.question')::jsonb #>> '{data,id}', true);
 
+-- 만료 건 결정 거절 확인용 (결정 전에 기한을 지나게 만든다)
+select set_config('a43.stale', public.v1_agent_api(null, 'request_approval',
+  '{"title":"[검증] 만료될 요청","summary":"기한 지난 미결"}'::jsonb)::text, true);
+select set_config('a43.stale_id', current_setting('a43.stale')::jsonb #>> '{data,id}', true);
+
 -- ---------- 2) 요청자 키 경로 — 조회 ----------
 select set_config('a43.status_list', public.v1_agent_api(null, 'approval_status', '{}'::jsonb)::text, true);
 select set_config('a43.status_one', public.v1_agent_api(null, 'approval_status',
@@ -90,14 +95,14 @@ select set_config('a43.feed_after', public.v1_agent_api(null, 'feed', '{}'::json
 reset role;
 update app_private.agent_approvals
    set expires_at = now() - interval '1 minute'
- where id = current_setting('a43.question_id')::uuid;
+ where id = current_setting('a43.stale_id')::uuid;
 set local role anon;
 select set_config('request.headers',
   jsonb_build_object('x-api-key', current_setting('a43.orch_key'),
                      'accept', '*/*', 'content-type', 'application/json')::text, true);
 select set_config('a43.expired_resolve', public.v1_agent_api(null, 'approval_resolve',
-  jsonb_build_object('approvalId', current_setting('a43.question_id'),
-                     'decision', 'reject', 'note', '늦음')::text::jsonb)::text, true);
+  jsonb_build_object('approvalId', current_setting('a43.stale_id'),
+                     'decision', 'approve', 'note', '늦음')::text::jsonb)::text, true);
 
 reset role;
 
@@ -168,8 +173,13 @@ select jsonb_build_object(
     'approvals', (current_setting('a43.orch_feed')::jsonb #>> '{data,approvals}')::jsonb),
   'feed_after', jsonb_build_object(
     'approvalsPending', (current_setting('a43.feed_after')::jsonb #>> '{data,approvalsPending}')::int,
-    'approvedStatus', current_setting('a43.feed_after')::jsonb #>> '{data,approvals,0,status}',
-    'decisionNote', current_setting('a43.feed_after')::jsonb #>> '{data,approvals,0,decisionNote}'),
+    'itemCount', jsonb_array_length(current_setting('a43.feed_after')::jsonb #> '{data,approvals}'),
+    'approvedStatus', (select item ->> 'status' from jsonb_array_elements(
+                         current_setting('a43.feed_after')::jsonb #> '{data,approvals}') item
+                        where item ->> 'id' = current_setting('a43.created_id')),
+    'decisionNote', (select item ->> 'decisionNote' from jsonb_array_elements(
+                         current_setting('a43.feed_after')::jsonb #> '{data,approvals}') item
+                        where item ->> 'id' = current_setting('a43.created_id'))),
   'expired_resolve', jsonb_build_object(
     'code', current_setting('a43.expired_resolve')::jsonb ->> 'code',
     'reason', current_setting('a43.expired_resolve')::jsonb #>> '{data,reason}'),
