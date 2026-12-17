@@ -95,6 +95,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.exec(`
     truncate table
+      app_private.agent_approvals,
       app_private.agent_api_keys,
       app_private.events,
       app_private.backup_manifests,
@@ -149,6 +150,7 @@ afterAll(async () => {
 
 const TABLES = [
   'agent_api_keys',
+  'agent_approvals',
   'backup_manifests',
   'effect_keys',
   'entities',
