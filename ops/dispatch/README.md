@@ -10,6 +10,8 @@
 | `keyring_items.py` | 부이 수집 보고서(`app_private.reports.body.items`) → 키링 일감 `payload.items` 정규화 |
 | `aurora_common.py` | Management API SQL 도우미·14대 계정 바인딩 |
 | `test_keyring_items.py` | `keyring_items` 단위 테스트 (stdlib unittest) |
+| `pr_review_release.py` | 의존 일감 자동 해제 후보 선택(패턴별 쿼터·기아 방지)·해제 SQL·패턴별 로그 |
+| `test_pr_review_release.py` | 기아 재현·회귀 테스트 (stdlib unittest) |
 
 ## A31 — 키링 일감 payload.items
 
@@ -125,3 +127,16 @@ python3 -m unittest test_keyring_items test_jdy_items test_mhj_items -v   # 단�
 
 `--show-payload` 는 이미 만들어진 슬롯이라도 "지금 만들었다면 들어갔을 payload" 를 그대로 출력합니다
 (`payloadBytes` 포함).
+
+
+## 의존 해제 기아 방지 (2026-12-17)
+
+후보 질의가 `order by created_at asc limit 20` 이라 PR 링크 없는 PR 리뷰 34건이
+앞 20칸을 점유해 [정기·잡스] 교차검증 8건이 후보에 들어오지 못했다.
+`pr_review_release.py` 는 ① 제목 패턴(pr_review/recurring/other)별 쿼터(8/8/4)를
+보장하고 ② 열 수 없는 PR 리뷰(선행 미완 + 부모 보고서에 PR 링크 없음)를 후보
+창에서 빼 별도 목록(`missing_link_sql`)으로 보고하며 ③ 패턴별 해제 건수·연속
+0건(3회 경고) 로그(`summarize`)를 남기고 ④ 해제 시 선행 보고서 id 를
+`payload.dependsOnReports` 로 전달한다. 운영 사본
+(`work/aurora-seed/pr_review_release.py`)과 같은 커밋에서 동기화해야 5분 폴링에
+반영된다. DB 스키마·트리거는 바꾸지 않는다.
