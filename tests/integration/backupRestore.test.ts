@@ -12,6 +12,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import {
+  buildDataset,
   decryptBundle,
   dumpDatabase,
   encryptBundle,
@@ -177,8 +178,7 @@ describe('encrypted backup → isolated restore', () => {
     expect(restoredEntity.auth_user_id).toBeNull()
   }, 30000)
 
-  it('reports a row changed after the manifest instead of restoring it as verified', async () => {
-    const source = await createMigrated()
+  it('reports a row changed after the manifest instead of restoring it as verified', async () => {    const source = await createMigrated()
     open.push(source)
     await source.query(`insert into app_private.policies (policy_key, kind, state, version, data)
                         values ('limit.report_retention_days', 'limit', 'active', 1, '{"max":90}'::jsonb)`)
@@ -195,6 +195,42 @@ describe('encrypted backup → isolated restore', () => {
     expect(result.problems.map((problem) => problem.code)).toContain('PAYLOAD_CHECKSUM')
     expect(result.problems.map((problem) => problem.code)).toContain('TABLE_CHECKSUM')
   }, 30000)
+
+  it('keeps a bundle exported before the approval ledger verifiable', () => {
+    // A43 이전에 뜬 백업에는 agent_approvals 가 없다 — 그 백업도 그대로 검증·복원되어야 한다.
+    const oldBundle = buildDataset({
+      tables: {},
+      schemaVersion: '20261211235000_p7_quota_retention_backup',
+      exportAt: '2026-12-15T00:00:00.000Z',
+    })
+    const oldDataset = JSON.parse(JSON.stringify(oldBundle.dataset))
+    const oldManifest = JSON.parse(JSON.stringify(oldBundle.manifest))
+    delete oldDataset.tables['app_private.agent_approvals']
+    delete oldManifest.tables['app_private.agent_approvals']
+    delete oldManifest.tableCounts['app_private.agent_approvals']
+    delete oldManifest.tableChecksums['app_private.agent_approvals']
+    oldManifest.payloadSha256 = sha256Hex(JSON.stringify(oldDataset))
+
+    const verified = verifyDataset(oldDataset, oldManifest)
+    expect(verified.problems).toEqual([])
+    expect(verified.ok).toBe(true)
+
+    // 같은 모양이라도 schemaVersion 이 A43 이후면 빠진 장부는 결함이다.
+    const newBundle = buildDataset({
+      tables: {},
+      schemaVersion: '20261217090000_a43_agent_approvals',
+      exportAt: '2026-12-17T00:00:00.000Z',
+    })
+    const newDataset = JSON.parse(JSON.stringify(newBundle.dataset))
+    const newManifest = JSON.parse(JSON.stringify(newBundle.manifest))
+    delete newDataset.tables['app_private.agent_approvals']
+    delete newManifest.tables['app_private.agent_approvals']
+    newManifest.payloadSha256 = sha256Hex(JSON.stringify(newDataset))
+
+    const missing = verifyDataset(newDataset, newManifest)
+    expect(missing.ok).toBe(false)
+    expect(missing.problems.map((problem) => problem.code)).toContain('TABLE_MISSING')
+  })
 })
 
 describe('backup passphrase handling in the environment', () => {

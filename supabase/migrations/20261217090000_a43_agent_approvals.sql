@@ -738,6 +738,14 @@ begin
 
   v_decided_status := case when v_decision = 'approve' then 'approved' else 'rejected' end;
 
+  -- 답변·반려 사유 길이는 테이블 CHECK(2000자)와 같게 먼저 검사한다. 그냥 update 하면
+  -- 23514 제약 오류가 올라와 에이전트가 원인(field: note)을 알 수 없다.
+  if character_length(v_note) > 2000 then
+    return app_private.json_response(false, 'VALIDATION_ERROR',
+      '답변·사유는 2000자까지입니다.',
+      jsonb_build_object('field', 'note', 'reason', 'NOTE_TOO_LONG', 'limit', 2000));
+  end if;
+
   -- 같은 결정을 다시 보낸 것은 재생(replay)이다 — 오류로 만들지 않는다.
   if v_status <> 'pending' then
     if v_status = v_decided_status

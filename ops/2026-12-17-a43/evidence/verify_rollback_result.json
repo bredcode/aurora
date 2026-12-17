@@ -36,16 +36,16 @@
     "reason": "SECRET_IN_PAYLOAD"
   },
   "created": {
-    "id": "bfcf38ec-3baf-4b9e-bf55-61abe65b7ba9",
+    "id": "8c638157-ba1d-4b82-abea-707ef5148958",
     "title": "[검증] 드라이브 업로드 승인",
     "status": "pending",
     "taskId": null,
-    "createdAt": "2026-12-17T01:05:28.114322+00:00",
+    "createdAt": "2026-12-17T01:13:20.091455+00:00",
     "decidedAt": null,
-    "expiresAt": "2026-12-24T01:05:28.114322+00:00",
+    "expiresAt": "2026-12-24T01:13:20.091455+00:00",
     "actionType": "drive_upload",
     "decisionNote": null,
-    "requestedAtKst": "2026-12-17T10:05"
+    "requestedAtKst": "2026-12-17T10:13"
   },
   "resolve": {
     "by": "a43orch",
@@ -72,13 +72,13 @@
   "orch_feed": {
     "approvals": [
       {
-        "id": "8c02f4f2-561f-4796-aab7-5d8c21e97f18",
+        "id": "77a6cc3c-c238-47d9-a638-e7d98d9aa8ff",
         "title": "[검증] 만료될 요청",
         "status": "pending",
         "taskId": null,
-        "createdAt": "2026-12-17T01:05:28.114322+00:00",
+        "createdAt": "2026-12-17T01:13:20.091455+00:00",
         "decidedAt": null,
-        "expiresAt": "2026-12-24T01:05:28.114322+00:00",
+        "expiresAt": "2026-12-24T01:13:20.091455+00:00",
         "actionType": "general",
         "decisionNote": null,
         "requesterHandle": "a43req"

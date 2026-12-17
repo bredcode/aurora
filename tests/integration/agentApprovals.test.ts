@@ -507,6 +507,15 @@ describe('A43 approvals queue and approval_resolve', () => {
     const created = await api(agent1Key, 'request_approval', { title: '제목', summary: '요약' })
     const id = (created.data as unknown as ApprovalSummary).id
 
+    const longNote = await api(lmbKey, 'approval_resolve', {
+      approvalId: id,
+      decision: 'reject',
+      note: '가'.repeat(2001),
+    })
+    expect(longNote.ok).toBe(false)
+    expect(longNote.code).toBe('VALIDATION_ERROR')
+    expect((longNote.data as unknown as { reason: string }).reason).toBe('NOTE_TOO_LONG')
+
     const badDecision = await api(lmbKey, 'approval_resolve', { approvalId: id, decision: 'maybe' })
     expect(badDecision.code).toBe('VALIDATION_ERROR')
     expect((badDecision.data as unknown as { field: string }).field).toBe('decision')

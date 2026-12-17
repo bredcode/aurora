@@ -21,6 +21,7 @@
 |---|---|---|---|
 | 1 | `supabase/migrations/20261217090000_a43_agent_approvals.sql` (1차) | 성공 (`[]`) | `94877e7fcbbd01a559f8940f36dfda54c6455e34967237bdd99450aa423a5427` (52,591B) |
 | 2 | 같은 파일 (Codex R1 반영본, 10:05 KST 재적용) | 성공 (`[]`) | `c58559d976762570763139d24644d4ca86fa0c13ccedc8a9de1b619f0a2aefcc` (56,001B) |
+| 3 | 같은 파일 (Codex R2 반영본 — `note` 길이 가드, 10:13 KST 재적용) | 성공 (`[]`) | `113002b649cd084679dc1c869da8353aa7319cdd00fe1a7775ce18b23b67a7a6` (56,462B) |
 
 파일 한 번에 전송 후 `notify pgrst, 'reload schema';` (성공).
 
@@ -46,6 +47,7 @@
 | `app_private.approval_queue_for` | md5 `224f298c5d6506650a6c63e3235f3dca` — 서브쿼리 `limit` + 유효 상태 필터(2차) |
 | `app_private.approval_status_for` | md5 `568f4616234f6bf5183c548c6a2b7e36` — 서브쿼리 `limit` + 미결 수 분리(2차) |
 | `app_private.request_approval_entry` | md5 `82d62cb91b8429ccb721dbd2f1ca2ec6` — 요청자 행 `for update` 직렬화(2차) |
+| `app_private.resolve_agent_approval_impl` | md5 `7ae451454197fa2c20ac7433fb7d1a17` — `note` 2000자 초과를 `VALIDATION_ERROR(NOTE_TOO_LONG)` 로 먼저 거절(3차) |
 | 내부 함수 9개 | `can_decide_approval`·`args_unknown`·`agent_approval_summary_json`·`agent_approval_detail_json`·`request_approval_entry`·`approval_status_for`·`approval_queue_for`·`resolve_agent_approval_impl`·`agent_approval_action` — 전부 anon/authenticated execute **false** |
 | `app_private.agent_feed_for` | 재정의(응답 `data` 에 `approvals`·`approvalsPending` 추가), 선별 규칙·`tasks`·`count` 그대로 |
 | 손대지 않은 것 | `events` 트리거 `events_no_update_delete` = `O`(enabled) · 엔티티 **100** (검증 전후 동일) |
@@ -128,8 +130,15 @@
 | 새 장부가 백업 허용목록에 없어 복원 시 유실 | `scripts/lib/backup-bundle.mjs` `BACKUP_TABLES` 에 `app_private.agent_approvals` 추가 · `backupRestore.test.ts` 왕복에 요청·결정·답변 포함 | INTEGRATION 통과(복원 뒤 `title`·`status`·`action_type`·`payload`·`decision_note` 동일) |
 | 총괄 feed 가 전체 미결만 실어 자기 질문의 답을 못 받음 | `agent_feed_for` 총괄 분기 — 전체 미결(10건 상한) + **자기 최근 결정 건(5건)**, `approvalsPending` 은 진짜 미결만 | INTEGRATION 신규(관리자가 답한 뒤 총괄 feed 에 `approved` + 답변) |
 
-2차 적용 후 운영 DB 에서 `verify_rollback.sql`·`http_verify.py` 를 다시 돌렸고 결과는 3장·4장과 같다
+2차·3차 적용 후 운영 DB 에서 `verify_rollback.sql`·`http_verify.py` 를 다시 돌렸고 결과는 3장·4장과 같다
 (모든 성공 응답 `ok`, 거절 코드 동일, 정리 후 잔여 0).
+
+## 5-1. Codex 리뷰 R2 반영(P2 2건)
+
+| 지적 | 고친 곳 | 확인 |
+|---|---|---|
+| A43 이전에 뜬 백업이 `TABLE_MISSING` 으로 거부되어 기존 백업을 복원할 수 없음 | `verifyDataset` 이 `TABLE_INTRODUCED_IN`(도입 마이그레이션) 로 판정 — `manifest.schemaVersion` 이 그 전이면 빠진 장부를 결함으로 보지 않는다 | `backupRestore.test.ts` 신규 — A43 이전 버전 백업은 `ok`, 이후 버전인데 장부가 빠지면 `TABLE_MISSING` |
+| 2,000자 초과 답변·사유가 `23514` DB 오류로 터져 구조화 응답이 없음 | `resolve_agent_approval_impl` 이 `update` 전에 길이를 검사해 `VALIDATION_ERROR(field: note, reason: NOTE_TOO_LONG)` | INTEGRATION(2,001자 note) · 운영 HTTP 에서도 같은 코드 |
 
 ## 6. 남은 일
 
