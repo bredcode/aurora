@@ -97,6 +97,15 @@ describe('encrypted backup → isolated restore', () => {
       [claimed.id, entity.id],
     )
 
+    // A43 승인 장부 — 결정·답변은 `events` 에 남지 않으므로 백업에 실려야 복원으로 되살아난다.
+    await source.query(
+      `insert into app_private.agent_approvals
+         (requester_agent_id, title, summary, action_type, payload, status, decided_by, decision_note, decided_at)
+       values ($1, '백업 왕복 승인', '승인 장부도 복원되어야 한다', 'drive_upload', '{"files":1}'::jsonb,
+               'approved', $1, '올려도 됩니다.', now())`,
+      [entity.id],
+    )
+
     const dumped = await dumpDatabase(source, {
       schemaVersion: '20261211235000_p7_quota_retention_backup',
       exportAt: new Date().toISOString(),
@@ -108,6 +117,7 @@ describe('encrypted backup → isolated restore', () => {
     expect(dumped.payload).not.toContain('99999999-9999-4999-8999-999999999999')
     expect(dumped.manifest.tableCounts['app_private.tasks']).toBe(2)
     expect(dumped.manifest.tableCounts['app_private.entities']).toBe(1)
+    expect(dumped.manifest.tableCounts['app_private.agent_approvals']).toBe(1)
 
     // Encrypt, then read it back the way the verify CLI does.
     const bundle = encryptBundle(dumped.payload, PASSPHRASE)
@@ -147,6 +157,17 @@ describe('encrypted backup → isolated restore', () => {
 
     const knowledge = (await target.query(`select body_md from app_private.knowledge`)).rows[0] as { body_md: string }
     expect(knowledge.body_md).toBe('복원 뒤에도 남아야 하는 기억')
+
+    // A43: 승인 요청·결정·답변이 복원 뒤에도 그대로다.
+    const approvals = (
+      await target.query(`select title, status, action_type, payload, decision_note from app_private.agent_approvals`)
+    ).rows as { title: string; status: string; action_type: string; payload: unknown; decision_note: string | null }[]
+    expect(approvals).toHaveLength(1)
+    expect(approvals[0].title).toBe('백업 왕복 승인')
+    expect(approvals[0].status).toBe('approved')
+    expect(approvals[0].action_type).toBe('drive_upload')
+    expect(approvals[0].payload).toEqual({ files: 1 })
+    expect(approvals[0].decision_note).toBe('올려도 됩니다.')
 
     // Auth rows are not exported, so the login link is cleared and must be
     // re-linked after re-authentication.

@@ -54,6 +54,8 @@ export const BACKUP_TABLES = [
   'app_private.legacy_migration_batches',
   'app_private.legacy_migration_items',
   'app_private.legacy_migration_comparisons',
+  // A43 승인 장부 — 결정·답변은 이벤트에 남지 않으므로 백업에서 빠지면 복원으로 되살릴 수 없다.
+  'app_private.agent_approvals',
 ]
 
 /** Column names that must never leave the database in a backup. */

@@ -574,6 +574,75 @@ describe('A43 feed carries approvals', () => {
   })
 })
 
+describe('A43 limits and effective expiry', () => {
+  it('caps the queue and the own list while keeping the true pending count', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await api(agent1Key, 'request_approval', { title: `상한 확인 ${i}`, summary: '요약' })
+    }
+
+    const queue = await api(lmbKey, 'approvals', { limit: 1 })
+    const q = queue.data as unknown as { approvals: ApprovalSummary[]; count: number; pendingCount: number }
+    expect(q.count).toBe(1)
+    expect(q.approvals).toHaveLength(1)
+    expect(q.pendingCount).toBe(3)
+
+    const all = await api(lmbKey, 'approvals', { status: 'all', limit: 2 })
+    expect((all.data as unknown as { count: number }).count).toBe(2)
+
+    const own = await api(agent1Key, 'approval_status', { limit: 2 })
+    const o = own.data as unknown as { approvals: ApprovalSummary[]; count: number; pendingCount: number }
+    expect(o.approvals).toHaveLength(2)
+    expect(o.count).toBe(2)
+    expect(o.pendingCount).toBe(3)
+  })
+
+  it('filters by effective status before the out-of-band cleanup runs', async () => {
+    const stale = await api(agent1Key, 'request_approval', { title: '기한 지난 미결', summary: '요약' })
+    const staleId = (stale.data as unknown as ApprovalSummary).id
+    await db.exec(
+      `update app_private.agent_approvals set expires_at = now() - interval '1 hour' where id = '${staleId}'`,
+    )
+
+    const pending = await api(lmbKey, 'approvals', {})
+    const p = pending.data as unknown as { approvals: ApprovalSummary[]; count: number; pendingCount: number }
+    expect(p.count).toBe(0)
+    expect(p.pendingCount).toBe(0)
+
+    const expired = await api(lmbKey, 'approvals', { status: 'expired' })
+    const e = expired.data as unknown as { approvals: ApprovalSummary[]; count: number }
+    expect(e.count).toBe(1)
+    expect(e.approvals[0].status).toBe('expired')
+
+    const own = await api(agent1Key, 'approval_status', {})
+    expect((own.data as unknown as { pendingCount: number }).pendingCount).toBe(0)
+
+    const feed = await api(agent1Key, 'feed', {})
+    expect((feed.data as unknown as { approvalsPending: number }).approvalsPending).toBe(0)
+  })
+
+  it('gives the orchestrator its own decided request in the feed too', async () => {
+    const mine = await api(lmbKey, 'request_approval', {
+      title: '총괄 본인 질문',
+      summary: '이 폴더로 해도 될까요',
+      actionType: 'question',
+    })
+    const id = (mine.data as unknown as ApprovalSummary).id
+
+    const before = await api(lmbKey, 'feed', {})
+    expect((before.data as unknown as { approvalsPending: number }).approvalsPending).toBe(1)
+
+    // 사람 관리자가 답한다.
+    await api(adminKey, 'approval_resolve', { approvalId: id, decision: 'approve', note: '그 폴더로 하세요.' })
+
+    const after = await api(lmbKey, 'feed', {})
+    const data = after.data as unknown as { approvals: ApprovalSummary[]; approvalsPending: number }
+    expect(data.approvalsPending).toBe(0)
+    const answered = data.approvals.find((item) => item.id === id)
+    expect(answered?.status).toBe('approved')
+    expect(answered?.decisionNote).toBe('그 폴더로 하세요.')
+  })
+})
+
 describe('A43 schema and security boundary', () => {
   it('enables RLS on agent_approvals and hides it from anon and authenticated', async () => {
     const rows = await query<{ relrowsecurity: boolean }>(

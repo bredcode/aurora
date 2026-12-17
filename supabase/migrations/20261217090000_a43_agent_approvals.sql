@@ -71,13 +71,7 @@ create table if not exists app_private.agent_approvals (
   decided_at timestamptz,
   expires_at timestamptz not null default (now() + interval '7 days'),
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  -- 결정과 상태가 어긋나지 않게 한다. `decided_by` 는 참조일 뿐이라 결정자 계정이
-  -- 지워지면(→ null) 기록은 남고, 상태는 `decided_at` 으로만 판정한다(만료는 결정자 없이 시각만).
-  constraint agent_approvals_decision_shape check (
-    (status = 'pending' and decided_at is null and decided_by is null)
-    or (status <> 'pending' and decided_at is not null)
-  )
+  updated_at timestamptz not null default now()
 );
 
 comment on table app_private.agent_approvals is
@@ -103,11 +97,24 @@ create index if not exists agent_approvals_decided_idx
   on app_private.agent_approvals (decided_at desc)
   where decided_at is not null;
 
+-- 결정과 상태가 어긋나지 않게 한다. `decided_by` 는 참조일 뿐이라 결정자 계정이
+-- 지워지면(→ null) 기록은 남고, 상태는 `decided_at` 으로만 판정한다(만료는 결정자 없이 시각만).
+-- `create table if not exists` 는 이미 있는 테이블의 제약을 바꾸지 않으므로 이름으로 다시 건다
+-- (운영 재적용·테스트가 같은 모양이 되도록).
+alter table app_private.agent_approvals
+  drop constraint if exists agent_approvals_decision_shape;
+alter table app_private.agent_approvals
+  add constraint agent_approvals_decision_shape check (
+    (status = 'pending' and decided_at is null and decided_by is null)
+    or (status <> 'pending' and decided_at is not null)
+  );
+
 alter table app_private.agent_approvals enable row level security;
 revoke all on table app_private.agent_approvals from public;
 revoke all on table app_private.agent_approvals from anon;
 revoke all on table app_private.agent_approvals from authenticated;
 
+drop trigger if exists agent_approvals_touch_updated_at on app_private.agent_approvals;
 create trigger agent_approvals_touch_updated_at
   before update on app_private.agent_approvals
   for each row execute function app_private.touch_updated_at();
@@ -349,6 +356,11 @@ begin
     end if;
   end if;
 
+  -- 같은 요청자의 동시 요청을 직렬화한다 — 중복 판정과 미결 상한은 check-then-insert 라
+  -- 잠금 없이 돌면 동시 재시도가 둘 다 통과해 중복 행이 생긴다(그러면 같은 일에 서로 다른
+  -- 결정이 붙을 수 있다). 엔티티 행 하나를 잠그는 것으로 요청자 단위 직렬화를 만든다.
+  perform e.id from app_private.entities e where e.id = v_entity.id for update;
+
   -- 기한이 지난 내 미결 건은 여기서 만료로 내린다(별도 크론 없이 장부를 정직하게 유지).
   update app_private.agent_approvals a
      set status = 'expired',
@@ -496,19 +508,30 @@ begin
   -- 폴링 상한: 기본 20, 최대 50.
   v_limit := least(coalesce(p_limit, 20), 50);
 
-  select coalesce(
-           jsonb_agg(app_private.agent_approval_summary_json(a) order by a.created_at desc),
-           '[]'::jsonb
-         ),
-         count(*) filter (where a.status = 'pending')
-    into v_items, v_pending
+  -- 상한은 서브쿼리에서 적용한다(limit 없이 전체 장부를 jsonb_agg 하면 이그레스가 터진다).
+  -- `pendingCount` 는 상한 밖의 내 전체 미결 수다(기한 지난 pending 은 미결로 세지 않는다).
+  select coalesce(jsonb_agg(item order by sort_key desc), '[]'::jsonb)
+    into v_items
+    from (
+      select app_private.agent_approval_summary_json(a) as item,
+             extract(epoch from a.created_at)::double precision as sort_key
+        from app_private.agent_approvals a
+       where a.requester_agent_id = v_entity.id
+         and (
+           a.status = 'pending'
+           or a.created_at > now() - interval '24 hours'
+           or a.decided_at > now() - interval '24 hours'
+         )
+       order by sort_key desc
+       limit v_limit
+    ) q;
+
+  select count(*)
+    into v_pending
     from app_private.agent_approvals a
    where a.requester_agent_id = v_entity.id
-     and (
-       a.status = 'pending'
-       or a.created_at > now() - interval '24 hours'
-       or a.decided_at > now() - interval '24 hours'
-     );
+     and a.status = 'pending'
+     and a.expires_at > now();
 
   if app_private.can_decide_approval(v_entity) then
     select count(*)
@@ -584,9 +607,13 @@ begin
 
   v_limit := least(coalesce(p_limit, 20), 50);
 
-  select coalesce(
-           jsonb_agg(
-             app_private.agent_approval_summary_json(a)
+  -- 필터·정렬·상한을 서브쿼리에서 먼저 적용하고 그 결과만 jsonb_agg 한다.
+  -- 상태는 저장값이 아니라 **유효 상태**(pending + expires_at 지나면 expired)로 걸러
+  -- 정리 SQL 이 돌기 전에도 `pending`·`expired` 목록이 응답과 어깁지지 않게 한다.
+  select coalesce(jsonb_agg(item order by pending_rank asc, sort_key desc), '[]'::jsonb)
+    into v_items
+    from (
+      select app_private.agent_approval_summary_json(a)
              || jsonb_build_object(
                   'requester', jsonb_build_object(
                     'id', e.id, 'handle', e.handle, 'name', e.name
@@ -595,17 +622,21 @@ begin
                   'summaryPreview', left(a.summary, 400),
                   'waitingMinutes',
                   greatest(0, floor(extract(epoch from (now() - a.created_at)) / 60)::integer)
-                )
-             order by
-               case when a.status = 'pending' then a.created_at end asc nulls last,
-               a.decided_at desc nulls last
-           ),
-           '[]'::jsonb
-         )
-    into v_items
-    from app_private.agent_approvals a
-    join app_private.entities e on e.id = a.requester_agent_id
-   where (v_status = 'all' or a.status = v_status);
+                ) as item,
+             case when a.status = 'pending' and a.expires_at <= now() then 1 else 0 end
+               + case when a.status = 'pending' then 0 else 1 end as pending_rank,
+             case when a.status = 'pending' and a.expires_at > now()
+                  then -extract(epoch from a.created_at)::double precision
+                  else extract(epoch from coalesce(a.decided_at, a.created_at))::double precision
+             end as sort_key
+        from app_private.agent_approvals a
+        join app_private.entities e on e.id = a.requester_agent_id
+       where v_status = 'all'
+          or (case when a.status = 'pending' and a.expires_at <= now() then 'expired'
+                   else a.status end) = v_status
+       order by pending_rank asc, sort_key desc
+       limit v_limit
+    ) q;
 
   if v_status = 'pending' then
     select count(*)
@@ -805,6 +836,7 @@ declare
   v_tasks jsonb;
   v_limit integer;
   v_approvals jsonb := '[]'::jsonb;
+  v_own jsonb := '[]'::jsonb;
   v_approvals_pending integer := 0;
   v_approval_limit integer := 10;
   v_statuses text[] := array[
@@ -947,40 +979,67 @@ begin
   end if;
 
   -- A43: 승인·질문 결과를 같은 폴링에 싣는다.
-  --   에이전트  — 내 미결 건 + 최근 24시간 결정 건(최대 10).
-  --   총괄·관리자 — 전체 미결 건(최대 10) + 내가 올린 최근 결정 건.
+  --   에이전트  — 내 미결 건 + 최근 24시간 결정 건(합계 10건 상한).
+  --   총괄·관리자 — 전체 미결 건(10건 상한) + 내가 올린 최근 결정 건(5건).
+  --   목록은 상한을 서브쿼리에서 적용하고, `approvalsPending` 은 상한 밖의 전체 미결 수다.
   if app_private.can_decide_approval(v_entity) then
-    select coalesce(
-             jsonb_agg(app_private.agent_approval_summary_json(a)
-                       || jsonb_build_object('requesterHandle', e.handle)
-                       order by a.created_at asc),
-             '[]'::jsonb
-           ),
-           count(*)
-      into v_approvals, v_approvals_pending
+    select coalesce(jsonb_agg(item order by created_at asc), '[]'::jsonb)
+      into v_approvals
+      from (
+        select app_private.agent_approval_summary_json(a)
+               || jsonb_build_object('requesterHandle', e.handle) as item,
+               a.created_at
+          from app_private.agent_approvals a
+          join app_private.entities e on e.id = a.requester_agent_id
+         where a.status = 'pending'
+           and a.expires_at > now()
+         order by a.created_at asc
+         limit v_approval_limit
+      ) p;
+
+    -- 총괄이 직접 올린 최근 결정 건도 함께 실어 자기 질문의 답을 폴링으로 받게 한다.
+    select coalesce(jsonb_agg(item order by sort_key desc), '[]'::jsonb)
+      into v_own
+      from (
+        select app_private.agent_approval_summary_json(a) as item,
+               extract(epoch from coalesce(a.decided_at, a.created_at))::double precision as sort_key
+          from app_private.agent_approvals a
+         where a.requester_agent_id = v_entity.id
+           and a.status <> 'pending'
+           and a.decided_at > now() - interval '24 hours'
+         order by sort_key desc
+         limit 5
+      ) o;
+
+    v_approvals := v_approvals || v_own;
+
+    select count(*)
+      into v_approvals_pending
       from app_private.agent_approvals a
-      join app_private.entities e on e.id = a.requester_agent_id
      where a.status = 'pending'
        and a.expires_at > now();
   else
-    select coalesce(
-             jsonb_agg(app_private.agent_approval_summary_json(a)
-                       order by a.created_at desc),
-             '[]'::jsonb
-           ),
-           count(*) filter (where a.status = 'pending')
-      into v_approvals, v_approvals_pending
+    select coalesce(jsonb_agg(item order by sort_key desc), '[]'::jsonb)
+      into v_approvals
       from (
-        select *
+        select app_private.agent_approval_summary_json(a) as item,
+               extract(epoch from a.created_at)::double precision as sort_key
           from app_private.agent_approvals a
          where a.requester_agent_id = v_entity.id
            and (
              a.status = 'pending'
              or a.decided_at > now() - interval '24 hours'
            )
-         order by a.created_at desc
+         order by sort_key desc
          limit v_approval_limit
-      ) a;
+      ) q;
+
+    select count(*)
+      into v_approvals_pending
+      from app_private.agent_approvals a
+     where a.requester_agent_id = v_entity.id
+       and a.status = 'pending'
+       and a.expires_at > now();
   end if;
 
   return app_private.json_response(

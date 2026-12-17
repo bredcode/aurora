@@ -19,9 +19,17 @@
 
 | 순서 | 파일 | 결과 | sha256 |
 |---|---|---|---|
-| 1 | `supabase/migrations/20261217090000_a43_agent_approvals.sql` | 성공 (`[]`) | `94877e7fcbbd01a559f8940f36dfda54c6455e34967237bdd99450aa423a5427` |
+| 1 | `supabase/migrations/20261217090000_a43_agent_approvals.sql` (1차) | 성공 (`[]`) | `94877e7fcbbd01a559f8940f36dfda54c6455e34967237bdd99450aa423a5427` (52,591B) |
+| 2 | 같은 파일 (Codex R1 반영본, 10:05 KST 재적용) | 성공 (`[]`) | `c58559d976762570763139d24644d4ca86fa0c13ccedc8a9de1b619f0a2aefcc` (56,001B) |
 
-파일 한 번에 전송(52,591B) 후 `notify pgrst, 'reload schema';` (성공).
+파일 한 번에 전송 후 `notify pgrst, 'reload schema';` (성공).
+
+**재적용(2차)이 안전한 이유**: 같은 파일을 두 번 적용해도 같은 모양이 되도록 썼다(`create table if not exists`,
+`create or replace function`, `drop constraint if exists` + `add constraint`, `drop trigger if exists` +
+`create trigger`). 1차 적용 직후 2차를 시도했을 때 트리거 재생성에서 `42710 already exists` 로 한 번
+실패했고(트랜잭션이라 아무것도 바뀌지 않았다 — 그 시점 `v1_agent_api` md5 는 1차 값 그대로), 마이그레이션에
+`drop trigger if exists` 를 넣은 뒤 재적용해 성공했다. 두 번 다 실패한 호출은 트랜잭션 롤백으로 끝나 반쪽
+적용 상태가 생기지 않았다.
 
 적용 전 상태(중복 적용 위험 없음 확인): `app_private.agent_approvals` **없음**(`to_regclass` = null),
 `public.v1_agent_api` 1개·인자 3·기본값 3·md5 `fa59e411c03e438fb9a70c58526f9f03`(= A39 적용 후 값),
@@ -32,8 +40,12 @@
 
 | 객체 | 상태 |
 |---|---|
-| `app_private.agent_approvals` | 존재 · **RLS enable** · anon/authenticated select **false** · 행 0 |
+| `app_private.agent_approvals` | 존재 · **RLS enable** · anon/authenticated select **false** · 행 0 · 제약 7개(그중 `agent_approvals_decision_shape` 는 `pending`=결정 없음 / 그 외=결정 시각 필수) |
 | `public.v1_agent_api(text, text, jsonb)` | 1개(오버로드 없음) · 인자 3 · 기본값 3 · md5 `f3d59617cec5048b16db8901c0efd90c` · `security definer` · `search_path=""` · anon **true** · authenticated **true** |
+| `app_private.agent_feed_for` | md5 `d82f25538fa4b82797289ca7253d3ab9` — `approvals`·`approvalsPending` 추가(2차 반영: 목록 상한·미결 수 분리·총괄 자기 결정 포함) |
+| `app_private.approval_queue_for` | md5 `224f298c5d6506650a6c63e3235f3dca` — 서브쿼리 `limit` + 유효 상태 필터(2차) |
+| `app_private.approval_status_for` | md5 `568f4616234f6bf5183c548c6a2b7e36` — 서브쿼리 `limit` + 미결 수 분리(2차) |
+| `app_private.request_approval_entry` | md5 `82d62cb91b8429ccb721dbd2f1ca2ec6` — 요청자 행 `for update` 직렬화(2차) |
 | 내부 함수 9개 | `can_decide_approval`·`args_unknown`·`agent_approval_summary_json`·`agent_approval_detail_json`·`request_approval_entry`·`approval_status_for`·`approval_queue_for`·`resolve_agent_approval_impl`·`agent_approval_action` — 전부 anon/authenticated execute **false** |
 | `app_private.agent_feed_for` | 재정의(응답 `data` 에 `approvals`·`approvalsPending` 추가), 선별 규칙·`tasks`·`count` 그대로 |
 | 손대지 않은 것 | `events` 트리거 `events_no_update_delete` = `O`(enabled) · 엔티티 **100** (검증 전후 동일) |
@@ -72,7 +84,7 @@
 ## 4. 실제 PostgREST 왕복 — `ops/2026-12-17-a43/http_verify.py`
 
 임시 에이전트 2대를 만들고 **`apikey`(publishable) + `x-api-key` 헤더만**으로 실제 HTTP 호출.
-원본: `ops/2026-12-17-a43/evidence/http_verify_result.txt`(2회 실행, 두 번 다 같은 결과).
+원본: `ops/2026-12-17-a43/evidence/http_verify_result.txt`(Codex R1 반영 전후 3회 실행, 세 번 다 같은 결과).
 
 | 호출 | 결과 |
 |---|---|
@@ -106,7 +118,20 @@
 그 트리거를 잠시 끄고 이 검증이 만든 행만** 지운 뒤 즉시 다시 켰다(`tgenabled='O'` 확인). 이후 실행은
 스크립트가 스스로 정리하며, 최종 잔여는 0행이다.
 
-## 5. 남은 일
+## 5. Codex 리뷰 R1 반영(P2 5건 → 같은 PR)
+
+| 지적 | 고친 곳 | 확인 |
+|---|---|---|
+| `approvals`·`approval_status` 가 `limit` 을 계산만 하고 전체 장부를 `jsonb_agg` | `approval_queue_for`·`approval_status_for` — 필터·정렬·`limit` 을 서브쿼리로 내리고 그 결과만 집계, `pendingCount` 는 상한 밖 전체 수 | INTEGRATION 신규 3건(상한 2·4·3 기대 일치) |
+| 기한 지난 pending 이 정리 SQL 전까지 `pending` 목록·미결 수에 남음 | 두 함수 + `agent_feed_for` 가 **유효 상태**(`pending` & `expires_at <= now()` → `expired`)로 필터·계수 | INTEGRATION 신규(만료 건이 `pending` 0·`expired` 1·미결 수 0) |
+| 중복·상한 판정이 check-then-insert 라 동시 요청에서 중복 행 | `request_approval_entry` 가 요청자 `entities` 행을 `for update` 로 잠금(요청자 단위 직렬화) | 운영 DB 함수 본문에 `for update` 확인 · 경합 자체는 PGlite 단일 연결로 테스트 못 함 |
+| 새 장부가 백업 허용목록에 없어 복원 시 유실 | `scripts/lib/backup-bundle.mjs` `BACKUP_TABLES` 에 `app_private.agent_approvals` 추가 · `backupRestore.test.ts` 왕복에 요청·결정·답변 포함 | INTEGRATION 통과(복원 뒤 `title`·`status`·`action_type`·`payload`·`decision_note` 동일) |
+| 총괄 feed 가 전체 미결만 실어 자기 질문의 답을 못 받음 | `agent_feed_for` 총괄 분기 — 전체 미결(10건 상한) + **자기 최근 결정 건(5건)**, `approvalsPending` 은 진짜 미결만 | INTEGRATION 신규(관리자가 답한 뒤 총괄 feed 에 `approved` + 답변) |
+
+2차 적용 후 운영 DB 에서 `verify_rollback.sql`·`http_verify.py` 를 다시 돌렸고 결과는 3장·4장과 같다
+(모든 성공 응답 `ok`, 거절 코드 동일, 정리 후 잔여 0).
+
+## 6. 남은 일
 
 - `scheduled-actions/👑-aurora-총괄-plan-폴링` 에 미결 승인 감지 추가 — 저장소 밖이라
   `work/aurora-seed/a38-approval-poll-patch.md` 에 코드·문구로 정리했다.
