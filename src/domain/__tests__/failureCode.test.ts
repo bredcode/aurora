@@ -8,12 +8,13 @@ import {
   failureLabel,
 } from '../failureCode'
 
-/** Kept in sync with `app_private.failure_code_allowed` (MASTER_SPEC.md §10.2). */
+/** Kept in sync with `app_private.failure_code_allowed` (MASTER_SPEC.md §10.2 + A44 BLOCKED_EXTERNAL_AUTH). */
 const SPEC_CODES = [
   'QUOTA_CONFIRMED',
   'NO_CONTACT',
   'LEASE_TIMEOUT',
   'AUTH_REQUIRED',
+  'BLOCKED_EXTERNAL_AUTH',
   'TRANSIENT_NETWORK',
   'CAPABILITY_MISMATCH',
   'INVALID_OUTPUT',
@@ -29,6 +30,7 @@ const SPEC_CODES = [
 const BLOCKED = [
   'QUOTA_CONFIRMED',
   'AUTH_REQUIRED',
+  'BLOCKED_EXTERNAL_AUTH',
   'APPROVAL_REQUIRED',
   'POLICY_BLOCK',
   'BLOCKED_COST',
@@ -37,7 +39,7 @@ const BLOCKED = [
 ]
 
 describe('failure codes', () => {
-  it('mirrors the 14 §10.2 codes, each with a label, hint and disposition', () => {
+  it('mirrors the 14 §10.2 codes plus A44 BLOCKED_EXTERNAL_AUTH, each with a label, hint and disposition', () => {
     expect(FAILURE_CODE_VALUES).toEqual(SPEC_CODES)
     for (const entry of FAILURE_CODES) {
       expect(entry.label.length).toBeGreaterThan(0)

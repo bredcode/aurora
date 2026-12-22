@@ -1859,21 +1859,292 @@ describe('P3 bindings', () => {
     expect(allowed.ok).toBe(true)
   })
 
-  it('marks an executor connection error without disabling the binding', async () => {
+  it('blocks an AUTH_REQUIRED task without locking the binding (A44)', async () => {
     const { bindingId } = await createBinding({ agentUid: AGENT_UID })
     const { taskId, token } = await claimedTaskWithToken('인증 필요 업무')
 
     const reported = await reportFailure('agent', taskId, token, 'AUTH_REQUIRED', '세션이 만료됨', { bindingId })
     expect(reported.ok).toBe(true)
+    expect(reported.data.disposition).toBe('blocked')
     expect(reported.data.toStatus).toBe('blocked')
 
     const row = await bindingRow(bindingId)
-    expect(row.availability).toBe('connection_error_confirmed')
+    expect(['quota_exhausted_confirmed', 'connection_error_confirmed', 'blocked']).not.toContain(row.availability)
     expect(row.lifecycle).toBe('active')
 
-    const refused = await claimTask(await createTask('인증 오류 후 업무'))
-    expect(refused.ok).toBe(false)
-    expect(refused.code).toBe('APP_UNAVAILABLE')
+    // 같은 실행자의 다음 claim 이 막히지 않고, 다른 실행자도 정상이다.
+    const mine = await claimTask(await createTask('인증 오류 후 내 업무'), 'agent')
+    expect(mine.ok).toBe(true)
+    const other = await claimTask(await createTask('인증 오류 후 다른 실행자 업무'), 'agent2')
+    expect(other.ok).toBe(true)
+  })
+
+  it('accepts BLOCKED_EXTERNAL_AUTH as a blocked failure without locking the binding (A44)', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const { taskId, token } = await claimedTaskWithToken('외부 인증 필요 업무')
+
+    const reported = await reportFailure(
+      'agent', taskId, token, 'BLOCKED_EXTERNAL_AUTH', '외부 서비스 로그인 세션이 없음', { bindingId },
+    )
+    expect(reported.ok).toBe(true)
+    expect(reported.data.failureCode).toBe('BLOCKED_EXTERNAL_AUTH')
+    expect(reported.data.disposition).toBe('blocked')
+    expect(reported.data.fromStatus).toBe('claimed')
+    expect(reported.data.toStatus).toBe('blocked')
+    expect(reported.data.task.status).toBe('blocked')
+    expect(reported.data.task.failureCode).toBe('BLOCKED_EXTERNAL_AUTH')
+
+    const row = await bindingRow(bindingId)
+    expect(['quota_exhausted_confirmed', 'connection_error_confirmed', 'blocked']).not.toContain(row.availability)
+    expect(row.lifecycle).toBe('active')
+
+    // bindingId 없이 보고해도 자동 선택·바인딩 잠금이 일어나지 않는다.
+    const second = await claimedTaskWithToken('외부 인증 필요 업무 2')
+    const reported2 = await reportFailure('agent', second.taskId, second.token, 'BLOCKED_EXTERNAL_AUTH', '다른 계정 로그아웃 상태')
+    expect(reported2.ok).toBe(true)
+    expect(reported2.data.binding).toBeNull()
+    expect(reported2.data.toStatus).toBe('blocked')
+    expect(['quota_exhausted_confirmed', 'connection_error_confirmed', 'blocked']).not.toContain(
+      (await bindingRow(bindingId)).availability,
+    )
+
+    // 같은 실행자의 다음 claim 이 막히지 않고, 다른 실행자도 정상이다.
+    const mine = await claimTask(await createTask('외부 인증 실패 후 내 업무'), 'agent')
+    expect(mine.ok).toBe(true)
+    const other = await claimTask(await createTask('외부 인증 실패 후 다른 실행자 업무'), 'agent2')
+    expect(other.ok).toBe(true)
+  })
+
+  it('keeps the 15-code vocabulary aligned across helpers and the tasks CHECK constraint (A44)', async () => {
+    const allowed = await query<{
+      code: string
+      allowed: boolean
+      disposition: string | null
+      availability: string | null
+    }>(
+      `select code, app_private.failure_code_allowed(code) as allowed,
+              app_private.failure_disposition(code) as disposition,
+              app_private.failure_availability(code) as availability
+         from unnest(array[
+           'QUOTA_CONFIRMED', 'NO_CONTACT', 'LEASE_TIMEOUT', 'AUTH_REQUIRED',
+           'BLOCKED_EXTERNAL_AUTH', 'TRANSIENT_NETWORK', 'CAPABILITY_MISMATCH',
+           'INVALID_OUTPUT', 'MISSING_INPUT', 'APPROVAL_REQUIRED', 'POLICY_BLOCK',
+           'BLOCKED_COST', 'EXTERNAL_EFFECT_UNKNOWN', 'EOS_CONFIRMED', 'DB_UNAVAILABLE'
+         ]) as code`,
+    )
+    expect(allowed).toHaveLength(15)
+    for (const row of allowed) expect(row.allowed).toBe(true)
+
+    const byCode = Object.fromEntries(allowed.map((row) => [row.code, row]))
+    expect(byCode.BLOCKED_EXTERNAL_AUTH).toMatchObject({
+      allowed: true,
+      disposition: 'blocked',
+      availability: null,
+    })
+    expect(byCode.AUTH_REQUIRED.disposition).toBe('blocked')
+    expect(byCode.AUTH_REQUIRED.availability).toBeNull()
+    expect(byCode.AUTH_REQUIRED.availability).not.toBe('connection_error_confirmed')
+
+    // 기존 차단·가용 매핑은 그대로다.
+    expect(byCode.QUOTA_CONFIRMED.availability).toBe('quota_exhausted_confirmed')
+    expect(byCode.EOS_CONFIRMED).toMatchObject({ disposition: 'blocked', availability: 'blocked' })
+    expect(byCode.POLICY_BLOCK).toMatchObject({ disposition: 'blocked', availability: 'blocked' })
+    expect(byCode.BLOCKED_COST).toMatchObject({ disposition: 'blocked', availability: 'blocked' })
+    expect(byCode.APPROVAL_REQUIRED.availability).toBe('waiting')
+
+    const unknown = await query<{ allowed: boolean; disposition: string | null; availability: string | null }>(
+      `select app_private.failure_code_allowed('NOT_A_CODE') as allowed,
+              app_private.failure_disposition('NOT_A_CODE') as disposition,
+              app_private.failure_availability('NOT_A_CODE') as availability`,
+    )
+    expect(unknown[0]).toEqual({ allowed: false, disposition: null, availability: null })
+
+    // CHECK 제약: 새 코드는 저장되고 모르는 코드는 23514 로 거부된다.
+    const { taskId } = await claimedTaskWithToken('제약 확인')
+    const updated = await query<{ failure_code: string }>(
+      `update app_private.tasks set failure_code = 'BLOCKED_EXTERNAL_AUTH' where id = '${taskId}' returning failure_code`,
+    )
+    expect(updated[0].failure_code).toBe('BLOCKED_EXTERNAL_AUTH')
+    await expect(
+      query(`update app_private.tasks set failure_code = 'NOT_A_CODE' where id = '${taskId}'`),
+    ).rejects.toMatchObject({ code: '23514' })
+
+    const def = await query<{ def: string }>(
+      `select pg_get_constraintdef(oid) as def from pg_constraint
+        where conname = 'tasks_failure_code_check'
+          and conrelid = 'app_private.tasks'::regclass`,
+    )
+    expect(def[0].def).toContain('BLOCKED_EXTERNAL_AUTH')
+    expect(def[0].def).toContain('AUTH_REQUIRED')
+  })
+
+  it('keeps QUOTA_CONFIRMED, EOS_CONFIRMED, POLICY_BLOCK and BLOCKED_COST blocking unchanged (A44)', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+
+    // QUOTA_CONFIRMED → quota_exhausted_confirmed + claim QUOTA_CONFIRMED
+    const quota = await claimedTaskWithToken('한도 소진 회귀')
+    const quotaReport = await reportFailure('agent', quota.taskId, quota.token, 'QUOTA_CONFIRMED', '한도 소진', { bindingId })
+    expect(quotaReport.ok).toBe(true)
+    expect(quotaReport.data.toStatus).toBe('blocked')
+    expect((await bindingRow(bindingId)).availability).toBe('quota_exhausted_confirmed')
+    const quotaClaim = await claimTask(await createTask('한도 소진 후 회귀'), 'agent')
+    expect(quotaClaim.ok).toBe(false)
+    expect(quotaClaim.code).toBe('QUOTA_CONFIRMED')
+
+    // POLICY_BLOCK · BLOCKED_COST → blocked (바인딩도 blocked)
+    for (const code of ['POLICY_BLOCK', 'BLOCKED_COST']) {
+      await query(`update app_private.entities set availability = 'unknown' where id = '${bindingId}'`)
+      const failure = await claimedTaskWithToken(`${code} 회귀`)
+      const report = await reportFailure('agent', failure.taskId, failure.token, code, `${code} 사유`, { bindingId })
+      expect(report.ok).toBe(true)
+      expect(report.data.disposition).toBe('blocked')
+      expect(report.data.toStatus).toBe('blocked')
+      expect((await bindingRow(bindingId)).availability).toBe('blocked')
+      const claim = await claimTask(await createTask(`${code} 후 회귀`), 'agent')
+      expect(claim.ok).toBe(false)
+      expect(claim.code).toBe('APP_UNAVAILABLE')
+    }
+
+    // EOS_CONFIRMED → lifecycle eos + availability blocked, 성공한 API 호출로도 되살아나지 않는다.
+    await query(`update app_private.entities set availability = 'unknown' where id = '${bindingId}'`)
+    const eos = await claimedTaskWithToken('EOS 회귀')
+    const eosReport = await reportFailure('agent', eos.taskId, eos.token, 'EOS_CONFIRMED', '공식 종료 공지', { bindingId })
+    expect(eosReport.ok).toBe(true)
+    expect(eosReport.data.toStatus).toBe('blocked')
+    expect(eosReport.data.binding).toMatchObject({ id: bindingId, lifecycle: 'eos', availability: 'blocked' })
+    const eosClaim = await claimTask(await createTask('EOS 후 회귀'), 'agent')
+    expect(eosClaim.ok).toBe(false)
+    expect(eosClaim.code).toBe('APP_UNAVAILABLE')
+
+    const agentEntity = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${AGENT_UID}'`,
+    )
+    const keyRows = await query<{ key: string }>(
+      `select app_private.issue_agent_key('${agentEntity[0].id}', 'a44-eos-check') as key`,
+    )
+    const who = await as('anon', '', () =>
+      rpc<Envelope>('public.v1_agent_api', `'${keyRows[0].key}', 'whoami', '{}'::jsonb`),
+    )
+    expect(who.ok).toBe(true)
+    expect((await bindingRow(bindingId)).lifecycle).toBe('eos')
+    expect((await bindingRow(bindingId)).availability).toBe('blocked')
+  })
+
+  it('recovers a connection_error_confirmed binding on the next successful agent API call (A44)', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    await query(
+      `update app_private.entities
+          set availability = 'connection_error_confirmed', availability_observed_at = now() - interval '20 hours'
+        where id = '${bindingId}'`,
+    )
+
+    const nextTask = await createTask('자동 복구 후 업무')
+    const blocked = await claimTask(nextTask, 'agent')
+    expect(blocked.ok).toBe(false)
+    expect(blocked.code).toBe('APP_UNAVAILABLE')
+    expect((blocked.data as { reason?: string }).reason).toBe('NO_USABLE_BINDING')
+
+    const agentEntity = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${AGENT_UID}'`,
+    )
+    const keyRows = await query<{ key: string }>(
+      `select app_private.issue_agent_key('${agentEntity[0].id}', 'a44-recover') as key`,
+    )
+    const key = keyRows[0].key
+    const api = (apiKey: string, action: string, args: Record<string, unknown> = {}) =>
+      as('anon', '', () =>
+        rpc<Envelope>('public.v1_agent_api', `'${apiKey}', '${action}', '${JSON.stringify(args)}'::jsonb`),
+      )
+    const availabilityEvents = () =>
+      query<{ payload: Record<string, unknown> }>(
+        `select payload from app_private.events
+          where target_id = '${bindingId}' and event_type = 'binding.availability_observed'
+          order by created_at, id`,
+      )
+
+    // 실패한 호출(틀린 키·모르는 action)은 복구하지 않는다.
+    const wrongKey = await api(`${key}x`, 'whoami')
+    expect(wrongKey.ok).toBe(false)
+    expect(wrongKey.code).toBe('UNAUTHENTICATED')
+    const badAction = await api(key, 'not_an_action')
+    expect(badAction.ok).toBe(false)
+    expect(badAction.code).toBe('VALIDATION_ERROR')
+    expect((await bindingRow(bindingId)).availability).toBe('connection_error_confirmed')
+    expect(await availabilityEvents()).toHaveLength(0)
+
+    // 성공한 호출이 새로운 접촉 관측이 되어 복구한다.
+    const who = await api(key, 'whoami')
+    expect(who.ok).toBe(true)
+    const row = await bindingRow(bindingId)
+    expect(row.availability).toBe('available_observed')
+    expect(row.lifecycle).toBe('active')
+    expect(row.availability_observed_at).toBeTruthy()
+
+    const events = await availabilityEvents()
+    expect(events).toHaveLength(1)
+    expect(events[0].payload).toMatchObject({
+      availability: 'available_observed',
+      lifecycle: 'active',
+      source: 'v1_agent_api_success',
+      action: 'whoami',
+      recoveredFrom: 'connection_error_confirmed',
+      recoveries24h: 1,
+    })
+    expect(events[0].payload.previousObservedAt).toBeTruthy()
+
+    // 복구 후 claim 이 성공한다.
+    expect((await claimTask(nextTask, 'agent')).ok).toBe(true)
+
+    // 같은 일이 반복되면 이벤트가 또 남고 recoveries24h 가 늘어난다(반복 오류를 숨기지 않는다).
+    await query(`update app_private.entities set availability = 'connection_error_confirmed' where id = '${bindingId}'`)
+    const feed = await api(key, 'feed', { status: 'open', limit: 5 })
+    expect(feed.ok).toBe(true)
+    const eventsAgain = await availabilityEvents()
+    expect(eventsAgain).toHaveLength(2)
+    expect(eventsAgain[1].payload).toMatchObject({
+      action: 'feed',
+      recoveredFrom: 'connection_error_confirmed',
+      recoveries24h: 2,
+    })
+  })
+
+  it('does not recover quota, blocked, EOS or user-disabled bindings (A44)', async () => {
+    const quota = await createBinding({ agentUid: AGENT_UID, availability: 'quota_exhausted_confirmed' })
+    const blocked = await createBinding({
+      agentUid: AGENT_UID, appName: '앱 B', accountName: '계정 B', name: '차단 바인딩', availability: 'blocked',
+    })
+    const eos = await createBinding({
+      agentUid: AGENT_UID, appName: '앱 C', accountName: '계정 C', name: 'EOS 바인딩',
+      lifecycle: 'eos', availability: 'connection_error_confirmed',
+    })
+    const disabled = await createBinding({
+      agentUid: AGENT_UID, appName: '앱 D', accountName: '계정 D', name: '비활성 바인딩',
+      lifecycle: 'disabled', availability: 'connection_error_confirmed',
+    })
+    await query(`update app_private.entities set user_disabled = true where id = '${disabled.bindingId}'`)
+
+    const agentEntity = await query<{ id: string }>(
+      `select id from app_private.entities where auth_user_id = '${AGENT_UID}'`,
+    )
+    const keyRows = await query<{ key: string }>(
+      `select app_private.issue_agent_key('${agentEntity[0].id}', 'a44-skip') as key`,
+    )
+    const who = await as('anon', '', () =>
+      rpc<Envelope>('public.v1_agent_api', `'${keyRows[0].key}', 'whoami', '{}'::jsonb`),
+    )
+    expect(who.ok).toBe(true)
+
+    expect((await bindingRow(quota.bindingId)).availability).toBe('quota_exhausted_confirmed')
+    expect((await bindingRow(blocked.bindingId)).availability).toBe('blocked')
+    expect((await bindingRow(eos.bindingId)).availability).toBe('connection_error_confirmed')
+    expect((await bindingRow(disabled.bindingId)).availability).toBe('connection_error_confirmed')
+
+    const events = await query<{ target_id: string }>(
+      `select target_id from app_private.events
+        where event_type = 'binding.availability_observed'
+          and target_id in ('${quota.bindingId}', '${blocked.bindingId}', '${eos.bindingId}', '${disabled.bindingId}')`,
+    )
+    expect(events).toHaveLength(0)
   })
 
   it('stops a binding on an EOS report and never revives it', async () => {
