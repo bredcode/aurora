@@ -62,8 +62,10 @@
 | A46 개발용 의존성 보안 권고 | 이 PR | `vitest` 5.1.2·`jsdom` 31.3.0·`@testing-library/jest-dom` 8.0.0 으로 올려 `npm audit` 5건을 0건으로 만든다. 배포되는 의존성과 제품 동작은 그대로다(D-107) | UNIT 1건 신규(`adminShell.test.tsx`) — DB·배포 변경 없음 |
 | A47 함수 search_path 정리 | #86 | `search_path = public` 이던 함수 145개(정의자 권한 94·보조 51)의 설정을 빈 값으로 바꾼다. 본문·권한·데이터는 그대로다. 새 함수가 규칙을 어기면 테스트가 이름을 대고 실패한다(D-108) | INTEGRATION 7건 신규(`a47SearchPath.test.ts`) — 2026-12-23 운영 DB 적용(`ops/2026-12-23-a47/DEPLOY.md`) |
 | A48 거절한 업무만 멈추기 | 이 PR | AI가 업무 하나를 `POLICY_BLOCK` 으로 돌려줘도 그 AI의 연결이 잠기지 않고 다음 업무를 받는다. 거절한 업무는 그대로 멈춘다(D-109) | INTEGRATION 2건 신규·2건 갱신(`migrations.test.ts` 349건) — 호스팅 DB 미적용 |
-현재 합계: **INTEGRATION 432건 · UNIT/MOCK 350건 · 합계 782건 · REAL-APP 0건.** (A48 실측, 46파일)
+| A49 응모 리스트(/entries) | 이 PR | 외부 `public.entries` 를 읽기 전용으로 보는 `/entries` 화면 — 320px 카드 목록(원문 링크 ≥44px), 상태(`당첨`→`result='당첨'`)·계정(`미지정`=NULL/빈 값)·채널 4그룹 필터 칩, 서버 `count=exact` 요약, 디바운스 `ilike` 검색, 마감 임박순·최근 등록순 정렬, 30건 서버 페이지, 넓은 화면 2~3열 그리드. `TOOL_ITEMS` 에 추가하고 15개 `NAV_ITEMS` 는 그대로(D-110) | UNIT/MOCK 49건 신규(전체 49파일 831건) · 실제 entries 조회·실기기 미검증 · 배포 안 함 |
+현재 합계: **INTEGRATION 432건 · UNIT/MOCK 399건 · 합계 831건 · REAL-APP 0건.** (A49 실측, 49파일)
 
+A49(D-110) 측정: `npx vitest run --no-file-parallelism` **49파일 831건 통과**(이전 782건 + 신규 49건 — `entriesModel` 27·`entriesEnv` 11·`entriesPage` 11). lint 0오류(기존 경고 3)·typecheck·build·scan:dist(38파일 비밀값 0) 통과. CI(lint·typecheck·test·build·Chromium 스모크 22화면·`/entries` 경로·Cloudflare Pages) 통과 — 스모크 화면 수 고정을 `d0cda93` 에서 22로 갱신. REAL-APP 0건(실제 entries 조회·실기기 미확인).
 A48(D-109) 측정: `npx vitest run --no-file-parallelism` **46파일 782건 통과**(여섯 부분으로 나눠 실행, 기본 제한 시간, 이전 780건 + 신규 2건). lint 0오류(기존 경고 3)·typecheck·build·scan:dist·`npm run test:e2e`(로컬 Edge) 통과. REAL-APP 아님.
 A47(D-108) 측정: `npx vitest run --no-file-parallelism` **46파일 780건 통과**(여섯 부분으로 나눠 실행, 기본 제한 시간, 이전 773건 + 신규 7건, 기존 테스트 수정 없음). lint 0오류(기존 경고 3)·typecheck·build·scan:dist·`npm run test:e2e`(로컬 Edge) 통과. REAL-APP 아님.
 A46(D-107) 측정: `npx vitest run --no-file-parallelism` **45파일 765건 통과**(네 부분으로 나눠 실행, 기본 제한 시간, PR #80 병합 뒤 main 764건 + 신규 1건). `npm audit` 0건. lint 0오류(기존 경고 3)·typecheck·build·scan:dist·`npm run test:e2e`(로컬 Edge) 통과. REAL-APP 아님.
