@@ -492,6 +492,8 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
 
 ## 2-9. A45 적용·원복과 Cron 두 개 (승인 후 1회, A44 다음 · D-106)
 
+> 운영 DB에는 2026-12-23에 적용했고(`ops/2026-12-23-a44-a45/DEPLOY.md`), 만료 임대 회수 Cron도 등록했습니다(`ops/2026-12-23-pg-cron/DEPLOY.md`). 읽기 예약 Cron은 아직 등록하지 않았습니다.
+
 파일: `supabase/migrations/20261223100000_a45_flow_fixes_and_home_overview.sql`
 
 기존 함수 16개의 본문을 바꾸고, 새 함수 9개·트리거 4개·`notifications.resolved_at` 열을 더합니다. 표를
@@ -582,6 +584,8 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
 - `schema "cron" does not exist` 오류가 나면 Dashboard → Database → Extensions에서 `pg_cron`을 먼저 켭니다.
 
 ## 2-10. A47 함수 search_path 비우기 (승인 후 1회, A45 다음 · D-108)
+
+> 운영 DB에는 2026-12-23에 적용했습니다(`ops/2026-12-23-a47/DEPLOY.md`). 아래는 새 환경과 원복용입니다.
 
 파일: `supabase/migrations/20261223150000_a47_empty_search_path.sql`
 

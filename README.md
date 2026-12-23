@@ -46,13 +46,13 @@ P0~P8의 코드와 화면을 갖췄고, 지금은 실제로 쓰면서 고치는 
 - P7 무료·복구·배포: 자원 단계(50·60·70·80·90%)·보호 모드(`v1_get_resource_budget`·`v1_set_protect_mode`, 90% 자동/수동, 신규 업무·자율 PLAN 생성 게이트), 암호화 백업 CLI(`npm run backup:export`·`backup:verify`, AES-256-GCM+scrypt, manifest SHA-256, 격리 PGlite 복원·FK 검증), 백업 기록·검증·보존 정리(`/ops`), 배포·원복 게이트(`/development`)
 - P8 이관·전환: `/migration`에서 배치별 단계·일치/불일치·차단 사유를 보고, 단위별 전환 승인(사유+레거시 중지 확인 필수)·원복·출처 확인. 기존 `event-entries` 표는 읽기만 하고, 수집된 업무는 `blocked`로 대기열 밖에 둡니다. `npm run legacy:export`(매핑 payload)와 `npm run legacy:compare`(필드별 비교, 불일치 시 exit 1)는 네트워크·DB 자격증명 없이 동작합니다
 - `supabase/migrations/`의 모든 파일을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트와 암호화 백업 왕복 (최신 건수는 `docs/TRACEABILITY.md`)
+- 운영 DB에 A44·A45·A47까지 적용(2026-12-23, 기록 `ops/2026-12-23-a44-a45/DEPLOY.md`·`ops/2026-12-23-a47/DEPLOY.md`). 새 환경은 `supabase/README.md`의 순서로 처음부터 적용합니다
 - 환경변수 미설정·미로그인·마이그레이션 미적용 시 흰 화면 대신 사유 표시 + 버튼 비활성
 - CI가 저장소 포함되어 PR·main push에서 lint → typecheck → test → build → 비밀 스캔 실행(`main` run `48747884471` 성공)
 - 로컬에서 lint → typecheck → test → build → 비밀 스캔 → 실제 Chromium 화면 점검 (Node 24.24.0)
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **A47 마이그레이션 운영 미적용** — `20261223150000_a47_empty_search_path.sql`. 함수 설정만 바꾸는 예방 정리입니다. 승인 후 적용합니다(RUNBOOK 2-10). A44·A45 는 2026-12-23 운영 DB 에 적용했습니다(`ops/2026-12-23-a44-a45/DEPLOY.md`). 새 환경은 `supabase/README.md`의 순서로 처음부터 적용합니다
 - **기존 `event-entries` 실제 전환 0건** — P8은 원장·수집·비교·단위 전환/원복 경로를 INTEGRATION·UNIT·CLI로 검증했지만, 실제 레거시 표 읽기(소유자 내보내기)와 레거시 예약 중지는 사용자 손이 필요하고 아직 하지 않았습니다. 레거시 운영은 그대로입니다(D-006)
 - 앱별 실측 미착수 — 등록은 `/apps` 폼 또는 `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL), 판정은 전부 `not_tested`
 - 읽기 예약 Cron 미등록 — `/ops?view=schedule` 의 예약을 쓸 때 등록합니다(RUNBOOK 2-9). 만료 임대 회수 Cron 은 2026-12-23 등록했습니다(`ops/2026-12-23-pg-cron/DEPLOY.md`)
