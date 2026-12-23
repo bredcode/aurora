@@ -2,7 +2,7 @@
 
 - 프로젝트: `aurora` / ref `qhfkxytjtckkhchelwjl`
 - 작업 체크아웃: `work/aurora-a48` (기준 `main` `5605c29`, PR #89 머지 커밋)
-- PR: (이 문서를 올린 PR)
+- PR: https://github.com/bredcode/aurora/pull/90
 - 적용 방식: Management API `POST /v1/projects/qhfkxytjtckkhchelwjl/database/query`, `PATCH /v1/projects/qhfkxytjtckkhchelwjl/config/auth`, 자격 `SUPABASE_ACCESS_TOKEN`
 - 적용 시각: 2026-12-23 23:55 ~ 2026-12-24 00:01 KST
 - 이 프로젝트에는 `supabase_migrations.schema_migrations` 스키마가 없다 — 파일·증거 보관 방식.
