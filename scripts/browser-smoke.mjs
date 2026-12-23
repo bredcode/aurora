@@ -43,6 +43,7 @@ const ROUTES = [
   { path: '/login', heading: '#login-title' },
   { path: '/agent', heading: '#agent-title' },
   { path: '/meeting-room', heading: '#page-title' },
+  { path: '/entries', heading: '#page-title' },
   { path: '/nonexistent-smoke-route', heading: '#nf-title' },
 ]
 
@@ -283,6 +284,9 @@ const CONTRACTS = {
     assert.ok(await evaluate('!!document.querySelector("#main-content [role=alert]")'), 'meeting room must explain the access gate')
     assert.equal(await evaluate('document.querySelectorAll(".room-seat").length'), 0)
   },
+  '/entries': async () => {
+    assert.equal(await evaluate('document.querySelector("#page-title").textContent'), '응모 리스트')
+  },
   '/nonexistent-smoke-route': checkNotFoundContract,
 }
 
@@ -396,7 +400,7 @@ async function checkThemes(){
   await applyPrefs(null)
   console.log('PASS light/dark palette from system preference and explicit choice on '+ROUTES.map(r=>r.path).join(', '))
 }
-// D-063's headline phone feature: five tabs, a fullscreen menu with all 21
+// D-063's headline phone feature: five tabs, a fullscreen menu with all 22
 // screens, Escape closing it and focus returning to the tab that opened it.
 async function checkPhoneMenu(){
   step = 'phone menu'
@@ -425,8 +429,9 @@ async function checkPhoneMenu(){
   // Not the search box: focusing it would open the phone keyboard over the menu (A45).
   assert.equal(menu.closeFocused,true,'the close button must take focus when the menu opens')
   assert.ok(menu.editTop !== null && menu.editTop >= menu.lastRowBottom,'the favourites button must sit below the last menu row, not on it')
-  assert.equal(menu.items,21,'phone menu must list the 15 admin menus + 6 tools')
+  assert.equal(menu.items,22,'phone menu must list the 15 admin menus + 7 tools')
   assert.ok(await evaluate('Boolean(document.querySelector(\'#mobile-menu a[href="/meeting-room"]\'))'), 'meeting room missing from mobile menu')
+  assert.ok(await evaluate('Boolean(document.querySelector(\'#mobile-menu a[href="/entries"]\'))'), 'entries list missing from mobile menu')
   assert.equal(menu.scrollLocked,'hidden','menu must lock the page behind it')
   const overflow = await overflowReport()
   assert.ok(overflow.scroll <= 1,'open phone menu scrolls sideways by '+overflow.scroll+'px')
@@ -440,7 +445,7 @@ async function checkPhoneMenu(){
   assert.equal(restored.focus,'메뉴 열기','focus must return to the tab that opened the menu')
   assert.equal(restored.expanded,'false','menu tab must report it is closed')
   assert.notEqual(restored.scroll,'hidden','page scroll must be restored')
-  console.log('PASS phone menu 21 screens, close button focus, Escape close, focus return')
+  console.log('PASS phone menu 22 screens, close button focus, Escape close, focus return')
 }
 
 // ---------- compact row / detail sheet density (UI-Renewal, D-066) ----------
