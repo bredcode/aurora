@@ -1015,6 +1015,21 @@
 - **번호**: 열린 PR #78 이 D-104, A44 가 D-105 를 쓰므로 **D-106** 이다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
+## D-107 개발용 의존성의 보안 권고를 없애기 위해 Vitest 5 와 jsdom 31 로 올린다 (A46)
+
+- **결정**: `vitest` 3.2.7 → **5.1.2**, `jsdom` 25.0.1 → **31.3.0**, `@testing-library/jest-dom` 6.9.1 → **8.0.0** 으로 올린다. D-011 의 “Vitest 3” 은 이 항목으로 바뀐다. 도구 구성(Vitest + jsdom + Testing Library)은 그대로다.
+- **이유**: D-106 이 남겨 둔 개발용 권고 5건(심각 2, 높음 2, 보통 1)의 수정판이 주 버전 변경에만 있다. `tinypool` GHSA-5gmw-xhrv-c9v3·GHSA-85c8-ppgw-ccpr, `@vitest/mocker` GHSA-82fw-gwwq-j7x9·GHSA-qxg6-89mg-rqv8, `parse5` GHSA-wp8c-jm64-5g84 이고, `vitest` 와 `jsdom` 은 이들을 쓰기 때문에 함께 잡혔다(`vitest` 는 GHSA-82fw-gwwq-j7x9 에도 직접 해당). Vitest 는 4 부터 `tinypool` 을 쓰지 않는다.
+- **`jest-dom` 을 함께 올린 이유**: 권고 때문이 아니다. Vitest 5 가 확인 함수의 타입 모양을 바꿨고, `jest-dom` 은 8.0.0 부터 Vitest 5 를 지원한다.
+- **호환**: Vitest 5.1.2 는 Node 24.0 이상·Vite 6.4 이상, jsdom 31.3.0 은 Node 24.15 이상이 필요하다. 이 저장소는 Node 24.24.0(`.nvmrc`·CI)과 Vite 6.4.6(잠금 파일)이다. `package.json` 의 `engines`(`>=24.0.0`)와 `vite` 범위(`^6.0.7`)는 바꾸지 않았다. **Node 24.15 보다 낮은 버전에서는 테스트 실행이 지원되지 않는다.**
+- **영향**: 배포되는 의존성은 버전이 하나도 바뀌지 않았다(잠금 파일 비교). 제품 코드는 `src/lib/useMediaQuery.ts` 의 주석만 고쳤다. `vite.config.ts` 와 `src/test/setup.ts` 는 고칠 것이 없었다.
+- **고친 테스트**: jsdom 이 이제 `matchMedia` 를 제공한다. `adminShell.test.tsx`·`logout.test.tsx` 는 “jsdom 에는 없다”고 보고 테스트 뒤에 지웠는데, 그러면 뒤 테스트가 처음과 다른 환경에서 돈다. 다른 화면 테스트처럼 `vi.stubGlobal` 로 바꾸고 원래 값을 되돌린다. 또 `matchMedia` 가 없는 브라우저에서 PC 화면으로 여는 경로를 지나가는 테스트가 없어지므로 `adminShell.test.tsx` 에 1건을 더했다. 기대값을 바꾸거나 건너뛴 테스트는 없다.
+- **Vitest 5 에서 달라진 점(새 테스트를 쓸 때)**: 모의 함수의 호출 기록이 테스트마다 자동으로 지워진다(`clearMocks` 기본값 `true`). `await` 를 빠뜨린 `resolves`·`rejects` 확인은 실패한다. `vi.mock`·`vi.hoisted` 는 파일 맨 바깥에서만 쓸 수 있다. `-t` 로 고를 때 이름 사이 구분은 공백이 아니라 ` > ` 다.
+- **테스트로 확인한 것**: `npm audit` **0건**(5건 → 0건). 전체 **765건 통과**(45파일, INTEGRATION 423 · UNIT/MOCK 342, 실패·건너뜀 0) — 올리기 전 main 은 764건. 더한 테스트는 대체 동작을 일부러 망가뜨리면 실패한다. lint 0오류(기존 경고 3)·typecheck·build·`scan:dist`·`test:e2e`(로컬 Edge) 통과.
+- **확인하지 않은 것**: 실제 앱·운영 DB 와는 관계가 없어 REAL-APP 확인은 하지 않았다. Windows 에서 `test:e2e` 는 모든 항목을 통과한 뒤 임시 브라우저 폴더를 지우다 `EBUSY` 로 종료 코드 1 이 날 때가 있다(네 번 중 두 번). 점검 스크립트는 이번에 올린 패키지를 쓰지 않으며, 이 PR 에서는 고치지 않았다.
+- **원복**: 이 PR 을 되돌리고 `npm ci` 를 실행한다. DB·배포 변경은 없다.
+- **번호**: A45 가 D-106, 열린 PR #78 이 D-104 를 쓰므로 **D-107** 이다.
+- **상태**: INTEGRATION_PASS
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |
