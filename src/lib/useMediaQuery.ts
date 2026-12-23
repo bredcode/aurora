@@ -7,8 +7,8 @@ import { useEffect, useState } from 'react'
  *
  * A viewport has no server-rendered size here: this is a static SPA, so the
  * first paint already knows the window. When `matchMedia` is absent (older
- * browsers, jsdom in unit tests) the hook reports `fallback` and never throws —
- * the desktop shell is the safe default because it needs no overlay to be usable.
+ * browsers) the hook reports `fallback` and never throws — the desktop shell is
+ * the safe default because it needs no overlay to be usable.
  */
 export function useMediaQuery(query: string, fallback = false): boolean {
   const [matches, setMatches] = useState(() => readMatch(query, fallback))
