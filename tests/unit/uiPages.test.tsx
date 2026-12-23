@@ -7,9 +7,9 @@
  * one status, and an approval says when it does not know the cost and offers a
  * refresh after a conflict.
  */
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@supabase/supabase-js'
 
@@ -729,5 +729,120 @@ describe('UI-Pages /ops verification board', () => {
     // The timestamp is not login evidence: an admin availability call stamps it too.
     expect(screen.queryByText('로그인 확인')).not.toBeInTheDocument()
     expect(screen.getByText(/“로그인 확인”과 “업무 수행 확인”은 이 표에서 만들지 않습니다/)).toBeInTheDocument()
+  })
+})
+
+describe('/ops — tasks whose AI stopped answering', () => {
+  const at = '2026-12-11T10:00:00Z'
+  const LATE = [
+    { type: 'stale_lease', severity: 'important', title: '혜택 조사', detail: '임대 12-11 10:00 만료', taskId: 'late-1', at },
+    { type: 'stale_lease', severity: 'important', title: '공지 정리', detail: '임대 12-11 10:00 만료', taskId: 'late-2', at },
+  ]
+  const board = (incidents: typeof LATE) => ({
+    ...OPS,
+    tasks: { ...OPS.tasks, queue: { ...OPS.tasks.queue, staleLeases: incidents.length } },
+    incidents,
+  })
+  const taken = (count: number) => envelope({ reclaimed: count, taskIds: [], batchLimit: 50 })
+  const reclaims = (client: ReturnType<typeof setup>) => client.rpc.mock.calls.filter(([fn]) => fn === 'v1_reclaim_expired_leases')
+
+  /** The server state: a reclaim empties the board, as the real function does. */
+  const world = (answers: (() => unknown)[]) => {
+    let late = LATE
+    return setup({
+      v1_get_ops_summary: () => envelope(board(late)),
+      v1_list_bindings: () => envelope({ bindings: [], count: 0 }),
+      v1_reclaim_expired_leases: () => {
+        const answer = answers.shift()!() as { ok: boolean }
+        if (answer.ok) late = []
+        return answer
+      },
+    })
+  }
+
+  it('offers nothing to reclaim while every AI is answering', async () => {
+    setup({ v1_get_ops_summary: () => envelope(OPS), v1_list_bindings: () => envelope({ bindings: [], count: 0 }) })
+    renderPage(<OpsPage />)
+
+    expect(await screen.findByText('지금 문제가 없습니다')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /회수하기/ })).not.toBeInTheDocument()
+  })
+
+  it('reclaims them from the board and shows the new state', async () => {
+    const client = world([() => taken(2)])
+    const user = userEvent.setup()
+    renderPage(<OpsPage />)
+
+    await user.click(await screen.findByRole('button', { name: '응답 없는 업무 2건 회수하기' }))
+
+    expect(await screen.findByText(/응답 없는 업무 2건을 회수했습니다/)).toBeInTheDocument()
+    expect(await screen.findByText('지금 문제가 없습니다')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /회수하기/ })).not.toBeInTheDocument()
+    expect(reclaims(client)).toEqual([['v1_reclaim_expired_leases', { p_limit: 50, p_request_id: expect.any(String) }]])
+  })
+
+  it('keeps the detail open with the reason when it fails, and closes it once it worked', async () => {
+    const client = world([() => envelope(null, { ok: false, code: 'RETRY_LATER', message: '잠시 뒤 다시 시도하세요.' }), () => taken(2)])
+    const user = userEvent.setup()
+    renderPage(<OpsPage />)
+
+    await user.click(await screen.findByRole('button', { name: /혜택 조사/ }))
+    const sheet = within(await screen.findByRole('dialog'))
+    // The server's text carries a UTC clock time next to the local one.
+    expect(sheet.getByText('정해진 시간 안에 응답하지 않음')).toBeInTheDocument()
+    expect(screen.queryByText(/임대 12-11 10:00/)).not.toBeInTheDocument()
+    await user.click(sheet.getByRole('button', { name: '응답 없는 업무 2건 회수하기' }))
+    expect(await sheet.findByText('잠시 뒤 다시 시도하세요.')).toBeInTheDocument()
+
+    await user.click(sheet.getByRole('button', { name: '응답 없는 업무 2건 회수하기' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await screen.findByText(/응답 없는 업무 2건을 회수했습니다/)).toBeInTheDocument()
+    expect(await screen.findByText('지금 문제가 없습니다')).toBeInTheDocument()
+
+    // A second press is a new look, not a replay of the refused one.
+    const [first, second] = reclaims(client).map(([, args]) => args.p_request_id)
+    expect(second).not.toBe(first)
+  })
+
+  it('does not leave the page when the sheet was closed by the back gesture meanwhile', async () => {
+    let answer: (value: unknown) => void = () => undefined
+    const client = world([() => taken(2)])
+    const answered = client.rpc.getMockImplementation()!
+    client.rpc.mockImplementation(async (fn, args) => {
+      if (fn === 'v1_reclaim_expired_leases') await new Promise((resolve) => (answer = resolve))
+      return answered(fn, args)
+    })
+    const Back = () => {
+      const navigate = useNavigate()
+      return <button onClick={() => navigate(-1)}>기기 뒤로</button>
+    }
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={['/before', '/ops']} initialIndex={1}>
+        <Routes>
+          <Route path="/before" element={<p>이전 화면</p>} />
+          <Route path="/ops" element={<><Back /><OpsPage /></>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /혜택 조사/ }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '응답 없는 업무 2건 회수하기' }))
+    fireEvent.click(screen.getByText('기기 뒤로'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    answer(null)
+
+    expect(await screen.findByText(/응답 없는 업무 2건을 회수했습니다/)).toBeInTheDocument()
+    expect(screen.queryByText('이전 화면')).not.toBeInTheDocument()
+  })
+
+  it('says so when they were already reclaimed in the meantime', async () => {
+    world([() => taken(0)])
+    const user = userEvent.setup()
+    renderPage(<OpsPage />)
+
+    await user.click(await screen.findByRole('button', { name: '응답 없는 업무 2건 회수하기' }))
+    expect(await screen.findByText(/회수할 업무가 없습니다/)).toBeInTheDocument()
+    expect(screen.queryByText(/회수했습니다/)).not.toBeInTheDocument()
   })
 })

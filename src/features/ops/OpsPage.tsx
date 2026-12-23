@@ -1,5 +1,7 @@
+import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { auroraApi, type BindingSummary, type OpsIncident, type OpsSummaryData } from '../../lib/auroraApi'
+import { auroraApi, type ApiEnvelope, type BindingSummary, type OpsIncident, type OpsSummaryData } from '../../lib/auroraApi'
+import { newRequestId } from '../../lib/requestId'
 import { useEnvelope, useOperator, type OperatorState } from '../../lib/useOperator'
 import { availabilityLabel, formatTime, lifecycleLabel } from '../agent/agentLabels'
 import { failureLabel, formatAge, formatAgo, formatRate, severityBadge, severityLabel } from '../admin/labels'
@@ -80,6 +82,11 @@ function incidentKey(incident: OpsIncident): string {
   return `${incident.type}-${incident.taskId ?? incident.bindingId ?? incident.at}`
 }
 
+/** The server words a missed deadline with a UTC clock time; the row already shows when, in local time. */
+function incidentNote(incident: OpsIncident): string | null {
+  return incident.type === 'stale_lease' ? '정해진 시간 안에 응답하지 않음' : failureLabel(incident.detail)
+}
+
 function StatusView({ operator }: { operator: OperatorState }) {
   const detail = useDetailSelection()
   const summary = useEnvelope(operator.client, 'ops', () => auroraApi.getOpsSummary(operator.client!), {
@@ -95,6 +102,59 @@ function StatusView({ operator }: { operator: OperatorState }) {
   const rows = bindings.data?.bindings ?? []
   const incident = data?.incidents.find((item) => incidentKey(item) === detail.selectedId) ?? null
   const binding = rows.find((item) => item.id === detail.selectedId) ?? null
+
+  const [reclaiming, setReclaiming] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [failure, setFailure] = useState<ApiEnvelope<unknown> | null>(null)
+  const stale = data?.tasks.queue.staleLeases ?? 0
+  const shown = useRef(detail)
+  shown.current = detail
+
+  async function reclaim() {
+    if (!operator.client) return
+    const openedFrom = detail.selectedId
+    setReclaiming(true)
+    setNotice(null)
+    setFailure(null)
+    // The server picks the tasks, so every press is a new look: reusing an id would
+    // only repeat the answer of the last one.
+    const result = await auroraApi.reclaimExpiredLeases(operator.client, { requestId: newRequestId() })
+    setReclaiming(false)
+    if (!result.ok || !result.data) {
+      setFailure(result)
+      return
+    }
+    setNotice(
+      result.data.reclaimed > 0
+        ? `응답 없는 업무 ${result.data.reclaimed}건을 회수했습니다. 다시 열리지 않은 업무는 ‘멈춘 업무’로 남습니다.`
+        : '회수할 업무가 없습니다. 그 사이 AI가 응답했거나 이미 회수됐습니다.',
+    )
+    // The sheet may have been closed by the back gesture while the answer was on its way.
+    if (openedFrom && shown.current.selectedId === openedFrom) shown.current.close()
+    summary.reload()
+  }
+
+  const reclaimAction = (place: 'board' | 'sheet') =>
+    stale > 0 ? (
+      <>
+        <p className="help" id={`ops-reclaim-${place}`}>
+          맡은 AI가 제때 응답하지 않은 업무를 한꺼번에(최대 50건) 회수해 다른 AI가 이어받게 합니다. 응답이 거듭
+          끊겼거나 외부에 이미 실행됐을 수 있는 업무는 다시 열지 않고 ‘멈춘 업무’로 남깁니다.
+        </p>
+        <ApiFailure error={failure} />
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn btn--primary btn--action"
+            onClick={() => void reclaim()}
+            disabled={reclaiming || summary.loading}
+            aria-describedby={`ops-reclaim-${place}`}
+          >
+            {reclaiming ? '회수하는 중…' : `응답 없는 업무 ${stale}건 회수하기`}
+          </button>
+        </div>
+      </>
+    ) : null
 
   return (
     <>
@@ -112,6 +172,12 @@ function StatusView({ operator }: { operator: OperatorState }) {
                 {summary.loading ? '확인 중…' : '새로고침'}
               </button>
             </div>
+            {notice ? (
+              <div className="notice notice--ok" role="status">
+                {notice}
+              </div>
+            ) : null}
+            {reclaimAction('board')}
             {data.incidents.length === 0 ? (
               <p className="card-text">실패하거나 멈춘 업무, 응답 없는 업무, 한도를 다 쓴 AI가 없습니다.</p>
             ) : (
@@ -121,7 +187,7 @@ function StatusView({ operator }: { operator: OperatorState }) {
                     key={incidentKey(item)}
                     title={item.title}
                     status={{ label: INCIDENT_LABELS[item.type] ?? item.type, tone: severityBadge(item.severity) }}
-                    meta={[failureLabel(item.detail) ?? '', formatAgo(item.at)].filter(Boolean)}
+                    meta={[incidentNote(item) ?? '', formatAgo(item.at)].filter(Boolean)}
                     open={detail.selectedId === incidentKey(item)}
                     onOpen={detail.openFrom(incidentKey(item))}
                   />
@@ -187,10 +253,14 @@ function StatusView({ operator }: { operator: OperatorState }) {
           onClose={detail.close}
           returnFocusRef={detail.triggerRef}
         >
-          <DetailList items={[{ label: '내용', value: failureLabel(incident.detail) ?? '기록 없음' }]} />
+          <DetailList items={[{ label: '내용', value: incidentNote(incident) ?? '기록 없음' }]} />
+          {incident.type === 'stale_lease' ? reclaimAction('sheet') : null}
           <div className="btn-row">
             {incident.taskId ? (
-              <Link className="btn btn--primary" to={`/tasks?query=${incident.taskId}&open=${incident.taskId}`}>
+              <Link
+                className={incident.type === 'stale_lease' ? 'btn' : 'btn btn--primary'}
+                to={`/tasks?query=${incident.taskId}&open=${incident.taskId}`}
+              >
                 업무 열기
               </Link>
             ) : (
