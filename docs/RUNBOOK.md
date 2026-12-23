@@ -581,6 +581,31 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
 - 중지: `select cron.unschedule('aurora-read-schedule-tick');`
 - `schema "cron" does not exist` 오류가 나면 Dashboard → Database → Extensions에서 `pg_cron`을 먼저 켭니다.
 
+## 2-10. A47 함수 search_path 비우기 (승인 후 1회, A45 다음 · D-108)
+
+파일: `supabase/migrations/20261223150000_a47_empty_search_path.sql`
+
+함수 145개의 `search_path` 설정만 바꿉니다. 함수 본문·권한·데이터는 바뀌지 않고 화면도 그대로입니다. 급하지 않은
+예방 정리라 AI들이 한가할 때 해도 됩니다. `begin; … commit;` 한 묶음이라 중간에 실패하면 모두 취소되고, 두 번
+실행해도 결과가 같습니다.
+
+1. **적용 전 확인**: `ops/2026-12-23-a47/precheck.sql` 전체를 실행합니다(읽기만 함). **0행이어야 합니다.** 한 줄이라도
+   나오면 운영 함수가 저장소와 다르다는 뜻이니, 적용하지 말고 나온 줄을 먼저 확인합니다.
+2. 마이그레이션 파일 전체를 1회 실행합니다.
+3. 확인: 아래가 0이어야 합니다.
+   ```sql
+   select count(*) as still_public
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where p.prokind = 'f' and (n.nspname = 'app_private' or (n.nspname = 'public' and p.proname like 'v1\_%'))
+      and not coalesce(p.proconfig, '{}') @> array['search_path=""'];
+   ```
+   화면에서는 홈·승인·대화·업무가 열리는지, AI들의 다음 폴링이 성공하는지 봅니다.
+4. **원복**: `relation … does not exist`·`function … does not exist` 오류가 새로 나타나면
+   `ops/2026-12-23-a47/rollback.sql` 전체를 실행합니다. 설정만 적용 전 값으로 돌아갑니다.
+
+A47 적용 뒤에 A45를 원복(2-9의 5번)하면 그때 저장한 함수 일부가 예전 설정으로 돌아옵니다. 그 경우 2-10의 확인 SQL로
+남은 함수를 봅니다.
+
 ## 3. 비밀 유출 의심
 
 1. 즉시 **배포 중지**(호스트에서 롤백/일시 정지).
