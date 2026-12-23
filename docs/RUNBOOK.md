@@ -1,17 +1,17 @@
 # RUNBOOK — 운영·장애·복구 절차
 
-대상: AURORA 운영센터. 2026-12-11 기준 **정적 SPA + P1·P2 마이그레이션 코드**가 운영 프로젝트에
-적용되어 있습니다(사용자 확인). P3~P7 코드(실패 보고·바인딩, 기획·검증, 기억·학습, 관리자 15개 메뉴,
-무료 한도·보존·백업·배포 게이트)는 **아직 운영 DB에 적용하지 않았습니다**. 스케줄러(Cron)는 아직
-등록하지 않았습니다. 아래 절차 중 “미구현”으로 표시된 것은 지금 실행할 수 없으며, 해당 단계에서 실제
-검증 후 이 문서를 갱신합니다.
+대상: AURORA 운영센터. 사이트는 Cloudflare Pages(`aurora-2mc.pages.dev`)에서 쓰고 있고, AI들이 `v1_agent_api`로
+업무를 가져갑니다(D-079·D-105의 운영 기록). P1·P2 적용은 사용자가 확인했습니다(2026-12-11). **그 뒤의 마이그레이션을
+언제 어디까지 적용했는지는 이 저장소에 기록이 없습니다.** 새 파일을 적용하기 전에 해당 절의 확인 SQL로 먼저
+확인하고, 적용하면 날짜를 이 문서에 적습니다. 가장 최근 절차는 **2-9(A45)** 입니다. 아래 절차 중 “미구현”으로 표시된
+것은 지금 실행할 수 없습니다.
 
 ## 0. 기본 정보
 
 | 항목 | 값 |
 |---|---|
-| 저장소 | `bredcode/aurora` (Private) |
-| 운영 URL | 미배포 (Cloudflare Pages 예정) |
+| 저장소 | `bredcode/aurora` (2026-12-23 확인: 공개 상태. 비공개 전환은 사용자 결정) |
+| 운영 URL | `https://aurora-2mc.pages.dev` (Cloudflare Pages) |
 | Supabase | ref `qhfkxytjtckkhchelwjl`, 서울 리전, Free |
 | 프론트 공개 설정 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
 | 비밀 보관 | Supabase Dashboard / 승인된 CI secret — **저장소·채팅 금지** |
@@ -27,12 +27,16 @@
 | 테스트가 `getaddrinfo ENOTFOUND localhost` | `/etc/hosts` 없는 컨테이너 | `vite.config.ts`의 `server.host`가 `127.0.0.1`인지 확인 |
 | 라우트 새로고침 404 | 호스트 fallback | `public/_redirects` 배포 여부 확인 |
 
-## 2. 배포 (Cloudflare Pages, 미실행)
+## 2. 배포 (Cloudflare Pages)
+
+아래는 새로 연결하거나 설정을 점검할 때 씁니다. 배포와 DB 적용은 따로입니다 — 사이트가 먼저 올라가고 DB가 늦으면
+화면은 `SCHEMA_NOT_DEPLOYED` 안내를 보여 줍니다.
 
 1. Cloudflare Pages에서 Git 저장소 연결(사용자 승인 필요).
 2. Build command `npm run build`, Output `dist`, Node `24.24.0`.
 3. 환경변수는 **공개 값 2개만** 등록. secret 값 등록 금지.
-4. 배포 후 확인: `/`, `/login`, `/agent` 직접 새로고침 → 200 + 앱 렌더.
+4. 배포 후 확인: `/`, `/login`, `/agent` 직접 새로고침 → 200 + 앱 렌더. `/manifest.webmanifest`가 HTML이 아니라 JSON으로
+   열리는지도 봅니다(휴대폰 홈 화면 추가용).
 5. 실패 시: 직전 배포로 롤백(Cloudflare Deployments → 이전 배포 Promote).
 
 GitHub Pages를 쓸 경우: 저장소 공개 여부·상업 이용 제한·비공개 저장소 Pages 지원을 먼저 확인하고, 딥링크 fallback(`404.html`)을 추가해야 합니다.
@@ -483,6 +487,92 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
 주의: 기억 제안이 `POLICY_PROTECTED`로 거절되면 활성 사용자 지시와 같은 키이거나 user/global 스코프를
 실행자가 만들려 한 경우입니다. 지시 변경은 관리자(`v1_propose_knowledge`에 `p_truth_state='user_directive'`
 또는 명시적 `p_supersedes_id`)로만 합니다. `SECRET_NOT_STORED`는 정상 동작이며 볼트를 사용해야 합니다.
+
+## 2-9. A45 적용·원복과 Cron 두 개 (승인 후 1회, A44 다음 · D-106)
+
+파일: `supabase/migrations/20261223100000_a45_flow_fixes_and_home_overview.sql`
+
+기존 함수 16개의 본문을 바꾸고, 새 함수 7개·트리거 2개·`notifications.resolved_at` 열을 더합니다. 표를
+지우거나 기존 함수의 이름·인자를 바꾸지 않습니다. 끝에서 이미 어긋난 데이터(대상이 끝난 검증 업무,
+중지된 계획 아래 남은 업무)를 한 번 맞춥니다. `begin; … commit;` 한 묶음이라 중간에 실패하면 모두 취소되고,
+두 번 실행해도 결과가 같습니다.
+
+**사이트와 DB의 순서**: 어느 쪽을 먼저 올려도 됩니다. DB가 늦으면 홈은 예전 조회로 채우고, 승인 화면은 AI가
+올린 질문이 DB 적용 뒤에 보인다고 알려 줍니다. ‘기한 다시 시작’과 ‘다른 AI에게 검증 맡기기’는 DB 적용 뒤에
+동작합니다.
+
+1. A44(`20261222140000_a44_external_auth_binding_fix.sql`)를 아직 적용하지 않았다면 먼저 적용합니다.
+   아래가 `true`면 적용된 상태입니다.
+   ```sql
+   select to_regprocedure('app_private.recover_connection_error_bindings(app_private.entities,text)') is not null as a44_applied;
+   ```
+2. **원복용 저장**: 아래를 실행하고 결과 한 칸을 통째로 복사해 파일로 보관합니다. A45를 적용한 뒤에는 이전
+   정의를 이 방법으로 얻을 수 없으므로 반드시 먼저 합니다. 비밀값은 들어 있지 않습니다.
+   ```sql
+   select string_agg(pg_get_functiondef(p.oid) || ';', E'\n\n' order by n.nspname, p.proname) as before_a45
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where (n.nspname, p.proname) in (
+      ('app_private','cancel_task_impl'), ('app_private','notification_candidates'),
+      ('app_private','reclaim_expired_leases_impl'), ('app_private','review_coding_authors'),
+      ('app_private','review_task_impl'), ('app_private','submit_verification_impl'),
+      ('app_private','sync_notifications'), ('app_private','task_context_for'),
+      ('app_private','tasks_lease_bookkeeping'), ('app_private','v1_get_ops_summary'),
+      ('public','v1_briefing'), ('public','v1_decide_approval'),
+      ('public','v1_list_notifications'), ('public','v1_list_tasks'),
+      ('public','v1_list_thread_messages'), ('public','v1_reclaim_expired_leases_scheduler'));
+   ```
+3. SQL Editor에서 A45 파일 전체를 1회 실행한 뒤 `notify pgrst, 'reload schema';`를 실행합니다.
+4. 확인:
+   ```sql
+   select count(*) as new_functions from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('v1_home_overview','v1_request_verification','v1_list_agent_requests','v1_resolve_agent_request'); -- 4
+   select tgname from pg_trigger where tgname in ('tasks_sync_verification','reports_supersede_previous'); -- 2행
+   select column_name from information_schema.columns
+    where table_schema = 'app_private' and table_name = 'notifications' and column_name = 'resolved_at'; -- 1행
+   select status, count(*) from app_private.tasks group by 1 order by 1; -- 적용 전과 비교용으로 기록
+   ```
+   화면에서는 홈의 ‘할 일 N건’, `/approvals`의 AI 질문, `/ops`의 응답 끊김 비율이 0으로 고정되지 않는지 봅니다.
+   SQL Editor에서 `v1_*`를 직접 부르면 로그인 정보가 없어 `UNAUTHENTICATED`가 나오는 것이 정상입니다.
+5. **원복**: 아래 순서로 한 번에 실행합니다. 표시한 자리에 2번에서 저장한 내용을 붙여 넣습니다.
+   ```sql
+   begin;
+   drop trigger if exists tasks_sync_verification on app_private.tasks;
+   drop trigger if exists reports_supersede_previous on app_private.reports;
+   -- ▼ 2번에서 저장한 내용을 여기에 붙여 넣습니다 ▼
+   drop function if exists public.v1_home_overview(integer);
+   drop function if exists public.v1_request_verification(uuid, text, uuid);
+   drop function if exists public.v1_list_agent_requests(text, integer);
+   drop function if exists public.v1_resolve_agent_request(uuid, text, text);
+   drop function if exists app_private.tasks_sync_verification();
+   drop function if exists app_private.reports_supersede_previous();
+   drop function if exists app_private.safe_uuid(text);
+   commit;
+   ```
+   `notifications.resolved_at` 열과 인덱스 세 개는 남겨도 이전 함수가 쓰지 않으므로 문제가 없습니다. 적용할 때
+   맞춘 업무 상태와 그 뒤에 쌓인 기록은 되돌리지 않습니다.
+
+### Cron 두 개
+
+둘 다 등록되지 않으면 응답이 끊긴 업무가 `claimed`로 남고, 관제의 예약 업무가 생기지 않습니다. 추가 비용은
+없습니다(Supabase 무료 프로젝트의 `pg_cron`). 등록은 사용자가 합니다.
+
+1. 만료 임대 회수: 위 **2-3**의 SQL 그대로입니다. A45부터는 이 실행이 30일 지난 멱등 기록도 500건씩 지웁니다.
+   감사 이벤트(`events`)는 추가 전용 기록이라 지우지 않습니다. 같은 업무의 응답이 거듭 끊기면 정한 재시도 횟수
+   뒤에는 다시 열지 않고 멈춘 상태로 두며, 홈의 할 일에 나타납니다.
+2. 읽기 예약: `/ops?view=schedule`에 등록한 예약을 시각이 되면 업무로 만듭니다. 업무를 만들 뿐 외부 앱을 실행하지
+   않습니다.
+   ```sql
+   select cron.schedule(
+     'aurora-read-schedule-tick',
+     '*/5 * * * *',
+     $$select public.v1_read_schedule_tick_scheduler(20);$$
+   );
+   ```
+- 확인: `select jobname, schedule, active from cron.job order by 1;`,
+  `select jobid, status, return_message, start_time from cron.job_run_details order by start_time desc limit 10;`
+- 중지: `select cron.unschedule('aurora-read-schedule-tick');`
+- `schema "cron" does not exist` 오류가 나면 Dashboard → Database → Extensions에서 `pg_cron`을 먼저 켭니다.
 
 ## 3. 비밀 유출 의심
 

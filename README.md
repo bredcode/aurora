@@ -3,17 +3,16 @@
 > Intelligence in motion.
 
 사람이 목표를 입력하면 가용한 AI 에이전트가 정해진 실행 기회에 업무를 **가져가(pull)** 분해·수행·검증·보고하는 운영센터입니다.
-이 저장소는 그 운영센터의 **P7 무료 한도·보존·암호화 백업·배포 안전성** 단계입니다. P1·P2 마이그레이션은
-운영 프로젝트에 적용되어 admin·agent 왕복을 확인했고(사용자 확인), P3~P7 코드와 15개 관리자 화면은
-구현·검증(UNIT·MOCK·INTEGRATION·로컬 CLI) 완료했지만 **P3~P7 마이그레이션의 운영 적용, 실제 외부 AI 앱
-왕복, 운영 백업·복원 실행은 아직 전입니다**.
+P0~P8의 코드와 화면을 갖췄고, 지금은 실제로 쓰면서 고치는 단계입니다(A01~A45). 사이트는 Cloudflare Pages에
+올라가 있고 AI들이 `v1_agent_api`로 업무를 가져갑니다(D-079·D-105의 운영 기록). **어떤 마이그레이션까지 운영 DB에
+적용했는지는 저장소에 남은 기록이 없습니다.** 새 파일을 적용하기 전에 RUNBOOK 2-9의 확인 SQL로 먼저 확인하세요.
 
 | 항목 | 값 |
 |---|---|
 | 제품명 | AURORA (오로라) |
-| 저장소 | `bredcode/aurora` (Private) |
+| 저장소 | `bredcode/aurora` (2026-12-23 확인: 공개 상태. 비공개 전환은 사용자 결정) |
 | 중앙 DB | Supabase 무료 프로젝트 `aurora` · 서울 리전 · ref `qhfkxytjtckkhchelwjl` |
-| 호스팅 | Cloudflare Pages (무료 정적) 후보 · GitHub Pages는 상업 이용 정책 확인 후 |
+| 호스팅 | Cloudflare Pages (무료 정적) · `aurora-2mc.pages.dev` |
 | 스택 | Vite 6 + React 18 + TypeScript 5.6 + CSS variables |
 | Node | 24 LTS (Krypton) `24.24.0` (`.nvmrc`) |
 | 최상위 계약 | [`MASTER_SPEC.md`](./MASTER_SPEC.md) — 원문 그대로, 수정은 사용자 승인 |
@@ -24,6 +23,7 @@
 
 **되는 것**
 
+- **휴대폰에서 먼저 읽히는 화면 (A45·D-106)**: 홈에 할 일·새 결과·지금 하는 일이 먼저 나오고, 설명·입력 폼·기술 정보는 접혀 있습니다. 승인 화면에서 결과 승인과 AI의 질문에 함께 답하고, 알림·업무·보고서·대화는 주소로 바로 열립니다. 휴대폰 홈 화면에 추가할 수 있습니다(푸시 알림은 없음)
 - `npm run dev` / `build`로 정적 SPA 빌드, 관리자 15개 라우트 `/home` · `/chat` · `/workspaces` · `/agents` · `/apps` · `/tasks` · `/goals` · `/collaboration` · `/reports` · `/memory` · `/approvals` · `/notifications` · `/ops` · `/development` · `/settings` + `/login` · `/agent` · `/planning` · `/learning` · `/migration` · `/notices`
 - Supabase Auth 실제 로그인·로그아웃·세션 구독과 `v1_whoami` 엔티티·역할 표시
 - `/agent`에서 `v1_list_agent_tasks` 목록 → `v1_claim_task` 가져오기(임대 토큰 포함) → `v1_heartbeat_lease` 임대 연장·체크포인트 → `v1_submit_task_result` 제출 / `v1_report_task_failure` 실패·부분 결과 보고
@@ -45,21 +45,21 @@
 - P6 관리자: SQL 사실 브리핑(전일 완료·실패·변화·승인·무료 자원), 알림 센터(fingerprint 중복 억제·확인/닫기/미루기·방해 금지 22–07), 통합 관제(§10.3 지표·장애·DB 밴드·관측 한계), 보고서 원본·출처·JSON/Markdown 내보내기, 업무 필터·선행·검수/취소, 목표 KPI·기준선·측정·미측정 표시, 워크스페이스/프로젝트 생성, 승인 payload 해시·만료·감사, AI 인력 상세, 테마·즐겨찾기·모바일 드로어
 - P7 무료·복구·배포: 자원 단계(50·60·70·80·90%)·보호 모드(`v1_get_resource_budget`·`v1_set_protect_mode`, 90% 자동/수동, 신규 업무·자율 PLAN 생성 게이트), 암호화 백업 CLI(`npm run backup:export`·`backup:verify`, AES-256-GCM+scrypt, manifest SHA-256, 격리 PGlite 복원·FK 검증), 백업 기록·검증·보존 정리(`/ops`), 배포·원복 게이트(`/development`)
 - P8 이관·전환: `/migration`에서 배치별 단계·일치/불일치·차단 사유를 보고, 단위별 전환 승인(사유+레거시 중지 확인 필수)·원복·출처 확인. 기존 `event-entries` 표는 읽기만 하고, 수집된 업무는 `blocked`로 대기열 밖에 둡니다. `npm run legacy:export`(매핑 payload)와 `npm run legacy:compare`(필드별 비교, 불일치 시 exit 1)는 네트워크·DB 자격증명 없이 동작합니다
-- P1~P8 마이그레이션을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트 190건 + 암호화 백업 왕복 3건
+- `supabase/migrations/`의 모든 파일을 실제 PostgreSQL 엔진(PGlite)에 적용하는 INTEGRATION 테스트와 암호화 백업 왕복 (최신 건수는 `docs/TRACEABILITY.md`)
 - 환경변수 미설정·미로그인·마이그레이션 미적용 시 흰 화면 대신 사유 표시 + 버튼 비활성
 - CI가 저장소 포함되어 PR·main push에서 lint → typecheck → test → build → 비밀 스캔 실행(`main` run `48747884471` 성공)
-- 로컬에서 lint → typecheck → test(UNIT·MOCK 185 + INTEGRATION 190 = 375) → build (Node 24.24.0)
+- 로컬에서 lint → typecheck → test → build → 비밀 스캔 → 실제 Chromium 화면 점검 (Node 24.24.0)
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **P3~P8 마이그레이션 운영 미적용** — `20261211190000_p3_worker_failure_bindings.sql` → `20261211210000_p4_planning_collab_verification.sql` → `20261211220000_p5_memory_learning_performance.sql` → `20261211230000_p6_admin_ops_notifications.sql` → `20261211235000_p7_quota_retention_backup.sql` → `20261212000000_p8_legacy_migration_cutover.sql` 순서로 승인 후 사용자가 SQL Editor에서 수행(`supabase/README.md`, RUNBOOK 2-2b~2-2g). P4는 P3에, P5는 P4에, P6는 P4·P5에, P7은 P6와 P1·P4 생성 RPC에, P8은 P7의 보호 모드 게이트에 의존합니다
+- **A45 마이그레이션 운영 미적용** — `20261223100000_a45_flow_fixes_and_home_overview.sql`. A44(`20261222140000_…`) 다음에 승인 후 사용자가 SQL Editor에서 적용합니다(RUNBOOK 2-9). 새 환경은 `supabase/README.md`의 순서로 처음부터 적용합니다
 - **기존 `event-entries` 실제 전환 0건** — P8은 원장·수집·비교·단위 전환/원복 경로를 INTEGRATION·UNIT·CLI로 검증했지만, 실제 레거시 표 읽기(소유자 내보내기)와 레거시 예약 중지는 사용자 손이 필요하고 아직 하지 않았습니다. 레거시 운영은 그대로입니다(D-006)
 - 앱별 실측 미착수 — 등록은 `/apps` 폼 또는 `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL), 판정은 전부 `not_tested`
-- 만료 임대 회수 Cron 미등록 (RUNBOOK 2-3)
+- Cron 두 개(만료 임대 회수·읽기 예약)의 등록 기록 없음 (RUNBOOK 2-3·2-9)
 - 실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복 (P0 게이트, 미완료)
 - 에이전트 전용 Auth 계정·실행 바인딩 분리, effect_key를 실제 외부 실행·영수증 대조에 연결하는 경로, workspace 범위 긴급 정지(멤버십 레지스트리 필요)
-- 운영 배포·자동 백업·실데이터 복원 — 코드·로컬 검증은 P7, 실제 실행은 사용자 승인 뒤 (RUNBOOK 8)
-- E2E 자동화 (`npm run test:e2e`는 현재 의도적으로 실패합니다 — P4)
+- 자동 백업·실데이터 복원 — 코드·로컬 검증은 P7, 실제 실행은 사용자 승인 뒤 (RUNBOOK 8)
+- 실제 휴대폰 기기 확인, 로그인한 상태의 운영 화면 자동 점검, 이메일·푸시 알림
 
 ## 시작하기
 
@@ -101,7 +101,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_<publishable-key>
 | `npm run legacy:export` | 레거시 export(JSON/NDJSON)를 오로라 수집 payload + 보고서로 변환. 레거시 DB·네트워크 접속 없음 |
 | `npm run legacy:compare` | 레거시 payload와 중앙 항목을 필드별 비교. 불일치·누락이 있으면 exit 1 |
 | `npm run preview` | 빌드 결과 미리보기 |
-| `npm run test:e2e` | 아직 없음(P4) — 현재 실패가 정상 |
+| `npm run test:e2e` | 빌드한 사이트를 실제 Chromium으로 열어 화면 폭·메뉴·폼을 확인 (Chrome·Edge 경로는 `CHROME_PATH`) |
 
 ## 구조
 
@@ -122,13 +122,13 @@ src/
   domain/                 상태 머신 등 공통 규칙(UI 미러)
   styles/                 디자인 토큰·전역 스타일
 supabase/
-  migrations/             P1~P8 테이블·RLS·RPC (P1·P2 적용, P3~P8 미적용)
+  migrations/             P1~P8·A01~A45 테이블·RLS·RPC
   seed/                   관리자 엔티티 1회 부트스트랩 템플릿
   README.md               적용 순서·보안 경계
 tests/unit/               페이지·API 단위 테스트 (MOCK/UNIT)
 tests/integration/        실제 PostgreSQL(PGlite)에 마이그레이션 적용 테스트
 scripts/                  check-dist-secrets.mjs(빌드 산출물 비밀 스캔) · backup-*.mjs(암호화 백업/복원) · legacy-*.mjs + lib/legacy-mapper.mjs(이관 매핑·비교)
-public/                   favicon · _redirects
+public/                   favicon · _redirects · manifest.webmanifest · icons(휴대폰 홈 화면용)
 .github/workflows/ci.yml  PR/main 검증 (사용자가 main에 추가, 에이전트는 수정하지 않음)
 ```
 
@@ -146,7 +146,7 @@ public/                   favicon · _redirects
 
 `src/styles/tokens.css`에 CSS variables로 두었고, 라이트/다크(시스템)와 900px 이하 모바일 레이아웃을 포함합니다.
 
-## 배포 (아직 하지 않음)
+## 배포
 
 Cloudflare Pages 기준:
 
@@ -156,7 +156,8 @@ Cloudflare Pages 기준:
 - SPA 딥링크: `public/_redirects` (`/* /index.html 200`)
 - 정적 산출물은 공개 접근 가능하므로 데이터 보호는 **Auth + RLS + RPC**가 담당합니다. 비밀은 절대 빌드에 포함하지 않습니다.
 
-배포는 사용자 승인 후에만 수행합니다(MASTER_SPEC §16).
+`main`에 머지하면 연결된 Cloudflare Pages가 새 화면을 올릴 수 있으므로, 머지는 배포와 같은 무게로 사용자가
+결정합니다(MASTER_SPEC §16). DB 마이그레이션은 자동으로 적용되지 않습니다.
 
 ## 문서
 

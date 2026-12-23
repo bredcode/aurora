@@ -57,7 +57,11 @@
 | A41 민희진 비웨딩 카테고리·한문철 인사이트 연계 | 이 PR | 민희진(mhj) `@invia_film` 정기 일감의 발굴 카테고리를 **비웨딩 모임·파티·기념일**(연말 홈파티·송년회·크리스마스 / 돌잔치·백일·생일파티·베이비샤워 / 브라이덜샤워·동창회·원데이클래스·소모임·전시·공연 초대 / 감성 사진·영상 기록·모임 공지)로 분리하고 결혼·예비부부·모바일 청첩장은 프리지아(sia) 몫으로 명시한다. `_mhj_sns_items()`·`_invia_reels()` acceptance 에 **한문철(hmc)의 P0 적격 답글 필터링 기준·최근 스레드·릴스 성과 인사이트(반응 좋은 훅·포맷)** 참조 1줄을 넣는다. 프리지아와 겹치는 원글·계정 제외와 가드레일은 그대로. 슬롯 시각·개수 불변(mhj 7건·전체 131건), DB·RPC·화면·테스트 코드 불변(마이그레이션 없음), 운영 사본과 바이트 동일 (D-101) | 드라이런 `slots_for_day(2026-12-15)` mhj **7건**·전체 **131건**, 답글 acceptance 4분류·hmc 1줄·릴스 ⑧ hmc 1줄 출력 확인 · `diff -q` 두 사본 차이 없음 · python unittest **36건 통과**(`test_mhj_items` 6건 신규) · lint 0오류·typecheck·build·scan:dist 통과(TS 코드 무변경) · 다음 슬롯 생성 뒤 REAL-APP 미검증 |
 | A43 에이전트 승인·질문 API | 이 PR | 에이전트가 연락처 없이 총괄에게 승인·질문을 올린다 — 테이블 `app_private.agent_approvals`(requester·task·title·summary·action_type·payload≤16KB·pending/approved/rejected/expired·expires_at 7일·결정자/답변)와 `public.v1_agent_api` 액션 `request_approval`(title·summary 필수, 같은 제목·일감 미결은 `deduplicated`) · `approval_status`(approvalId 전문 / 내 것 목록) · `approvals`(총괄 전용 대기 목록) · `approval_resolve`(approve/reject, 반려·질문엔 note 필수, 같은 결정 재생·다른 결정 CONFLICT). `agent_feed_for` 응답에 `approvals`·`approvalsPending` 이 실려 폴링 한 번으로 결과를 받는다(제목 120자·답변 240자만 — 전문은 단건). 비밀 키 이름 payload 는 `SECRET_IN_PAYLOAD`, 에이전트당 미결 20건 초과 `TOO_MANY_PENDING`, 기한 지나면 `expired` (D-103) | INTEGRATION 31건 신규(`agentApprovals.test.ts` 30 · `backupRestore.test.ts` 승인 왕복 + 구버전 백업 호환) · 전체 43파일 693건(INTEGRATION 387 · UNIT/MOCK 306) · Codex R1 P2 5건·R2 P2 2건 반영(limit·유효 만료·요청자 직렬화·백업 포함·총괄 자기 결정·구버전 백업·note 길이) · 운영 마이그레이션 `begin…rollback` 적용 확인 · lint 0오류·typecheck·build 통과 · **운영 적용·실 HTTP 왕복은 DEPLOY 기록** |
 
-현재 합계: **INTEGRATION 387건 · UNIT/MOCK 306건 · 합계 693건 · REAL-APP 0건.** (A43 31건 실측, 43파일)
+| A44 외부 인증 실패 바인딩 | #79 | 외부 서비스 로그인·권한 누락은 `BLOCKED_EXTERNAL_AUTH` 로 따로 받고 운영센터 바인딩을 잠그지 않으며, `connection_error_confirmed` 바인딩은 성공한 API 호출에서 복구한다(D-105) | INTEGRATION 6건 신규·갱신(`migrations.test.ts` 347건) — 호스팅 DB 미적용 |
+| A45 휴대폰 화면·업무 흐름 | 이 PR | 화면마다 할 일이 먼저 나오게 다시 만들고(홈·승인·대화·업무·보고서·관제·설정과 나머지), AI 의 질문에 `/approvals` 에서 답하며, 목록 상세를 주소로 연다. 서버는 멈추던 검증→종합 흐름, 되살릴 수 없던 만료 승인, 계획 중지 전파, 재시도 한도, 쌓이던 알림, 늘 0 이던 임대 지표를 고치고 `v1_home_overview`·`v1_request_verification`·`v1_list_agent_requests`·`v1_resolve_agent_request` 를 더한다. 홈 화면 추가용 manifest, react-router 7.18.8 포함(D-106) | INTEGRATION `a45Flow.test.ts` 신규 · UNIT `phoneFlow.test.tsx` 13건 신규 외 — 호스팅 DB 미적용 |
+현재 합계: **INTEGRATION 416건 · UNIT/MOCK 325건 · 합계 741건 · REAL-APP 0건.** (A45 실측, 45파일)
+
+A45(D-106) 측정: `npx vitest run --no-file-parallelism` **45파일 741건 통과**(여섯 부분으로 나눠 실행, 다른 작업으로 바쁜 PC라 테스트당 제한 시간만 20초로 늘림). `npm run test:e2e` 는 로컬 Edge 에서 통과했다. 화면 21개를 390px 라이트·다크, 320px, 1280px 로 띄워 확인했다(MOCK). REAL-APP 아님.
 A17(D-079) 측정: `npx vitest run --no-file-parallelism` **38파일 509건 통과**(A17 단독 시점 — `observedAt.test.ts` 4건·`observedAtField.test.tsx` 5건, R1 경고 동작 포함). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기 가상 키보드·터치 조작.
 A18(D-077) 측정: `npx vitest run --no-file-parallelism` **39파일 514건 통과**(A17 병합 후, `taskPayload.test.tsx` 5건 신규 — 4,500자 리뷰 전문 렌더·복사·Markdown 포함·예전 모양 호환). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 기기 320px 렌더, 외부 AI 앱의 4,000자 수집 한계(저장소 밖).
 A19(D-078) 측정: `npx vitest run --no-file-parallelism` **39파일 522건 통과**(A18 병합 후 — A19 INTEGRATION 8건 신규, INTEGRATION 246 · UNIT/MOCK 276). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 호스팅 DB 미적용.
@@ -156,14 +160,14 @@ P4·P5에, P7은 P6에, P8은 P7의 `write_gate`·P1/P4의 태스크·기억 테
 | D19 | AI 인력 생애주기 | `entities.lifecycle` 전이 트리거, `v1_register_app_binding`, EOS 인증 폐기 | T16 | PARTIAL — 수습 자동 평가 없음 |
 | D20 | 기존 자산 보존 + 단계적 재편 | P8: `legacy_migration_batches/items/comparisons`, `v1_import_legacy_batch`·`v1_record_shadow_comparison`·`v1_set_legacy_source_verified`·`v1_approve_cutover_unit`·`v1_rollback_cutover_unit`·`v1_list_migration_batches`, `scripts/lib/legacy-mapper.mjs`, `/migration` | T26 | INTEGRATION_PASS · UNIT_PASS · CLI_PASS — **실제 event-entries 전환 0건**(호스팅 미적용·레거시 읽기·중지 미실행) |
 | D21 | 웹 자율 접속 + 다중 인증(API 없이) | `/agent`, `/login`, 반복 지침(짧은 버전) | T21·T22 | PARTIAL — 실제 앱·로그인 미검증 |
-| D22 | 관리자 UI + AI UI + 표준 인터페이스 | 15개 관리자 라우트 + `/agent`·`/planning`·`/learning`·`/migration`, `v1_*` 봉투 | T23 | UNIT_PASS(MOCK)·INTEGRATION_PASS |
+| D22 | 관리자 UI + AI UI + 표준 인터페이스 | 15개 관리자 라우트 + `/agent`·`/planning`·`/learning`·`/migration`, `v1_*` 봉투, 휴대폰 우선 개편(A45·D-106) | T23 | UNIT_PASS(MOCK)·INTEGRATION_PASS |
 | D23 | 적응형 분산 접속·연속 처리 | 하트비트·최대 임대·회수·다음 업무·임대 복원 | T22 | PARTIAL — 실제 앱 연속 실행 없음 |
 | D24 | 다단계 업무 전달(의존성·인수인계) | `tasks.parent/root/thread`, `v1_send_message`, 정정·반론 | T09·T10 | PARTIAL — 자동 인수인계 배정 없음 |
 | D25 | 원인 기반 자율 복구 | §10.2 실패 코드 분류·재시도 예산·체크포인트 보존 | T04·T17 | PARTIAL — 대체 실행자 자동 재배정 없음 |
 | D26 | 적응형 통합 관제 | `/ops` `v1_get_ops_summary`, `/notifications`, `/apps` 바인딩, `/meeting-room` 좌석·선점 관측(D-080) | T27 | PARTIAL — provider 쿼터·AI 앱 내부 행동 미관측 표시 |
 | D27 | 다차원 성과 최적화 | `evaluations`·`v1_record_evaluation`·`v1_list_evaluations`, `/learning` | T28 | PARTIAL — 점수 자동 재배정 없음 |
 | D28 | 자율 개발 + 검증 + 안전 배포 | 브랜치·PR·CI, `release_gates`·`v1_record_release_gate` | T25 | PARTIAL — 실제 배포·원복 실행 없음 |
-| D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정, `/home` 행동 순서·`/chat` 휴대폰 단일 페인·`/tasks` 상태 칩·`/approvals` 검토표(D-064), `/meeting-room` 좌석·상세·등록 앱 아이콘(D-080) | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음. 9개 해상도·테마·휴대폰 메뉴·셸 전환은 실제 Chromium 스모크(D-065) |
+| D29 | 적응형 통합 워크스페이스 UI | `AppShell`(사이드바·드로어·하단 내비), 테마·즐겨찾기·위젯 설정, `/home` 행동 순서·`/chat` 휴대폰 단일 페인·`/tasks` 상태 칩·`/approvals` 검토표(D-064), `/meeting-room` 좌석·상세·등록 앱 아이콘(D-080), 주소로 여는 상세·홈 할 일·홈 화면 추가(A45·D-106) | T23 | UNIT_PASS(MOCK) — 실제 기기 확인 없음. 9개 해상도·테마·휴대폰 메뉴·셸 전환은 실제 Chromium 스모크(D-065) |
 | D30 | 전수+실전+회귀 검증 | `tests/unit`·`tests/integration`, 이 문서 | T01~T30 | PARTIAL — UNIT/MOCK 303 · INTEGRATION 302 · 합계 605 · **REAL-APP 0** |
 
 P6 모바일 후속(D-074, D15·D29/T23). `HomePage`의 긴급 수치·위젯 상세, `PageHeader`의 접이식 안내, `ChatPage`의 새 요청 진입을 `uiPages.test.tsx`에서 검증했다(UNIT/MOCK 3건 추가). `scripts/browser-smoke.mjs`는 모바일 분기 6개 폭에서 홈 바로가기 크기와 대화 이동·화면 안내 펼치기를 확인한다. 관리자 화면은 로컬 모의 응답으로 Chromium·WebKit에서 확인했다. 실기기 검증은 남아 있다.
@@ -187,7 +191,7 @@ P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세�
 | T03 | 결과 제출 네트워크 재시도 | `migrations.test.ts` request_id 재전송 1회 효과 | INTEGRATION_PASS |
 | T04 | 임대 만료·늦은 결과 | `migrations.test.ts` 회수·늦은 제출 거절 | INTEGRATION_PASS |
 | T05 | 외부 게시 성공 직후 연결 끊김 | `v1_prepare_effect`·`v1_commit_effect_receipt`·EFFECT_UNKNOWN | PARTIAL — 실제 게시 실패 재현 없음 |
-| T06 | 승인 변경/만료/다른 payload | `migrations.test.ts` payload 해시·만료 | INTEGRATION_PASS |
+| T06 | 승인 변경/만료/다른 payload | `migrations.test.ts` payload 해시·만료, `a45Flow.test.ts` 기한 다시 시작·만료 뒤 반려, `phoneFlow.test.tsx` 화면 해시 전송 | INTEGRATION_PASS |
 | T07 | 한도 unknown/confirmed/reset | `migrations.test.ts` quota 관측·차단 | INTEGRATION_PASS (실제 provider 값 아님) |
 | T08 | 로그인 실패/앱 미접속 | `/agent` 실패 보고·`NO_CONTACT` 분류 | PARTIAL — 실제 앱 미접속 재현 없음 |
 | T09 | 기존에 없는 주제(PLAN→DAG→검증→보고) | `migrations.test.ts` 자유 텍스트→PLAN DAG | PARTIAL — 실행자 없이 DAG 등록까지만 |
@@ -199,16 +203,16 @@ P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세�
 | T15 | 프롬프트 인젝션·악성 HTML | 외부 자료 비신뢰 처리·비밀 모양 거절(`looks_like_secret`) | PARTIAL — 자동 XSS 스캔 없음 |
 | T16 | EOS 및 신규 앱 | `migrations.test.ts` 생애주기·EOS 인증 폐기 | INTEGRATION_PASS |
 | T17 | DB/네트워크 장애 | 실패 코드·부분 결과·체크포인트 | PARTIAL — 장애 주입 시험 없음 |
-| T18 | Cron 중복 tick·놓친 일정 | `idempotency_key`·schedule RPC | PARTIAL — Cron 미등록 |
+| T18 | Cron 중복 tick·놓친 일정 | `idempotency_key`·schedule RPC | PARTIAL — Cron 등록 기록 없음(RUNBOOK 2-3·2-9) |
 | T19 | 무료 한도 근접·요금 변경 | `migrations.test.ts` 단계·보호 모드·게이트·유료 전환 0 | INTEGRATION_PASS (실제 Dashboard 값 아님) |
 | T20 | 암호화 backup→격리 복원 | `backupRestore.test.ts`(UNIT/INTEGRATION)·`v1_apply_retention_policy` 게이트 | INTEGRATION_PASS · CLI_PASS (실데이터 아님) |
 | T21 | 실제 앱 예약→로그인→claim→submit | — | **BLOCKED(미실측)** |
 | T22 | 저성능 앱 텍스트 폼·연속 처리 | `/agent` 폼·MOCK | UNIT_PASS(MOCK) · 실제 앱 없음 |
-| T23 | UI 전체 메뉴·모바일·빈/오류 | `adminPages.test.tsx`·`adminShell.test.tsx`·`migrationPage.test.tsx`·`uiPages.test.tsx`, `scripts/browser-smoke.mjs` | UNIT_PASS(MOCK) — 실제 기기 없음. 실제 Chromium 스모크가 4라우트×9해상도(320×568~1920×1080) 가로 넘침·라이트/다크 팔레트·900/901 셸 전환·휴대폰 메뉴(21화면 — #49 회의실·A34 `/notices` 포함)·콘솔 오류 0을 확인(D-065). iOS/Android 실제 키보드·safe-area는 미확인 |
+| T23 | UI 전체 메뉴·모바일·빈/오류 | `adminPages.test.tsx`·`adminShell.test.tsx`·`migrationPage.test.tsx`·`uiPages.test.tsx`·`phoneFlow.test.tsx`, `scripts/browser-smoke.mjs` | UNIT_PASS(MOCK) — 실제 기기 없음. 실제 Chromium 스모크가 4라우트×9해상도(320×568~1920×1080) 가로 넘침·라이트/다크 팔레트·900/901 셸 전환·휴대폰 메뉴(21화면 — #49 회의실·A34 `/notices` 포함)·콘솔 오류 0을 확인(D-065). iOS/Android 실제 키보드·safe-area는 미확인 |
 | T24 | 긴급 정지·권한 회수 | `migrations.test.ts` 정지 중 claim·효과 준비 차단 | INTEGRATION_PASS |
 | T25 | 코드 변경/PR/CI/원복 | 브랜치·PR·CI, `release_gates` | PARTIAL — 실제 배포·원복 실행 없음 |
 | T26 | 기존 업무 전환 | `migrations.test.ts` P8 25건(읽기 전용 수집·멱등 재수집·비교 기록·미확인 시 차단·중복 승인 0·원복·권한), `legacyMapper.test.ts` 16건, CLI 수동 실행 | INTEGRATION_PASS · UNIT_PASS · CLI_PASS — **SNS·응모 실제 전환 0건** |
-| T27 | 알림 중복/브리핑/관측 지연 | `migrations.test.ts` fingerprint·쿨다운·SQL 브리핑 | INTEGRATION_PASS (실제 전송 아님) |
+| T27 | 알림 중복/브리핑/관측 지연 | `migrations.test.ts` fingerprint·쿨다운·SQL 브리핑, `a45Flow.test.ts` 해결된 알림 정리·재알림 | INTEGRATION_PASS (실제 전송 아님) |
 | T28 | 지표·학습·자기 개선 | `migrations.test.ts` 미측정·동결·회귀 원복 | INTEGRATION_PASS |
 | T29 | 보안·백업·배정 정책 변경 | admin 전용 RPC·정책 버전·감사 | INTEGRATION_PASS |
 | T30 | 전체 30개 요구사항 회귀 | 이 문서의 D01~D30 표 + `npm run test` 전체 375건 | PARTIAL — 추적표 완성, REAL-APP·운영 적용 미완 |
