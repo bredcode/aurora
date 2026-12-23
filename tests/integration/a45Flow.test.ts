@@ -204,6 +204,25 @@ describe('A45 검증 흐름', () => {
     expect(results.map((r) => r.status)).toEqual(['superseded', 'superseded', 'superseded', 'submitted'])
   })
 
+  it('검증을 통과한 결과도 반려 뒤 새 결과가 오면 이전 결과가 된다', async () => {
+    const p = await plan('HIGH')
+    await submit(p.work, 'writer', '1차 결과')
+    expect((await verify(p.check, 'pass')).data.targetStatus).toBe('waiting_approval')
+    const reports = () => query<{ summary: string; status: string }>(
+      `select summary, status from app_private.reports where task_id = $1 and kind = 'result' order by created_at`, [p.work],
+    )
+    expect(await reports()).toEqual([{ summary: '1차 결과', status: 'verified' }])
+
+    expect((await call('admin', 'v1_decide_approval', p.work, 'reject', '숫자를 다시 확인')).ok).toBe(true)
+    await submit(p.work, 'writer', '2차 결과')
+    expect(await reports()).toEqual([
+      { summary: '1차 결과', status: 'superseded' },
+      { summary: '2차 결과', status: 'submitted' },
+    ])
+    const home = await call<Overview>('admin', 'v1_home_overview')
+    expect(home.data.results.map((r) => r.summary)).toEqual(['2차 결과'])
+  })
+
   it('작성자가 자기 결과를 검증하려 하면 거절하고 임대를 바로 돌려놓는다', async () => {
     const p = await plan()
     await submit(p.work, 'writer')
@@ -399,6 +418,72 @@ describe('A45 알림', () => {
     await query(`update app_private.tasks set status = 'blocked' where id = $1`, [task])
     const back = (await list()).notifications.find((n) => n.id === alert.id)!
     expect(back).toMatchObject({ state: 'unread', resolvedAt: null, occurrenceCount: 2 })
+  })
+
+  // 아래 네 건은 그 사이에 알림이나 홈을 한 번도 열지 않는다. 읽을 때만 해결을 알아채면 새 문제가 묻힌다.
+  const fail = async (task: string, code: string) => {
+    const { leaseToken } = (await claim(task, 'writer')).data.task
+    const result = await call('writer', 'v1_report_task_failure', task, leaseToken, code, '확인할 수 없습니다')
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+  }
+  const only = async (category: string) => {
+    const rows = (await list()).notifications.filter((n) => n.category === category)
+    expect(rows).toHaveLength(1)
+    return rows[0]
+  }
+
+  it('확인한 멈춤이 풀렸다가 다시 멈추면, 그 사이 화면을 열지 않았어도 다시 알린다', async () => {
+    const task = await insertTask({ title: '공지 확인' })
+    await fail(task, 'BLOCKED_EXTERNAL_AUTH')
+    expect(await statusOf(task)).toBe('blocked')
+    await call('admin', 'v1_ack_notification', (await only('blocked')).id, 'ack')
+    expect((await call<Overview>('admin', 'v1_home_overview')).data.counts.problems).toBe(0)
+
+    await call('admin', 'v1_review_task', task, 'reopen')
+    await fail(task, 'BLOCKED_EXTERNAL_AUTH')
+    expect((await call<Overview>('admin', 'v1_home_overview')).data.counts.problems).toBe(1)
+    expect(await only('blocked')).toMatchObject({ state: 'unread', resolvedAt: null, occurrenceCount: 2 })
+  })
+
+  it('외부 결과를 모르는 실패가 다시 보고되면 확인한 알림도 다시 알린다', async () => {
+    const task = await insertTask({ title: '게시' })
+    await fail(task, 'EXTERNAL_EFFECT_UNKNOWN')
+    await call('admin', 'v1_ack_notification', (await only('effect_unknown')).id, 'ack')
+    await call('admin', 'v1_review_task', task, 'reopen')
+    await fail(task, 'EXTERNAL_EFFECT_UNKNOWN')
+    expect(await only('effect_unknown')).toMatchObject({ state: 'unread', resolvedAt: null, occurrenceCount: 2 })
+  })
+
+  it('반려한 결과가 다시 승인을 기다리면 닫은 승인 알림도 다시 알린다', async () => {
+    const p = await plan('HIGH')
+    await submit(p.work, 'writer', '1차 결과')
+    await verify(p.check, 'pass')
+    await call('admin', 'v1_ack_notification', (await only('approval')).id, 'dismiss')
+    expect((await call('admin', 'v1_decide_approval', p.work, 'reject', '다시')).ok).toBe(true)
+    await submit(p.work, 'writer', '2차 결과')
+    await verify(p.check, 'pass')
+    expect(await only('approval')).toMatchObject({ state: 'unread', resolvedAt: null, occurrenceCount: 2 })
+
+    // 기한만 다시 시작하는 것은 새 일이 아니다.
+    await call('admin', 'v1_ack_notification', (await only('approval')).id, 'ack')
+    expect((await call('admin', 'v1_decide_approval', p.work, 'renew')).ok).toBe(true)
+    expect(await only('approval')).toMatchObject({ state: 'acknowledged', occurrenceCount: 2 })
+  })
+
+  it('한도가 회복됐다가 다시 바닥나면 확인한 한도 알림도 다시 알린다', async () => {
+    const [{ id }] = await query<{ id: string }>(
+      `with account as (
+         insert into app_private.entities (kind, name, handle, meta) values ('app_account', '앱 계정', 'app-a', '{}') returning id)
+       insert into app_private.entities (kind, name, handle, lifecycle, availability, agent_id, app_account_id, meta)
+       select 'binding', '바인딩 A', 'binding-a', 'active', 'quota_exhausted_confirmed', $1, account.id, '{}' from account
+       returning id`, [await entityId('writer')])
+    const set = (value: string) => query('update app_private.entities set availability = $2 where id = $1', [id, value])
+    await call('admin', 'v1_ack_notification', (await only('quota')).id, 'ack')
+    await set('quota_exhausted_confirmed')
+    expect((await only('quota')).state).toBe('acknowledged')
+    await set('available_observed')
+    await set('quota_exhausted_confirmed')
+    expect(await only('quota')).toMatchObject({ state: 'unread', resolvedAt: null, occurrenceCount: 2 })
   })
 
   it('외부 결과를 모르는 업무 하나로 알림을 두 개 만들지 않고, 끝나면 정리한다', async () => {

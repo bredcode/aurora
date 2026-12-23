@@ -738,7 +738,8 @@ begin
      where r.task_id = new.task_id
        and r.kind = 'result'
        and r.id <> new.id
-       and r.status = 'submitted'
+       -- 검증을 통과했더라도 반려돼 다시 제출됐으면 이전 결과다.
+       and r.status in ('submitted', 'verified')
        and r.created_at <= new.created_at;
   end if;
 
@@ -2130,7 +2131,85 @@ create index if not exists notifications_open_idx
   where resolved_at is null;
 
 -- ---------------------------------------------------------------------------
--- 14-1. sync_notifications
+-- 14-1. 원인이 풀리는 순간 알림도 해결로 표시한다
+-- 아래 sync_notifications 는 알림이나 홈을 열 때만 돈다. 확인한 문제가 풀렸다가 그 사이 화면을 열지
+-- 않은 채 다시 생기면 같은 일이 이어진 것으로 보여, 새 문제가 '확인함'에 묻힌다. 그래서 상태가
+-- 바뀔 때 바로 표시한다. 다시 관측되면 sync_notifications 가 안 읽음으로 돌린다.
+-- ---------------------------------------------------------------------------
+create or replace function app_private.tasks_close_notifications()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_kinds text[] := '{}'::text[];
+begin
+  if new.status is distinct from old.status then
+    v_kinds := array_append(v_kinds, case old.status
+      when 'waiting_approval' then 'approval'
+      when 'blocked' then 'blocked'
+      when 'failed' then 'failure'
+      when 'claimed' then 'stale_lease'
+      when 'open' then 'backlog'
+    end);
+  end if;
+
+  -- 외부 효과 미확인은 업무를 다시 열어도 이어진다. 새로 보고되면 새 일로 본다.
+  if old.failure_code = 'EXTERNAL_EFFECT_UNKNOWN'
+     and (new.failure_code is distinct from old.failure_code
+          or new.failure_reported_at is distinct from old.failure_reported_at
+          or new.status in ('done', 'cancelled')) then
+    v_kinds := array_append(v_kinds, 'effect_unknown');
+  end if;
+
+  update app_private.notifications n
+     set resolved_at = now()
+   where n.task_id = new.id
+     and n.resolved_at is null
+     and n.fingerprint in (select k || ':' || new.id::text from unnest(v_kinds) k where k is not null);
+
+  return null;
+end;
+$$;
+
+revoke all on function app_private.tasks_close_notifications() from public, anon, authenticated;
+
+drop trigger if exists tasks_close_notifications on app_private.tasks;
+create trigger tasks_close_notifications
+  after update of status, failure_code, failure_reported_at on app_private.tasks
+  for each row execute function app_private.tasks_close_notifications();
+
+create or replace function app_private.bindings_close_notifications()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  update app_private.notifications n
+     set resolved_at = now()
+   where n.resolved_at is null
+     and ((n.fingerprint = 'quota:' || new.id::text
+           and new.availability is distinct from 'quota_exhausted_confirmed')
+       or (n.fingerprint = 'connection:' || new.id::text
+           and new.availability is distinct from 'connection_error_confirmed'
+           and new.lifecycle is distinct from 'eos'));
+
+  return null;
+end;
+$$;
+
+revoke all on function app_private.bindings_close_notifications() from public, anon, authenticated;
+
+drop trigger if exists bindings_close_notifications on app_private.entities;
+create trigger bindings_close_notifications
+  after update of availability, lifecycle on app_private.entities
+  for each row
+  when (new.kind = 'binding'
+        and (new.availability is distinct from old.availability or new.lifecycle is distinct from old.lifecycle))
+  execute function app_private.bindings_close_notifications();
+
+-- ---------------------------------------------------------------------------
+-- 14-2. sync_notifications
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION app_private.sync_notifications(p_entity app_private.entities)
  RETURNS integer
@@ -2208,7 +2287,7 @@ end;
 $function$;
 
 -- ---------------------------------------------------------------------------
--- 14-2. v1_list_notifications
+-- 14-3. v1_list_notifications
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.v1_list_notifications(p_state text DEFAULT NULL::text, p_severity text DEFAULT NULL::text, p_limit integer DEFAULT 25, p_offset integer DEFAULT 0)
  RETURNS jsonb

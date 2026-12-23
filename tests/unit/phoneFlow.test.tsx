@@ -35,6 +35,7 @@ import { LoginPage } from '../../src/features/auth/LoginPage'
 import { ChatPage } from '../../src/features/chat/ChatPage'
 import { NotificationsPage } from '../../src/features/notifications/NotificationsPage'
 import { OpsPage } from '../../src/features/ops/OpsPage'
+import { TasksPage } from '../../src/features/tasks/TasksPage'
 import { applyTheme } from '../../src/lib/preferences'
 
 const SESSION = {
@@ -163,7 +164,7 @@ describe('/approvals — what an agent asked in the middle of its work', () => {
       p_note: '업무 계정으로 올려 주세요',
     })
     expect(await screen.findByText('답을 보냈습니다.')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(await screen.findByRole('heading', { name: '기다리는 것 1건' })).toBeInTheDocument()
   })
 
@@ -245,6 +246,111 @@ const chatHandlers = (extra: Record<string, Handler> = {}): Record<string, Handl
   v1_list_thread_messages: ({ p_thread_id }) =>
     envelope({ thread: { ...THREAD, id: p_thread_id }, messages: p_thread_id === 'thread-1' ? [RESULT] : [], count: 1 }),
   ...extra,
+})
+
+describe('a decision is about the result on the screen', () => {
+  const APPROVAL = {
+    id: 'task-1',
+    title: '공지 게시',
+    kind: 'EXECUTE',
+    status: 'waiting_approval',
+    priority: 50,
+    payload: {},
+    version: 3,
+    risk: 'HIGH',
+    verificationLevel: 2,
+    approvalPayloadHash: 'a'.repeat(32),
+    approvalReportId: 'report-1',
+    latestSummary: null,
+    approvalRequestedAt: '2026-12-11T08:00:00Z',
+    approvalExpiresAt: '2099-12-31T00:00:00Z',
+    createdAt: '2026-12-11T08:00:00Z',
+    updatedAt: '2026-12-11T08:00:00Z',
+  }
+  const reportOf = (id: unknown, text: string) =>
+    envelope({ report: { id, kind: 'result', status: 'submitted', summary: text, body: { body: text }, createdAt: '2026-12-11T08:00:00Z' }, sources: [] })
+  const down = () => envelope(null, { ok: false, code: 'RETRY_LATER', message: '잠시 뒤 다시 시도하세요.' })
+
+  it('locks approval until the replaced result is loaded and read', async () => {
+    let row = APPROVAL
+    let reachable = true
+    const client = setup(requestHandlers([], {
+      v1_list_approvals: () => envelope({ approvals: [row], count: 1 }),
+      v1_list_events: () => envelope({ events: [], count: 0, limit: 60, note: '' }),
+      v1_get_report: ({ p_report_id: id }) =>
+        id === 'report-1' ? reportOf(id, '첫 결과') : reachable ? reportOf(id, '둘째 결과') : down(),
+      v1_decide_approval: ({ p_payload_hash: hash }) =>
+        hash === row.approvalPayloadHash
+          ? envelope({ task: row, decision: 'approve' }, { message: '승인했습니다.' })
+          : envelope(null, { ok: false, code: 'CONFLICT', message: '승인 요청 이후 결과가 바뀌었습니다.' }),
+    }))
+    const user = userEvent.setup()
+    renderAt(<ApprovalsPage />, '/approvals?open=task-1')
+
+    const sheet = within(await screen.findByRole('dialog'))
+    expect(await sheet.findByText('첫 결과')).toBeInTheDocument()
+    const approve = () => sheet.getByRole('button', { name: '승인' })
+    expect(approve()).toBeEnabled()
+
+    // Rejected and submitted again on another device while this sheet was open.
+    row = { ...APPROVAL, version: 7, approvalReportId: 'report-2', approvalPayloadHash: 'b'.repeat(32) }
+    reachable = false
+    await user.click(approve())
+    await user.click(await sheet.findByRole('button', { name: '최신 상태 새로고침' }))
+
+    // The new result cannot be read yet: neither the old text nor a way to approve is left.
+    expect(await sheet.findByText('잠시 뒤 다시 시도하세요.')).toBeInTheDocument()
+    expect(sheet.queryByText('첫 결과')).not.toBeInTheDocument()
+    expect(approve()).toBeDisabled()
+    expect(sheet.getByRole('button', { name: '반려' })).toBeEnabled()
+
+    reachable = true
+    await user.click(sheet.getByRole('button', { name: '다시 시도' }))
+    expect(await sheet.findByText('둘째 결과')).toBeInTheDocument()
+    expect(approve()).toBeDisabled()
+    await user.click(sheet.getByRole('button', { name: '새 결과를 읽었습니다' }))
+    await user.click(approve())
+    expect(await screen.findByText('승인했습니다.')).toBeInTheDocument()
+    // One refused, one accepted: nothing was sent while the button was locked.
+    const sent = client.rpc.mock.calls.filter(([fn]) => fn === 'v1_decide_approval').map(([, args]) => args.p_payload_hash)
+    expect(sent).toEqual(['a'.repeat(32), 'b'.repeat(32)])
+  })
+
+  it('does not let an older result be marked as checked on the task screen', async () => {
+    const TASK = { ...APPROVAL, status: 'submitted', risk: 'LOW', verificationLevel: 1, approvalReportId: null, dependsOn: [], waitingOn: 0 }
+    let row = TASK
+    let reachable = true
+    const client = setup({
+      v1_list_tasks: () => envelope({ tasks: [row], count: 1, total: 1, offset: 0, limit: 25, nextOffset: null }),
+      v1_list_reports: () => (reachable ? envelope({ reports: [{ id: `report-v${row.version}` }], total: 1 }) : down()),
+      v1_get_report: ({ p_report_id: id }) => reportOf(id, id === 'report-v3' ? '첫 결과' : '둘째 결과'),
+    })
+    const user = userEvent.setup()
+    renderAt(<TasksPage />, '/tasks?open=task-1')
+
+    const sheet = within(await screen.findByRole('dialog'))
+    expect(await sheet.findByText('첫 결과')).toBeInTheDocument()
+    const done = () => sheet.getByRole('button', { name: '확인했음 · 완료' })
+    expect(done()).toBeEnabled()
+
+    // The phone comes back to this tab a minute later; the task was redone meanwhile.
+    row = { ...TASK, version: 8 }
+    reachable = false
+    const later = Date.now() + 60_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+    document.dispatchEvent(new Event('visibilitychange'))
+    clock.mockRestore()
+    // First read, the old row once more on return, then the new row: only the third counts.
+    await waitFor(() => expect(called(client).filter((fn) => fn === 'v1_list_reports')).toHaveLength(3))
+    expect(await sheet.findByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+    expect(sheet.getByText('첫 결과')).toBeInTheDocument()
+    expect(done()).toBeDisabled()
+
+    reachable = true
+    await user.click(sheet.getByRole('button', { name: '다시 시도' }))
+    expect(await sheet.findByText('둘째 결과')).toBeInTheDocument()
+    expect(done()).toBeEnabled()
+  })
 })
 
 describe('/chat — the open conversation is in the address', () => {
@@ -379,6 +485,14 @@ describe('a failure report is something to read', () => {
     expect(screen.getByText('일부만 했습니다')).toBeInTheDocument()
     expect(screen.getByText('공지 목록까지 확인')).toBeInTheDocument()
     expect(screen.queryByText(/claimed|blocked|BLOCKED|fromStatus|reportedAt/)).not.toBeInTheDocument()
+  })
+
+  it('reads a report whose lists hold nulls instead of failing the whole screen', () => {
+    render(<ResultView body={{ findings: [null, '남은 재고 3개', { note: null }], links: [null], extra: { a: [null] } }} />)
+    expect(screen.getByText('남은 재고 3개')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    // Nothing to read under them, so no heading either.
+    expect(screen.queryByText(/links|extra/)).not.toBeInTheDocument()
   })
 
   it('keeps the same fields when an ordinary result uses them, and reads the same in a list', () => {

@@ -263,7 +263,8 @@ describe('/apps', () => {
       ),
     )
     expect(await screen.findByText(/단계 활성 → 직접 끔/)).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // The sheet closes through the address, one step after the message.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('requires the explicit re-enable confirmation for a user-disabled binding', async () => {

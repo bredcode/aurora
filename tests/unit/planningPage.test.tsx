@@ -312,7 +312,10 @@ describe('/planning', () => {
     await user.click(await screen.findByText('새 요청 보내기'))
 
     await user.type(screen.getByLabelText(/요청 내용/), '새 계획')
-    await user.click(screen.getByRole('button', { name: '요청 보내기' }))
+    // Locked until the account is known; a click before that does nothing.
+    const send = screen.getByRole('button', { name: '요청 보내기' })
+    await waitFor(() => expect(send).toBeEnabled())
+    await user.click(send)
 
     await waitFor(() => expect(state.inputMessage).toBe('새 계획'))
     expect(client.rpc).toHaveBeenCalledWith('v1_submit_user_input', expect.objectContaining({ p_text: '새 계획' }))

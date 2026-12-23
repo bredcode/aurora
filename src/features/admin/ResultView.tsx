@@ -62,12 +62,9 @@ const VALUE_LABELS: Record<string, string> = {
 /** Internal ids and counters that mean nothing on a phone. */
 const isInternal = (key: string) => HIDDEN_KEYS.has(key) || /(Id|_id|Ids|Hash|Version|Limit)$/.test(key)
 
-const isEmpty = (value: unknown) =>
-  value === null ||
-  value === undefined ||
-  value === '' ||
-  (Array.isArray(value) && value.length === 0) ||
-  (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)
+/** Nothing to read, including a list or an object that only holds such values. */
+const isEmpty = (value: unknown): boolean =>
+  value === null || value === undefined || value === '' || (typeof value === 'object' && Object.values(value).every(isEmpty))
 
 /**
  * A result as something to read. A report body is whatever JSON the agent sent, so
@@ -114,7 +111,7 @@ function Value({ value, depth }: { value: unknown; depth: number }): ReactNode {
   if (Array.isArray(value)) {
     return (
       <ul>
-        {value.map((item, index) => (
+        {value.filter((item) => !isEmpty(item)).map((item, index) => (
           <li key={index}>
             <Value value={item} depth={depth + 1} />
           </li>

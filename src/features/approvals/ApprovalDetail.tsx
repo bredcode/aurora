@@ -15,7 +15,9 @@ type Decision = 'approve' | 'reject' | 'renew'
 /**
  * The review of one finished result: what came out first, then what approving it
  * means (§11). The decision stays tied to the hash the server sent, so a sheet opened
- * before a change must be refreshed, not re-decided from memory (T06).
+ * before a change must be refreshed, not re-decided from memory (T06). The hash moves
+ * on with the list, so approving also waits for the report it belongs to: it has to be
+ * on the screen, and one that replaced another while the sheet was open has to be read.
  */
 export function ApprovalDetail({
   approval,
@@ -44,7 +46,12 @@ export function ApprovalDetail({
   const [error, setError] = useState<{ code: string; message: string } | null>(null)
   const [renewed, setRenewed] = useState<string | null>(null)
   const result = useTaskResult(client, approval.id, approval.version, approval.approvalReportId)
-  const report = result.data?.report ?? null
+  const bound = approval.approvalReportId
+  const loaded = result.data?.report ?? null
+  const report = bound && loaded?.id !== bound ? null : loaded
+  const unread = bound ? !report : result.stale
+  const [readHash, setReadHash] = useState(approval.approvalPayloadHash)
+  const replaced = approval.approvalPayloadHash !== readHash
 
   const decide = async (decision: Decision) => {
     // One decision at a time: a second tap while the first request is in flight
@@ -79,7 +86,12 @@ export function ApprovalDetail({
   }
 
   const button = (decision: Decision, label: string, tone: string) => (
-    <button type="button" className={`btn btn--action ${tone}`} onClick={() => void decide(decision)} disabled={busy !== null}>
+    <button
+      type="button"
+      className={`btn btn--action ${tone}`}
+      onClick={() => void decide(decision)}
+      disabled={busy !== null || (decision === 'approve' && (unread || replaced))}
+    >
       {busy === decision ? '처리 중…' : label}
     </button>
   )
@@ -96,6 +108,8 @@ export function ApprovalDetail({
         <>
           {expired ? (
             <p className="subtle-note">기한이 지나 바로 승인할 수 없습니다. 기한을 다시 시작하면 승인할 수 있습니다.</p>
+          ) : unread && result.error ? (
+            <p className="subtle-note">결과를 불러와야 승인할 수 있습니다.</p>
           ) : null}
           <div className="approval-actions">
             {expired ? button('renew', '기한 다시 시작', 'btn--primary') : button('approve', '승인', 'btn--primary')}
@@ -134,14 +148,24 @@ export function ApprovalDetail({
         <h3 id="approval-result-title" className="result-heading">
           승인할 결과
         </h3>
+        {replaced ? (
+          <div className="notice notice--warn" role="status">
+            <p>보고 있는 동안 결과가 새로 제출됐습니다. 새 결과를 읽어야 승인할 수 있습니다.</p>
+            {unread ? null : (
+              <button type="button" className="btn" onClick={() => setReadHash(approval.approvalPayloadHash)}>
+                새 결과를 읽었습니다
+              </button>
+            )}
+          </div>
+        ) : null}
         <ApiFailure error={result.error} onRetry={result.reload} />
-        {result.loading && !result.data ? <Loading label="결과를 불러오는 중…" /> : null}
+        {result.loading && !report ? <Loading label="결과를 불러오는 중…" /> : null}
         {report ? (
           <>
             <ResultView body={report.body} summary={report.summary} />
             <Link to={`/reports?open=${report.id}`}>보고서로 열기 · 출처 보기</Link>
           </>
-        ) : !result.loading ? (
+        ) : !result.loading && !(bound && result.error) ? (
           <p className="card-text">{approval.latestSummary ?? '제출된 결과가 없습니다.'}</p>
         ) : null}
       </section>

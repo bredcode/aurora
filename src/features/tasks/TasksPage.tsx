@@ -340,8 +340,14 @@ function TaskDetail({
     }
   }
 
+  // “Checked” is about the result on the screen, so it waits while that is an older one.
   const action = (name: Pending, label: string, tone = '') => (
-    <button type="button" className={`btn btn--action ${tone}`} onClick={() => void run(name)} disabled={busy !== null}>
+    <button
+      type="button"
+      className={`btn btn--action ${tone}`}
+      onClick={() => void run(name)}
+      disabled={busy !== null || (name === 'done' && result.stale)}
+    >
       {busy === name ? '처리 중…' : label}
     </button>
   )

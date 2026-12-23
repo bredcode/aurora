@@ -59,9 +59,9 @@
 
 | A44 외부 인증 실패 바인딩 | #79 | 외부 서비스 로그인·권한 누락은 `BLOCKED_EXTERNAL_AUTH` 로 따로 받고 운영센터 바인딩을 잠그지 않으며, `connection_error_confirmed` 바인딩은 성공한 API 호출에서 복구한다(D-105) | INTEGRATION 6건 신규·갱신(`migrations.test.ts` 347건) — 호스팅 DB 미적용 |
 | A45 휴대폰 화면·업무 흐름 | 이 PR | 화면마다 할 일이 먼저 나오게 다시 만들고(홈·승인·대화·업무·보고서·관제·설정과 나머지), AI 의 질문에 `/approvals` 에서 답하며, 목록 상세를 주소로 연다. 서버는 멈추던 검증→종합 흐름, 되살릴 수 없던 만료 승인, 계획 중지 전파, 재시도 한도, 쌓이던 알림, 늘 0 이던 임대 지표를 고치고 `v1_home_overview`·`v1_request_verification`·`v1_list_agent_requests`·`v1_resolve_agent_request` 를 더한다. 홈 화면 추가용 manifest, react-router 7.18.8 포함(D-106) | INTEGRATION `a45Flow.test.ts` 신규 · UNIT `phoneFlow.test.tsx` 13건 신규 외 — 호스팅 DB 미적용 |
-현재 합계: **INTEGRATION 416건 · UNIT/MOCK 325건 · 합계 741건 · REAL-APP 0건.** (A45 실측, 45파일)
+현재 합계: **INTEGRATION 421건 · UNIT/MOCK 328건 · 합계 749건 · REAL-APP 0건.** (A45 실측, 45파일)
 
-A45(D-106) 측정: `npx vitest run --no-file-parallelism` **45파일 741건 통과**(여섯 부분으로 나눠 실행, 기본 제한 시간). 첫 CI 에서 `/planning` 테스트 1건이 두 번째 요청을 기다리지 않아 실패했고, 가짜 서버의 응답 순서를 네 가지로 바꿔 돌려 같은 약점이 있던 화면 테스트 10건을 고쳤다(확인 내용은 그대로, 제품 코드 변경 없음). `npm run test:e2e` 는 로컬 Edge 에서 통과했다. 화면 21개를 390px 라이트·다크, 320px, 1280px 로 띄워 확인했다(MOCK). REAL-APP 아님.
+A45(D-106) 측정: `npx vitest run --no-file-parallelism` **45파일 749건 통과**(여섯 부분으로 나눠 실행, 기본 제한 시간). 첫 CI 에서 `/planning` 테스트 1건이 두 번째 요청을 기다리지 않아 실패했고, 가짜 서버의 응답 순서를 네 가지로 바꿔 돌려 같은 약점이 있던 화면 테스트 13건을 고쳤다(확인 내용은 그대로, 제품 코드 변경 없음). PR 리뷰(Codex) 지적 4건은 수정 전에 실패하는 테스트로 재현한 뒤 고쳤다 — 보지 않은 결과를 승인할 수 있던 화면, 목록 안의 null 에 멈추던 결과 화면, 반려된 결과가 최신으로 남던 표시, 다시 생긴 문제가 확인함에 묻히던 알림. `npm run test:e2e` 는 로컬 Edge 에서 통과했다. 화면 21개를 390px 라이트·다크, 320px, 1280px 로 띄워 확인했다(MOCK). REAL-APP 아님.
 A17(D-079) 측정: `npx vitest run --no-file-parallelism` **38파일 509건 통과**(A17 단독 시점 — `observedAt.test.ts` 4건·`observedAtField.test.tsx` 5건, R1 경고 동작 포함). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 Android/iOS 기기 가상 키보드·터치 조작.
 A18(D-077) 측정: `npx vitest run --no-file-parallelism` **39파일 514건 통과**(A17 병합 후, `taskPayload.test.tsx` 5건 신규 — 4,500자 리뷰 전문 렌더·복사·Markdown 포함·예전 모양 호환). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 실제 기기 320px 렌더, 외부 AI 앱의 4,000자 수집 한계(저장소 밖).
 A19(D-078) 측정: `npx vitest run --no-file-parallelism` **39파일 522건 통과**(A18 병합 후 — A19 INTEGRATION 8건 신규, INTEGRATION 246 · UNIT/MOCK 276). lint 0오류(기존 경고 2)·typecheck·build·scan:dist 통과. **확인 안 함**: 호스팅 DB 미적용.
@@ -191,7 +191,7 @@ P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세�
 | T03 | 결과 제출 네트워크 재시도 | `migrations.test.ts` request_id 재전송 1회 효과 | INTEGRATION_PASS |
 | T04 | 임대 만료·늦은 결과 | `migrations.test.ts` 회수·늦은 제출 거절 | INTEGRATION_PASS |
 | T05 | 외부 게시 성공 직후 연결 끊김 | `v1_prepare_effect`·`v1_commit_effect_receipt`·EFFECT_UNKNOWN | PARTIAL — 실제 게시 실패 재현 없음 |
-| T06 | 승인 변경/만료/다른 payload | `migrations.test.ts` payload 해시·만료, `a45Flow.test.ts` 기한 다시 시작·만료 뒤 반려, `phoneFlow.test.tsx` 화면 해시 전송 | INTEGRATION_PASS |
+| T06 | 승인 변경/만료/다른 payload | `migrations.test.ts` payload 해시·만료, `a45Flow.test.ts` 기한 다시 시작·만료 뒤 반려, `phoneFlow.test.tsx` 화면 해시 전송·바뀐 결과를 읽기 전 승인 잠금 | INTEGRATION_PASS |
 | T07 | 한도 unknown/confirmed/reset | `migrations.test.ts` quota 관측·차단 | INTEGRATION_PASS (실제 provider 값 아님) |
 | T08 | 로그인 실패/앱 미접속 | `/agent` 실패 보고·`NO_CONTACT` 분류 | PARTIAL — 실제 앱 미접속 재현 없음 |
 | T09 | 기존에 없는 주제(PLAN→DAG→검증→보고) | `migrations.test.ts` 자유 텍스트→PLAN DAG | PARTIAL — 실행자 없이 DAG 등록까지만 |

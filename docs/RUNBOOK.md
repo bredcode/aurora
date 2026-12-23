@@ -492,7 +492,7 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
 
 파일: `supabase/migrations/20261223100000_a45_flow_fixes_and_home_overview.sql`
 
-기존 함수 16개의 본문을 바꾸고, 새 함수 7개·트리거 2개·`notifications.resolved_at` 열을 더합니다. 표를
+기존 함수 16개의 본문을 바꾸고, 새 함수 9개·트리거 4개·`notifications.resolved_at` 열을 더합니다. 표를
 지우거나 기존 함수의 이름·인자를 바꾸지 않습니다. 끝에서 이미 어긋난 데이터(대상이 끝난 검증 업무,
 중지된 계획 아래 남은 업무)를 한 번 맞춥니다. `begin; … commit;` 한 묶음이라 중간에 실패하면 모두 취소되고,
 두 번 실행해도 결과가 같습니다.
@@ -527,7 +527,8 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
    select count(*) as new_functions from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public'
       and p.proname in ('v1_home_overview','v1_request_verification','v1_list_agent_requests','v1_resolve_agent_request'); -- 4
-   select tgname from pg_trigger where tgname in ('tasks_sync_verification','reports_supersede_previous'); -- 2행
+   select tgname from pg_trigger where tgname in ('tasks_sync_verification','reports_supersede_previous',
+     'tasks_close_notifications','bindings_close_notifications'); -- 4행
    select column_name from information_schema.columns
     where table_schema = 'app_private' and table_name = 'notifications' and column_name = 'resolved_at'; -- 1행
    select status, count(*) from app_private.tasks group by 1 order by 1; -- 적용 전과 비교용으로 기록
@@ -539,6 +540,8 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
    begin;
    drop trigger if exists tasks_sync_verification on app_private.tasks;
    drop trigger if exists reports_supersede_previous on app_private.reports;
+   drop trigger if exists tasks_close_notifications on app_private.tasks;
+   drop trigger if exists bindings_close_notifications on app_private.entities;
    -- ▼ 2번에서 저장한 내용을 여기에 붙여 넣습니다 ▼
    drop function if exists public.v1_home_overview(integer);
    drop function if exists public.v1_request_verification(uuid, text, uuid);
@@ -546,6 +549,8 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
    drop function if exists public.v1_resolve_agent_request(uuid, text, text);
    drop function if exists app_private.tasks_sync_verification();
    drop function if exists app_private.reports_supersede_previous();
+   drop function if exists app_private.tasks_close_notifications();
+   drop function if exists app_private.bindings_close_notifications();
    drop function if exists app_private.safe_uuid(text);
    commit;
    ```
