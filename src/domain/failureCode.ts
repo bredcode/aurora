@@ -30,7 +30,13 @@ export const FAILURE_CODES = [
     code: 'AUTH_REQUIRED',
     label: '로그인·권한 필요 (AUTH_REQUIRED)',
     disposition: 'blocked',
-    hint: '사용자의 로그인·권한 확인이 필요합니다. 무한 재로그인은 하지 않습니다.',
+    hint: '사용자의 로그인·권한 확인이 필요합니다. 무한 재로그인은 하지 않습니다. 운영센터 연결 바인딩은 잠그지 않습니다.',
+  },
+  {
+    code: 'BLOCKED_EXTERNAL_AUTH',
+    label: '외부 서비스 인증 필요 (BLOCKED_EXTERNAL_AUTH)',
+    disposition: 'blocked',
+    hint: '인스타그램·스레드·깃허브 같은 외부 서비스의 로그인·권한이 필요합니다. 일감만 차단하고 운영센터 연결 바인딩은 잠그지 않습니다.',
   },
   {
     code: 'TRANSIENT_NETWORK',

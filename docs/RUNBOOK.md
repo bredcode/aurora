@@ -460,6 +460,10 @@ select cron.schedule(
 
 주의: 바인딩이 있는 실행자는 사용 가능한 바인딩이 하나도 없으면 `APP_UNAVAILABLE`/`QUOTA_CONFIRMED`로
 claim이 거절됩니다. 복구는 관리자 관측(`v1_observe_binding_availability`) 또는 상태 변경으로 합니다.
+A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERNAL_AUTH`)는 바인딩을 잠그지 않고,
+`connection_error_confirmed` 바인딩은 그 실행자의 성공한 `v1_agent_api` 호출(`ok=true`)에서 `available_observed`로
+자동 복구되며 `binding.availability_observed` 이벤트(`recoveredFrom`·`previousObservedAt`·`recoveries24h`·`action`)가 남습니다.
+`quota_exhausted_confirmed`·`blocked`·`eos`·`user_disabled` 바인딩은 자동 복구 대상이 아닙니다.
 한도 리셋 시각은 확인 전까지 단정하지 않습니다.
 
 ## 2-6. 기억·학습·평가 운영
@@ -507,7 +511,8 @@ claim이 거절됩니다. 복구는 관리자 관측(`v1_observe_binding_availab
 |---|---|---|
 | `QUOTA_CONFIRMED` | quota group 신규 배정 중단, 확인된 리셋/예약 시 재확인 | 다른 계정으로 우회 |
 | `NO_CONTACT` / `LEASE_TIMEOUT` | 임대 회수(`v1_reclaim_expired_leases` / Cron), 상태 미확인으로 표시 | 한도 소진 단정 |
-| `AUTH_REQUIRED` | 연결 비활성, 사용자에게 로그인/권한 요청 | 무한 재로그인 |
+| `AUTH_REQUIRED` | 일감 `blocked`, 사용자에게 로그인·권한 요청(운영센터 바인딩은 잠그지 않음 — A44) | 무한 재로그인 |
+| `BLOCKED_EXTERNAL_AUTH` | 외부 서비스 인증 필요 — 일감 `blocked`, 외부 서비스 로그인·권한 확인 요청(운영센터 바인딩은 잠그지 않음 — A44) | 바인딩 잠금·다른 계정으로 우회 |
 | `TRANSIENT_NETWORK` | 지수 백오프 + jitter, 제한 재시도 | 즉시 반복 |
 | `CAPABILITY_MISMATCH` | 분할 또는 적합 실행자 재배정 | 무리한 재시도 |
 | `INVALID_OUTPUT` | 검증 결과와 함께 제한 재작업 | 프롬프트만 반복 |
