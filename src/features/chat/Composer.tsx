@@ -1,16 +1,17 @@
 import { useRef, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { auroraApi, type MessageKind, type ThreadMessage } from '../../lib/auroraApi'
-import { requestIdFor, stablePayload, type PendingRequest } from '../../lib/requestId'
+import { requestIdFor, stablePayload, type PendingRequests } from '../../lib/requestId'
 import { FormDisclosure } from '../admin/ui'
 
 export interface ReplyDraft {
+  mode: 'reply' | 'job'
   text: string
   kind: MessageKind
   revisionOf: string
 }
 
-export const EMPTY_REPLY: ReplyDraft = { text: '', kind: 'message', revisionOf: '' }
+export const EMPTY_REPLY: ReplyDraft = { mode: 'reply', text: '', kind: 'message', revisionOf: '' }
 
 const KINDS: { value: MessageKind; label: string }[] = [
   { value: 'message', label: '일반 답장' },
@@ -28,6 +29,7 @@ export function Composer({
   threadId,
   phone,
   draft,
+  attempts,
   messages,
   onDraft,
   onSent,
@@ -36,16 +38,15 @@ export function Composer({
   threadId: string
   phone: boolean
   draft: ReplyDraft
+  attempts: PendingRequests
   messages: ThreadMessage[]
   onDraft: (next: ReplyDraft) => void
   onSent: (message: string) => void
 }) {
-  const [mode, setMode] = useState<'reply' | 'job'>('reply')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const lock = useRef(false)
-  const pending = useRef<PendingRequest | null>(null)
-  const reply = mode === 'reply'
+  const reply = draft.mode === 'reply'
 
   const send = async () => {
     const text = draft.text.trim()
@@ -56,16 +57,18 @@ export function Composer({
     const input = reply
       ? { threadId, text, kind: draft.kind, revisionOf: draft.revisionOf || null }
       : { threadId, text }
-    pending.current = requestIdFor(pending.current, stablePayload({ mode, ...input }))
-    const requestId = pending.current.id
+    // The same words sent again after a lost answer must not be taken twice.
+    const slot = `${threadId}:${draft.mode}`
+    const attempt = requestIdFor(attempts.get(slot) ?? null, stablePayload(input))
+    attempts.set(slot, attempt)
+    const requestId = attempt.id
     try {
       const answer = reply
         ? await auroraApi.sendMessage(client, { ...input, requestId })
         : await auroraApi.submitUserInput(client, { ...input, requestId })
       if (answer.ok) {
-        pending.current = null
+        if (attempts.get(slot) === attempt) attempts.delete(slot)
         onDraft(EMPTY_REPLY)
-        setMode('reply')
         onSent(answer.message)
       } else {
         setError(answer.message)
@@ -87,10 +90,10 @@ export function Composer({
       }}
     >
       <div className="composer-mode" role="group" aria-label="보내기 방식">
-        <button type="button" aria-pressed={reply} onClick={() => setMode('reply')}>
+        <button type="button" aria-pressed={reply} onClick={() => onDraft({ ...draft, mode: 'reply' })}>
           답장
         </button>
-        <button type="button" aria-pressed={!reply} onClick={() => setMode('job')}>
+        <button type="button" aria-pressed={!reply} onClick={() => onDraft({ ...draft, mode: 'job' })}>
           일 시키기
         </button>
       </div>

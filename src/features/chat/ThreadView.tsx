@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { auroraApi, type ThreadListItem, type ThreadMessage } from '../../lib/auroraApi'
-import { newRequestId } from '../../lib/requestId'
+import { newRequestId, type PendingRequests } from '../../lib/requestId'
 import { useEnvelope } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
 import { messageKindLabel, taskStatusBadge, taskStatusLabel } from '../admin/labels'
@@ -26,6 +26,7 @@ export function ThreadView({
   phone,
   backButton,
   draft,
+  attempts,
   onDraft,
   onChanged,
 }: {
@@ -38,6 +39,7 @@ export function ThreadView({
   phone: boolean
   backButton: ReactNode
   draft: ReplyDraft
+  attempts: PendingRequests
   onDraft: (next: ReplyDraft) => void
   onChanged: () => void
 }) {
@@ -114,6 +116,7 @@ export function ThreadView({
             threadId={threadId}
             phone={phone}
             draft={draft}
+            attempts={attempts}
             messages={items}
             onDraft={onDraft}
             onSent={changed}

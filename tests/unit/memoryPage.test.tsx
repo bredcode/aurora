@@ -316,6 +316,44 @@ describe('/memory', () => {
     expect(screen.queryByRole('button', { name: '더 이상 쓰지 않기' })).not.toBeInTheDocument()
   })
 
+  it('never shows, or restores, the versions of another memory that has the same name', async () => {
+    const user = userEvent.setup()
+    const { client } = setup()
+    const home = knowledge({ id: 'k-home', scope: 'workspace', scopeEntityId: 'ws-home', key: 'depot-hours', title: '집 창고 시간' })
+    const work = knowledge({ id: 'k-work', scope: 'workspace', scopeEntityId: 'ws-work', key: 'depot-hours', title: '회사 창고 시간' })
+    const answer = client.rpc.getMockImplementation()!
+    client.rpc.mockImplementation(async (fn, args) => {
+      if (fn === 'v1_search_knowledge') {
+        const found = await answer(fn, args)
+        return { ...found, data: { ...found.data, data: { ...(found.data as { data: object }).data, items: [home, work], count: 2, total: 2 } } } as never
+      }
+      if (fn === 'v1_list_knowledge_versions') {
+        const old = knowledge({ ...(args.p_scope_entity_id === 'ws-home' ? home : work), id: `old-${String(args.p_scope_entity_id)}`, version: 1, status: 'superseded' })
+        return { data: envelope({ scope: 'workspace', key: 'depot-hours', versions: [old], count: 1 }), error: null } as never
+      }
+      return answer(fn, args)
+    })
+    renderPage()
+
+    const results = await screen.findByRole('list', { name: '기억 검색 결과' })
+    await user.click(within(results).getByRole('button', { name: /집 창고 시간/ }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '이전 버전 보기' }))
+    expect(await within(screen.getByRole('dialog')).findByRole('button', { name: '이 버전으로 되돌리기' })).toBeInTheDocument()
+
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '상세 닫기' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(within(results).getByRole('button', { name: /회사 창고 시간/ }))
+    const sheet = within(await screen.findByRole('dialog', { name: /회사 창고 시간/ }))
+    expect(sheet.queryByRole('list', { name: '이전 버전' })).not.toBeInTheDocument()
+
+    await user.click(sheet.getByRole('button', { name: '이전 버전 보기' }))
+    await user.click(await sheet.findByRole('button', { name: '이 버전으로 되돌리기' }))
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith('v1_resolve_knowledge', expect.objectContaining({ p_knowledge_id: 'old-ws-work', p_decision: 'restore' })),
+    )
+    expect(client.rpc).not.toHaveBeenCalledWith('v1_resolve_knowledge', expect.objectContaining({ p_knowledge_id: 'old-ws-home' }))
+  })
+
   it('lists the earlier version in the history and offers a restore for an admin', async () => {
     const user = userEvent.setup()
     const { client } = setup()

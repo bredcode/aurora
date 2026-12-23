@@ -188,7 +188,7 @@ P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세�
 |---|---|---|---|
 | T01 | 11개 동시 선점·100개 모의 실행자 부하 | `migrations.test.ts` 동시 선점·임대 1건 | PARTIAL — 11개 실제 동시 실행 아님, 부하 측정 없음 |
 | T02 | 한 계정 quota group 동시 요청 | `migrations.test.ts` quota·동시 실행 한도 | INTEGRATION_PASS |
-| T03 | 결과 제출 네트워크 재시도 | `migrations.test.ts` request_id 재전송 1회 효과 | INTEGRATION_PASS |
+| T03 | 결과 제출 네트워크 재시도 | `migrations.test.ts` request_id 재전송 1회 효과, `phoneFlow.test.tsx` 대화를 나갔다 와서 다시 보내도 같은 요청 ID | INTEGRATION_PASS |
 | T04 | 임대 만료·늦은 결과 | `migrations.test.ts` 회수·늦은 제출 거절 | INTEGRATION_PASS |
 | T05 | 외부 게시 성공 직후 연결 끊김 | `v1_prepare_effect`·`v1_commit_effect_receipt`·EFFECT_UNKNOWN | PARTIAL — 실제 게시 실패 재현 없음 |
 | T06 | 승인 변경/만료/다른 payload | `migrations.test.ts` payload 해시·만료, `a45Flow.test.ts` 기한 다시 시작·만료 뒤 반려, `phoneFlow.test.tsx` 화면 해시 전송·바뀐 결과를 읽기 전 승인 잠금 | INTEGRATION_PASS |
@@ -198,7 +198,7 @@ P6 모바일 가독성(D-081, §12.1). 대화 헤더·답장 폼, 인력 상세�
 | T10 | 순환 의존/깊이/총량 초과 | `migrations.test.ts` 순환·깊이·12개·root 40 거절 | INTEGRATION_PASS |
 | T11 | 이명박 미가용 시 대체 기획자 | — | NOT_STARTED |
 | T12 | 검증자 분리·이견 보존 | `migrations.test.ts` 자체 검증 거절·반론·정정 | INTEGRATION_PASS |
-| T13 | 상충·만료 기억 | `migrations.test.ts` disputed+VERIFY·버전 원복 | INTEGRATION_PASS |
+| T13 | 상충·만료 기억 | `migrations.test.ts` disputed+VERIFY·버전 원복, `memoryPage.test.tsx` 이름이 같은 다른 기억의 버전 숨김 | INTEGRATION_PASS |
 | T14 | IDOR/RLS/권한 상승 | `migrations.test.ts` P1~P8 권한 경계(anon 42501·뷰어/에이전트 FORBIDDEN·헬퍼 비공개) | INTEGRATION_PASS |
 | T15 | 프롬프트 인젝션·악성 HTML | 외부 자료 비신뢰 처리·비밀 모양 거절(`looks_like_secret`) | PARTIAL — 자동 XSS 스캔 없음 |
 | T16 | EOS 및 신규 앱 | `migrations.test.ts` 생애주기·EOS 인증 폐기 | INTEGRATION_PASS |

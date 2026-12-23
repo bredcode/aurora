@@ -389,6 +389,71 @@ describe('/chat — the open conversation is in the address', () => {
     await waitFor(() => expect(address()).toBe('/chat?thread=thread-1'))
   })
 
+  /** The first answer is lost on the way back; the server has the job already. */
+  const lossy = (extra: Record<string, Handler> = {}) => {
+    let lost = false
+    const ids: unknown[] = []
+    const client = setup(chatHandlers({
+      ...extra,
+      v1_submit_user_input: ({ p_request_id: id }) => {
+        ids.push(id)
+        if (!lost) {
+          lost = true
+          throw new Error('connection lost')
+        }
+        return envelope({ thread: { id: 'thread-1' }, task: { id: 'task-1' } }, { message: '요청을 접수했습니다.' })
+      },
+    }))
+    return { client, ids }
+  }
+
+  it('sends the same follow-up job once, even when the conversation was left before trying again', async () => {
+    const { ids } = lossy()
+    const user = userEvent.setup()
+    renderAt(<ChatPage />, '/chat?thread=thread-1')
+
+    await user.click(await screen.findByRole('button', { name: '일 시키기' }))
+    await user.type(screen.getByLabelText('시킬 일'), '후보를 더 찾아 줘')
+    await user.click(screen.getByRole('button', { name: '업무로 보내기' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /최근 대화/ }))
+    await waitFor(() => expect(address()).toBe('/chat?thread=thread-2'))
+    expect(await screen.findByLabelText('답장 내용')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: /무료 혜택 조사/ }))
+
+    // It comes back as the job it was, not as a reply.
+    expect(await screen.findByLabelText('시킬 일')).toHaveValue('후보를 더 찾아 줘')
+    await user.click(screen.getByRole('button', { name: '업무로 보내기' }))
+    expect(await screen.findByText('요청을 접수했습니다.')).toBeInTheDocument()
+    expect(ids).toHaveLength(2)
+    expect(ids[1]).toBe(ids[0])
+
+    // The next job is a new one, even with the same words.
+    await user.click(screen.getByRole('button', { name: '일 시키기' }))
+    await user.type(screen.getByLabelText('시킬 일'), '후보를 더 찾아 줘')
+    await user.click(screen.getByRole('button', { name: '업무로 보내기' }))
+    await waitFor(() => expect(ids).toHaveLength(3))
+    expect(ids[2]).not.toBe(ids[0])
+  })
+
+  it('does the same for a new job that was left and opened again', async () => {
+    const { ids } = lossy()
+    const user = userEvent.setup()
+    renderAt(<ChatPage />, `/chat?compose=new&text=${encodeURIComponent('새 조사를 해 줘')}`)
+
+    await user.click(await screen.findByRole('button', { name: '요청 보내기' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /최근 대화/ }))
+    await waitFor(() => expect(address()).toBe('/chat?thread=thread-2'))
+    await user.click(screen.getByRole('button', { name: '새 일 시키기' }))
+    expect(await screen.findByLabelText('요청 내용')).toHaveValue('새 조사를 해 줘')
+    await user.click(screen.getByRole('button', { name: '요청 보내기' }))
+    expect(await screen.findByText('요청을 접수했습니다.')).toBeInTheDocument()
+    expect(ids).toHaveLength(2)
+    expect(ids[1]).toBe(ids[0])
+  })
+
   it('asks another AI to check a delivered result through a real verification task', async () => {
     const client = setup(
       chatHandlers({
