@@ -65,7 +65,7 @@
 | A49 응모 리스트(/entries) | 이 PR | 외부 `public.entries` 를 읽기 전용으로 보는 `/entries` 화면 — 320px 카드 목록(원문 링크 ≥44px), 상태(`당첨`→`result='당첨'`)·계정(`미지정`=NULL/빈 값)·채널 4그룹 필터 칩, 서버 `count=exact` 요약, 디바운스 `ilike` 검색, 마감 임박순·최근 등록순 정렬, 30건 서버 페이지, 넓은 화면 2~3열 그리드. `TOOL_ITEMS` 에 추가하고 15개 `NAV_ITEMS` 는 그대로(D-110) | UNIT/MOCK 49건 신규(전체 49파일 831건) · 실제 entries 조회·실기기 미검증 · 배포 안 함 |
 현재 합계: **INTEGRATION 432건 · UNIT/MOCK 399건 · 합계 831건 · REAL-APP 0건.** (A49 실측, 49파일)
 
-A49(D-110) 측정: `npx vitest run --no-file-parallelism` **49파일 831건 통과**(이전 782건 + 신규 49건 — `entriesModel` 27·`entriesEnv` 11·`entriesPage` 11). lint 0오류(기존 경고 3)·typecheck·build·scan:dist(38파일 비밀값 0) 통과. REAL-APP 0건(실제 entries 조회·실기기 미확인).
+A49(D-110) 측정: `npx vitest run --no-file-parallelism` **49파일 831건 통과**(이전 782건 + 신규 49건 — `entriesModel` 27·`entriesEnv` 11·`entriesPage` 11). lint 0오류(기존 경고 3)·typecheck·build·scan:dist(38파일 비밀값 0) 통과. CI(lint·typecheck·test·build·Chromium 스모크 22화면·`/entries` 경로·Cloudflare Pages) 통과 — 스모크 화면 수 고정을 `d0cda93` 에서 22로 갱신. REAL-APP 0건(실제 entries 조회·실기기 미확인).
 A48(D-109) 측정: `npx vitest run --no-file-parallelism` **46파일 782건 통과**(여섯 부분으로 나눠 실행, 기본 제한 시간, 이전 780건 + 신규 2건). lint 0오류(기존 경고 3)·typecheck·build·scan:dist·`npm run test:e2e`(로컬 Edge) 통과. REAL-APP 아님.
 A47(D-108) 측정: `npx vitest run --no-file-parallelism` **46파일 780건 통과**(여섯 부분으로 나눠 실행, 기본 제한 시간, 이전 773건 + 신규 7건, 기존 테스트 수정 없음). lint 0오류(기존 경고 3)·typecheck·build·scan:dist·`npm run test:e2e`(로컬 Edge) 통과. REAL-APP 아님.
 A46(D-107) 측정: `npx vitest run --no-file-parallelism` **45파일 765건 통과**(네 부분으로 나눠 실행, 기본 제한 시간, PR #80 병합 뒤 main 764건 + 신규 1건). `npm audit` 0건. lint 0오류(기존 경고 3)·typecheck·build·scan:dist·`npm run test:e2e`(로컬 Edge) 통과. REAL-APP 아님.
