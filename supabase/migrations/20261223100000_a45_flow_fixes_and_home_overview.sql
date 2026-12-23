@@ -3039,7 +3039,8 @@ begin
     from app_private.policies p
    where p.policy_key = 'system.emergency_stop' and p.state = 'active'
      and (p.expires_at is null or p.expires_at > now())
-   order by p.version desc
+   -- 연결 하나만 멈춘 것보다 전체 정지를 먼저 알린다.
+   order by case when p.data ->> 'scope' = 'global' then 0 else 1 end, p.version desc
    limit 1;
 
   select v_counts || jsonb_build_object(
@@ -3099,6 +3100,7 @@ declare
   v_response jsonb;
   v_task app_private.tasks;
   v_verify app_private.tasks;
+  v_dead jsonb;
   v_note text := nullif(btrim(coalesce(p_note, '')), '');
 begin
   v_entity := app_private.current_entity();
@@ -3148,7 +3150,24 @@ begin
      limit 1
      for update;
 
-    if v_verify.id is not null and v_verify.status in ('open', 'claimed', 'waiting_dependency') then
+    -- 검증 업무가 기다리던 다른 앞 업무가 취소·실패로 끝났으면 열어도 아무도 가져갈 수 없다.
+    --   다시 열기(review_task_impl)와 같은 규칙으로, 조용히 열지 않고 알려 준다.
+    select jsonb_agg(jsonb_build_object('id', d.id, 'title', d.title, 'status', d.status))
+      into v_dead
+      from app_private.tasks d
+     where d.id = any (v_verify.depends_on)
+       and d.status in ('cancelled', 'failed');
+
+    if v_dead is not null and v_verify.status <> 'claimed' then
+      v_response := app_private.json_response(
+        false, 'CONFLICT',
+        '이 결과를 검증할 업무 ‘' || left(v_verify.title, 80) || '’가 기다리던 앞 업무가 취소되었거나 실패했습니다. '
+          || case when v_verify.status = 'blocked'
+                  then '업무 화면에서 그 검증 업무를 열어 앞 업무를 빼고 다시 여세요.'
+                  else '업무 화면에서 그 검증 업무를 취소한 뒤 다시 맡기세요.' end,
+        jsonb_build_object('reason', 'DEPENDENCY_DEAD', 'verifyTaskId', v_verify.id, 'status', v_verify.status,
+                           'canSkip', v_verify.status = 'blocked', 'dependencies', v_dead));
+    elsif v_verify.id is not null and v_verify.status in ('open', 'claimed', 'waiting_dependency') then
       v_response := app_private.json_response(true, 'OK', '이미 검증을 기다리고 있습니다.',
         jsonb_build_object('verifyTaskId', v_verify.id, 'status', v_verify.status, 'created', false));
     else

@@ -33,8 +33,10 @@ import { withoutTitle } from '../../src/features/admin/labels'
 import { ApprovalsPage } from '../../src/features/approvals/ApprovalsPage'
 import { LoginPage } from '../../src/features/auth/LoginPage'
 import { ChatPage } from '../../src/features/chat/ChatPage'
+import { HomePage } from '../../src/features/home/HomePage'
 import { NotificationsPage } from '../../src/features/notifications/NotificationsPage'
 import { OpsPage } from '../../src/features/ops/OpsPage'
+import { SettingsPage } from '../../src/features/settings/SettingsPage'
 import { TasksPage } from '../../src/features/tasks/TasksPage'
 import { applyTheme } from '../../src/lib/preferences'
 
@@ -495,11 +497,85 @@ describe('a failure report is something to read', () => {
     expect(screen.queryByText(/links|extra/)).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['content blocks', { content: [{ type: 'text', text: '전체 결과' }, { type: 'text', text: '둘째 문단' }] }, ['전체 결과', '둘째 문단']],
+    ['a list of objects', { content: [{ text: '전체 결과', source: '공지' }] }, ['전체 결과', '공지']],
+    ['a list of lines', { answer: ['첫 줄', '둘째 줄'] }, ['첫 줄', '둘째 줄']],
+    ['text inside body', { body: { text: '전체 결과', items: ['재고 3개'] } }, ['전체 결과', '재고 3개']],
+    ['body inside body', { body: { content: { markdown: '전체 결과' } } }, ['전체 결과']],
+    ['two texts', { body: '본문입니다', answer: '답입니다' }, ['본문입니다', '답입니다']],
+    ['the same key inside and outside', { items: ['바깥 항목'], body: { items: ['안쪽 항목'] } }, ['바깥 항목', '안쪽 항목']],
+    ['another summary inside', { body: { summary: '안쪽 요약', text: '전체 결과' } }, ['안쪽 요약', '전체 결과']],
+    ['a number', { answer: 42 }, ['42']],
+  ])('shows everything that was submitted: %s', (_, body, texts) => {
+    render(<ResultView body={body} summary="한 줄 요약" />)
+    for (const text of texts) expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.queryByText('type')).not.toBeInTheDocument()
+  })
+
+  it('does not say the same thing twice', () => {
+    render(<ResultView body={{ body: '본문입니다', text: '본문입니다', summary: '한 줄 요약' }} summary="한 줄 요약" />)
+    expect(screen.getAllByText('본문입니다')).toHaveLength(1)
+    expect(screen.getAllByText('한 줄 요약')).toHaveLength(1)
+  })
+
   it('keeps the same fields when an ordinary result uses them, and reads the same in a list', () => {
     render(<ResultView body={{ reason: '가격이 바뀜', disposition: '보관' }} />)
     expect(screen.getByText('가격이 바뀜')).toBeInTheDocument()
     expect(screen.getByText('보관')).toBeInTheDocument()
     expect(withoutTitle(summary, '네이버 카페 공지 확인')).toBe(`외부 서비스 인증 필요 — ${reason}`)
+  })
+})
+
+describe('an emergency stop on one connection is not a stop of everything', () => {
+  const STOP = { scope: 'binding', targetId: 'binding-7', reason: '계정 확인', version: 1, activatedAt: '2026-12-23T01:00:00Z' }
+
+  it('still offers the full stop in settings, next to releasing the one connection', async () => {
+    let stop: Record<string, unknown> = STOP
+    const client = setup({
+      v1_get_settings: () =>
+        envelope({
+          entity: { id: 'entity-admin', name: '관리자', handle: 'admin', role: 'admin', status: 'active' },
+          policies: [],
+          emergencyStop: stop,
+          notifications: { quietStart: '22:00', quietEnd: '07:00', timezone: 'Asia/Seoul', criticalBypass: true, channels: {}, version: 1, updatedAt: '2026-12-11T00:00:00Z' },
+          delivery: {},
+          freeResource: { observed: false, observedBytes: null, limitBytes: 524288000, percent: null, band: 'unknown' },
+          securityNotes: [],
+        }),
+      v1_emergency_stop: ({ p_scope: scope, p_reason: why }) => {
+        stop = { ...STOP, scope, targetId: null, reason: why, version: 2 }
+        return envelope({ stop }, { message: '긴급 정지를 켰습니다.' })
+      },
+    })
+    const user = userEvent.setup()
+    renderAt(<SettingsPage />, '/settings')
+
+    expect(await screen.findByText('연결 하나 정지 중')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '멈춘 연결 보기' })).toHaveAttribute('href', '/apps?open=binding-7')
+    expect(screen.getByRole('button', { name: '연결 정지 해제' })).toBeEnabled()
+
+    await user.type(screen.getByLabelText(/사유/), '전부 멈춤')
+    await user.click(screen.getByRole('button', { name: '긴급 정지 실행' }))
+    expect(client.rpc).toHaveBeenCalledWith('v1_emergency_stop', { p_scope: 'global', p_target_id: null, p_reason: '전부 멈춤' })
+
+    // Everything is stopped now: only releasing it is left.
+    expect(await screen.findByRole('button', { name: '정지 해제' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '긴급 정지 실행' })).not.toBeInTheDocument()
+    expect(screen.queryByText('연결 하나 정지 중')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['binding', '연결 하나가 긴급 정지 중입니다.', '긴급 정지 중입니다.'],
+    ['global', '긴급 정지 중입니다.', '연결 하나가 긴급 정지 중입니다.'],
+  ])('says on the home screen how far a %s stop reaches', async (scope, shown, hidden) => {
+    setup({
+      v1_home_overview: () =>
+        envelope({ attention: [], counts: {}, results: [], active: [], agents: [], emergencyStop: { ...STOP, scope }, generatedAt: '2026-12-23T02:00:00Z' }),
+    })
+    renderAt(<HomePage />, '/home')
+    expect(await screen.findByText(shown)).toBeInTheDocument()
+    expect(screen.queryByText(hidden)).not.toBeInTheDocument()
   })
 })
 

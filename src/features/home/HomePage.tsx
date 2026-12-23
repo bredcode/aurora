@@ -42,7 +42,15 @@ export function HomePage() {
         <ApiFailure error={overview.error} onRetry={overview.reload} />
         {data?.emergencyStop ? (
           <div className="notice notice--warn" role="status">
-            <strong>긴급 정지 중입니다.</strong> 새 업무를 시작하지 않습니다.
+            {data.emergencyStop.scope === 'binding' ? (
+              <>
+                <strong>연결 하나가 긴급 정지 중입니다.</strong> 그 연결은 새 업무를 시작하지 않습니다.
+              </>
+            ) : (
+              <>
+                <strong>긴급 정지 중입니다.</strong> 새 업무를 시작하지 않습니다.
+              </>
+            )}
             {data.emergencyStop.reason ? ` 이유: ${data.emergencyStop.reason}` : ''} <Link to="/settings">설정에서 해제</Link>
           </div>
         ) : null}

@@ -83,6 +83,9 @@ export function SettingsPage() {
 
   const data = settings.data
   const stopped = data?.emergencyStop ?? null
+  // A stop on one connection leaves the others running, so stopping everything stays possible.
+  const oneStopped = stopped?.scope === 'binding'
+  const allStopped = stopped !== null && !oneStopped
   const selectedPolicy = data?.policies.find((policy) => policy.policyKey === detail.selectedId) ?? null
   // 본인 비밀번호 변경은 관리자 전용이 아니다 — agent·viewer 도 자기 계정은 바꿀 수 있어야 한다.
   const passwordCard = operator.env.configured ? <MyPasswordCard operator={operator} /> : null
@@ -112,44 +115,52 @@ export function SettingsPage() {
                 <h2 id="settings-stop-title" className="card-title">
                   긴급 정지
                 </h2>
-                <Badge tone={stopped ? 'badge--danger' : 'badge--ok'}>{stopped ? '정지 중' : '정상 운영'}</Badge>
+                <Badge tone={stopped ? 'badge--danger' : 'badge--ok'}>{oneStopped ? '연결 하나 정지 중' : stopped ? '정지 중' : '정상 운영'}</Badge>
               </div>
               <p className="card-text">
                 {stopped
-                  ? `${formatTime(stopped.activatedAt)}부터 멈춰 있습니다. 사유: ${stopped.reason ?? '적히지 않음'}`
+                  ? `${oneStopped ? '연결 하나가 ' : ''}${formatTime(stopped.activatedAt)}부터 멈춰 있습니다. 사유: ${stopped.reason || '적히지 않음'}`
                   : '모든 AI가 새 업무를 가져가거나 승인된 일을 실행하지 못하게 막습니다.'}
               </p>
+              {oneStopped ? (
+                <p className="card-text">
+                  <Link to={`/apps?open=${stopped.targetId ?? ''}`}>멈춘 연결 보기</Link> · 모든 AI를 멈추려면 사유를 적고 긴급 정지를 실행하세요.
+                </p>
+              ) : null}
               <div className="field">
                 <label className="label" htmlFor="stop-reason">
-                  사유 {stopped ? '(선택)' : <span className="req">*</span>}
+                  사유 {allStopped ? '(선택)' : oneStopped ? '(해제할 때는 선택)' : <span className="req">*</span>}
                 </label>
                 <input
                   id="stop-reason"
                   className="input"
                   value={reason}
                   onChange={(event) => setReason(event.target.value)}
-                  placeholder={stopped ? '예: 점검 끝' : '예: 잘못된 게시를 확인하는 중'}
+                  placeholder={allStopped ? '예: 점검 끝' : '예: 잘못된 게시를 확인하는 중'}
                 />
               </div>
-              {stopped ? (
-                <button
-                  type="button"
-                  className="btn btn--primary"
-                  onClick={() => void run('clear', () => auroraApi.clearEmergencyStop(operator.client!, reason.trim() || '관리자 해제'))}
-                  disabled={busy !== null}
-                >
-                  {busy === 'clear' ? '해제 중…' : '정지 해제'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn--danger"
-                  onClick={() => void run('stop', () => auroraApi.emergencyStop(operator.client!, { scope: 'global', reason: reason.trim() }))}
-                  disabled={busy !== null || !reason.trim()}
-                >
-                  {busy === 'stop' ? '정지 중…' : '긴급 정지 실행'}
-                </button>
-              )}
+              <div className="btn-row">
+                {allStopped ? null : (
+                  <button
+                    type="button"
+                    className="btn btn--danger"
+                    onClick={() => void run('stop', () => auroraApi.emergencyStop(operator.client!, { scope: 'global', reason: reason.trim() }))}
+                    disabled={busy !== null || !reason.trim()}
+                  >
+                    {busy === 'stop' ? '정지 중…' : '긴급 정지 실행'}
+                  </button>
+                )}
+                {stopped ? (
+                  <button
+                    type="button"
+                    className={`btn ${oneStopped ? '' : 'btn--primary'}`}
+                    onClick={() => void run('clear', () => auroraApi.clearEmergencyStop(operator.client!, reason.trim() || '관리자 해제'))}
+                    disabled={busy !== null}
+                  >
+                    {busy === 'clear' ? '해제 중…' : oneStopped ? '연결 정지 해제' : '정지 해제'}
+                  </button>
+                ) : null}
+              </div>
               <p className="subtle-note">외부 앱에서 이미 시작된 행동은 멈추지 않습니다. 그 앱에서도 직접 멈춰 주세요.</p>
             </section>
 

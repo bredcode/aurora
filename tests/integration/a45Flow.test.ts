@@ -288,6 +288,27 @@ describe('A45 검증 흐름', () => {
     const open = await insertTask({ title: '아직 안 한 일' })
     expect((await call('admin', 'v1_request_verification', open)).data).toMatchObject({ reason: 'TARGET_NOT_SUBMITTED' })
   })
+
+  it('다시 검증 요청: 검증 업무의 다른 앞 업무가 취소됐으면 맡긴 척하지 않고 알린다', async () => {
+    const target = await insertTask({ title: '검증할 결과' })
+    const other = await insertTask({ title: '비교 자료' })
+    const check = await insertTask({
+      title: '비교 검증', kind: 'VERIFY', status: 'waiting_dependency', depends_on: [target, other], verification_target_task_id: target,
+    })
+    await submit(target, 'writer')
+    await call('admin', 'v1_cancel_task', other)
+    expect(await statusOf(check)).toBe('blocked')
+
+    const asked = await call('admin', 'v1_request_verification', target)
+    expect(asked).toMatchObject({ ok: false, code: 'CONFLICT', data: { reason: 'DEPENDENCY_DEAD', verifyTaskId: check, canSkip: true } })
+    expect(asked.message).toContain('비교 검증')
+    expect(await statusOf(check)).toBe('blocked')
+
+    // 안내한 대로 하면 검증자가 실제로 가져갈 수 있다.
+    expect((await call('admin', 'v1_review_task', check, 'reopen_without_failed')).ok).toBe(true)
+    expect((await call('admin', 'v1_request_verification', target)).data).toMatchObject({ verifyTaskId: check, created: false })
+    expect((await verify(check, 'pass')).ok).toBe(true)
+  })
 })
 
 describe('A45 승인 기한', () => {
@@ -526,6 +547,21 @@ describe('A45 화면에 주는 정보', () => {
     expect((await call<Overview>('admin', 'v1_home_overview')).data.counts.problems).toBe(0)
 
     expect((await call('writer', 'v1_home_overview')).code).toBe('FORBIDDEN')
+  })
+
+  it('전체 정지가 켜져 있으면 나중에 연결 하나를 멈춰도 홈은 전체 정지로 알린다', async () => {
+    const [{ id }] = await query<{ id: string }>(
+      `with account as (
+         insert into app_private.entities (kind, name, handle, meta) values ('app_account', '앱 계정', 'app-b', '{}') returning id)
+       insert into app_private.entities (kind, name, handle, lifecycle, agent_id, app_account_id, meta)
+       select 'binding', '바인딩 B', 'binding-b', 'active', $1, account.id, '{}' from account returning id`, [await entityId('writer')])
+    const stopOf = async () =>
+      (await call<{ emergencyStop: { scope: string; reason: string } | null }>('admin', 'v1_home_overview')).data.emergencyStop
+    expect((await call('admin', 'v1_emergency_stop', 'binding', id, '이 연결만')).ok).toBe(true)
+    expect(await stopOf()).toMatchObject({ scope: 'binding' })
+    expect((await call('admin', 'v1_emergency_stop', 'global', null, '전부')).ok).toBe(true)
+    expect((await call('admin', 'v1_emergency_stop', 'binding', id, '한 번 더')).ok).toBe(true)
+    expect(await stopOf()).toMatchObject({ scope: 'global', reason: '전부' })
   })
 
   it('에이전트 요청을 화면에서 읽고 답한다', async () => {

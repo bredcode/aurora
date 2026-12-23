@@ -6,12 +6,18 @@ import { RichText } from './RichText'
 const TEXT_KEYS = ['body', 'text', 'markdown', 'answer', 'content']
 
 /** Bookkeeping, not content. It stays in the raw copy below the result. */
-const HIDDEN_KEYS = new Set(['schema', 'restrictedToAdmin', 'summary', ...TEXT_KEYS])
+const HIDDEN_KEYS = new Set(['schema', 'restrictedToAdmin'])
 
 /** What the server adds to a failure report. The reason is content; these are not. */
 const FAILURE_KEYS = new Set(['fromStatus', 'toStatus', 'reportedAt', 'disposition', 'failureCode', 'attemptCount', 'exclusionRecorded'])
 
 const KEY_LABELS: Record<string, string> = {
+  body: '본문',
+  text: '본문',
+  markdown: '본문',
+  answer: '답변',
+  content: '내용',
+  summary: '요약',
   completed: '끝낸 일',
   done: '끝낸 일',
   results: '결과',
@@ -66,23 +72,50 @@ const isInternal = (key: string) => HIDDEN_KEYS.has(key) || /(Id|_id|Ids|Hash|Ve
 const isEmpty = (value: unknown): boolean =>
   value === null || value === undefined || value === '' || (typeof value === 'object' && Object.values(value).every(isEmpty))
 
+type Fields = Record<string, unknown>
+
+const isFields = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** `{ body: { text, items } }` reads like `{ text, items }`, unless a name would be lost. */
+function unwrap(body: Fields): Fields {
+  const key = TEXT_KEYS.find((name) => isFields(body[name]))
+  if (!key) return body
+  const { [key]: inner, ...rest } = body
+  if (Object.keys(inner as Fields).some((name) => name in rest)) return body
+  return unwrap({ ...rest, ...(inner as Fields) })
+}
+
+/** Text as it is, or the paragraphs of `[{ type: 'text', text }]`. Anything richer is a field. */
+function asText(value: unknown): string | null {
+  if (typeof value === 'string') return value.trim() ? value : null
+  if (!Array.isArray(value) || value.length === 0) return null
+  const parts = value.map((item) =>
+    isFields(item) && typeof item.text === 'string' && Object.keys(item).every((name) => name === 'text' || (name === 'type' && item.type === 'text'))
+      ? item.text
+      : null,
+  )
+  return parts.includes(null) ? null : parts.join('\n\n')
+}
+
 /**
  * A result as something to read. A report body is whatever JSON the agent sent, so
  * this shows its text first and every other field under a Korean heading. The screens
- * used to print the JSON itself, or only its hash (A45).
+ * used to print the JSON itself, or only its hash (A45). A field is left out only when
+ * it is bookkeeping, empty, or already on the screen.
  */
 export function ResultView({ body, summary }: { body: Record<string, unknown> | null | undefined; summary?: string }) {
-  const record = body ?? {}
-  const textKey = TEXT_KEYS.find((key) => typeof record[key] === 'string' && (record[key] as string).trim())
-  const nested = TEXT_KEYS.map((key) => record[key]).find(
-    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
-  ) as Record<string, unknown> | undefined
-  const text = textKey ? (record[textKey] as string) : null
+  const record = unwrap(body ?? {})
+  const textKey = TEXT_KEYS.find((key) => asText(record[key]))
+  const text = textKey ? asText(record[textKey]) : null
   const failure = typeof record.failureCode === 'string' ? record.failureCode : null
   const heading = summary ? readableSummary(summary) : ''
-  const fields = Object.entries({ ...record, ...nested }).filter(
+  const shown = [summary, heading, text].flatMap((part) => (part ? [part.trim()] : []))
+  const repeats = (key: string, value: unknown) =>
+    key === textKey || ((key === 'summary' || TEXT_KEYS.includes(key)) && shown.includes(asText(value)?.trim() ?? ''))
+  const fields = Object.entries(record).filter(
     ([key, value]) =>
       !isInternal(key) &&
+      !repeats(key, value) &&
       !isEmpty(value) &&
       // The summary of a failure report already is "code — reason".
       !(failure && (FAILURE_KEYS.has(key) || (key === 'reason' && heading === `${failureLabel(failure)} — ${String(value)}`))),
