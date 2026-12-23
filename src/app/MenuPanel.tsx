@@ -1,12 +1,18 @@
-import { Link, NavLink } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { IconSearch, IconStar } from '../components/icons'
 import { nextTheme, THEME_LABELS, type Preferences, type ThemeMode } from '../lib/preferences'
 import { menuIcon } from './menuIcons'
-import { NAV_GROUPS, NAV_ITEMS, TOOL_ITEMS, type NavItem } from './navigation'
+import { ALL_ITEMS, FOLDED_GROUP, NAV_GROUPS, type NavItem } from './navigation'
 
 interface MenuPanelProps {
   /** Keeps the sidebar and the fullscreen menu from sharing DOM ids. */
   idPrefix: string
+  /**
+   * The fullscreen phone menu: every screen as a large two-column tile, nothing
+   * folded, and stars only while favourites are being edited.
+   */
+  tiles?: boolean
   prefs: Preferences
   query: string
   results: NavItem[]
@@ -17,13 +23,16 @@ interface MenuPanelProps {
 }
 
 /**
- * Search, favourites and the 15 admin menus plus tools (§12.1). The desktop
- * sidebar and the fullscreen phone menu render this same tree, so a menu can
- * never be reachable in one and missing in the other, and the star writes the
- * same local preference from both.
+ * Search, favourites and every screen (§12.1). The desktop sidebar and the
+ * fullscreen phone menu render this same tree, so a menu can never be reachable in
+ * one and missing in the other, and the star writes the same local preference from
+ * both.
+ *
+ * A favourite moves to the top instead of being listed twice (A45).
  */
 export function MenuPanel({
   idPrefix,
+  tiles = false,
   prefs,
   query,
   results,
@@ -33,36 +42,43 @@ export function MenuPanel({
   onNavigate,
 }: MenuPanelProps) {
   const searchId = `${idPrefix}-menu-search`
+  const { pathname } = useLocation()
+  const [editing, setEditing] = useState(false)
+  const showStars = !tiles || editing
 
   const renderItem = (item: NavItem) => {
     const favorite = prefs.favorites.includes(item.path)
     const Icon = menuIcon(item.path)
     return (
       <div className="nav-item" key={`${idPrefix}-${item.path}`}>
-        <NavLink to={item.path} className="nav-link" end={item.path === '/home'} title={item.label} onClick={onNavigate}>
+        <NavLink to={item.path} className="nav-link" end={item.path === '/home'} title={item.hint} onClick={onNavigate}>
           <span className="nav-icon" aria-hidden="true">
             <Icon size={20} />
           </span>
           <span className="nav-text">{item.label}</span>
-          <span className="nav-hint">{item.hint}</span>
         </NavLink>
-        <button
-          type="button"
-          className={`star ${favorite ? 'star--on' : ''}`}
-          aria-label={favorite ? `즐겨찾기 해제: ${item.label}` : `즐겨찾기 추가: ${item.label}`}
-          aria-pressed={favorite}
-          onClick={() => onToggleFavorite(item.path)}
-        >
-          <IconStar size={16} filled={favorite} />
-        </button>
+        {showStars ? (
+          <button
+            type="button"
+            className={`star ${favorite ? 'star--on' : ''}`}
+            aria-label={favorite ? `즐겨찾기 해제: ${item.label}` : `즐겨찾기 추가: ${item.label}`}
+            aria-pressed={favorite}
+            onClick={() => onToggleFavorite(item.path)}
+          >
+            <IconStar size={16} filled={favorite} />
+          </button>
+        ) : null}
       </div>
     )
   }
 
+  const groupItems = (group: string) =>
+    ALL_ITEMS.filter((item) => item.group === group && !prefs.favorites.includes(item.path))
+
   return (
     <>
       <div className="field search-field">
-        <label className="label" htmlFor={searchId}>
+        <label className="label visually-hidden" htmlFor={searchId}>
           메뉴 검색
         </label>
         <div className="search-control">
@@ -74,7 +90,7 @@ export function MenuPanel({
             className="input"
             type="search"
             value={query}
-            placeholder="업무, 승인, 보고서…"
+            placeholder="메뉴 찾기"
             autoComplete="off"
             onChange={(event) => onQueryChange(event.target.value)}
           />
@@ -105,27 +121,43 @@ export function MenuPanel({
         ) : null}
       </div>
 
-      <nav className="nav" aria-label="화면">
+      <nav className={`nav${tiles ? ' nav--tiles' : ''}`} aria-label="화면">
         {favorites.length > 0 ? (
           <div className="nav-group">
-            <span className="nav-label" aria-hidden="true">
-              즐겨찾기
-            </span>
+            <span className="nav-label">즐겨찾기</span>
             {favorites.map(renderItem)}
           </div>
-        ) : (
-          <p className="help nav-empty">별표로 자주 쓰는 메뉴를 고정할 수 있습니다.</p>
-        )}
+        ) : null}
 
-        {NAV_GROUPS.map((group) => (
-          <div className="nav-group" key={`${idPrefix}-${group}`}>
-            <span className="nav-label" aria-hidden="true">
-              {group}
-            </span>
-            {(group === '도구' ? TOOL_ITEMS : NAV_ITEMS.filter((item) => item.group === group)).map(renderItem)}
-          </div>
-        ))}
+        {NAV_GROUPS.map((group) => {
+          const items = groupItems(group)
+          if (items.length === 0) return null
+          if (group === FOLDED_GROUP && !tiles) {
+            return (
+              <details
+                className="nav-group nav-fold"
+                key={`${idPrefix}-${group}`}
+                open={items.some((item) => item.path === pathname) || undefined}
+              >
+                <summary className="nav-label">{group}</summary>
+                {items.map(renderItem)}
+              </details>
+            )
+          }
+          return (
+            <div className="nav-group" key={`${idPrefix}-${group}`}>
+              <span className="nav-label">{group}</span>
+              {items.map(renderItem)}
+            </div>
+          )
+        })}
       </nav>
+
+      {tiles ? (
+        <button type="button" className="btn btn--ghost" aria-pressed={editing} onClick={() => setEditing(!editing)}>
+          {editing ? '즐겨찾기 편집 끝내기' : '즐겨찾기 편집'}
+        </button>
+      ) : null}
     </>
   )
 }

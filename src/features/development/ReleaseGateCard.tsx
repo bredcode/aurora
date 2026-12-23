@@ -9,15 +9,23 @@ import {
 } from '../../lib/auroraApi'
 import { useEnvelope } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
-import { ApiFailure, Badge, Empty, Loading, PermissionNote } from '../admin/ui'
+import { ApiFailure, Badge, Empty, FormDisclosure, Loading, PermissionNote } from '../admin/ui'
 
 const GATE_LABELS: Record<string, string> = {
   pr: 'PR',
-  ci: 'CI',
+  ci: '자동 검사',
   review: '검수',
   deploy: '배포',
-  rollback: '원복',
-  smoke: 'Smoke',
+  rollback: '되돌리기',
+  smoke: '화면 점검',
+}
+
+const ENVIRONMENT_LABELS: Record<string, string> = {
+  local: '내 PC',
+  ci: '자동 검사',
+  preview: '미리보기',
+  staging: '시험 서버',
+  production: '운영',
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -25,6 +33,13 @@ const STATUS_LABELS: Record<string, string> = {
   passed: '통과',
   failed: '실패',
   skipped: '건너뜀',
+}
+
+/** Evidence is free-form JSON; only a plain https address becomes a link. */
+function evidenceLinks(gate: ReleaseGate): string[] {
+  return gate.evidence
+    .map((item) => (item as { url?: unknown } | null)?.url)
+    .filter((url): url is string => typeof url === 'string' && url.startsWith('https://'))
 }
 
 function statusBadge(status: string): string {
@@ -50,10 +65,10 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
   const [form, setForm] = useState({
     gateType: 'pr' as ReleaseGateType,
     status: 'passed',
-    prNumber: '8',
+    prNumber: '',
     commitSha: '',
-    branch: 'feat/p7-quota-backup-release',
-    environment: 'ci',
+    branch: '',
+    environment: '',
     summary: '',
     evidence: '',
     note: '',
@@ -94,7 +109,7 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
         note: form.note.trim() || null,
       })
       if (answer.ok) {
-        setMessage('게이트 기록을 남겼습니다.')
+        setMessage('배포 기록을 남겼습니다.')
         setForm((current) => ({ ...current, summary: '', evidence: '', note: '' }))
         list.reload()
       } else {
@@ -109,7 +124,7 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
     <section className="card" aria-labelledby="dev-gates-title">
       <div className="card-head">
         <h2 id="dev-gates-title" className="card-title">
-          배포·원복 게이트 기록
+          배포 기록
         </h2>
         <Badge tone={data?.rollbackAfterLastDeploy === true ? 'badge--warn' : 'badge--muted'}>
           {data?.lastPassedDeployAt ? `마지막 배포 ${formatTime(data.lastPassedDeployAt)}` : '배포 기록 없음'}
@@ -117,7 +132,7 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
       </div>
 
       <ApiFailure error={list.error ?? failure} />
-      {list.loading && !data ? <Loading label="게이트 이력을 불러오는 중…" /> : null}
+      {list.loading && !data ? <Loading label="배포 기록을 불러오는 중…" /> : null}
       {message ? (
         <p className="notice" role="status">
           {message}
@@ -127,57 +142,50 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
       {data ? (
         <>
           <p className="card-text">
-            마지막 통과 배포 커밋 <code className="code-inline">{data.lastPassedDeployCommit ?? '—'}</code> · 마지막 원복{' '}
-            {data.lastPassedRollbackAt ? formatTime(data.lastPassedRollbackAt) : '없음'} ·{' '}
-            {data.rollbackAfterLastDeploy === null
-              ? '배포 기록이 없어 원복 여부를 말하지 않습니다.'
-              : data.rollbackAfterLastDeploy
-                ? '마지막 배포 뒤에 원복이 기록되었습니다.'
-                : '마지막 배포 뒤 원복 기록은 없습니다.'}
+            {data.rollbackAfterLastDeploy === null ? (
+              '아직 배포 기록이 없습니다.'
+            ) : (
+              <>
+                마지막으로 배포한 커밋 <code className="code-inline">{data.lastPassedDeployCommit ?? '—'}</code>.{' '}
+                {data.rollbackAfterLastDeploy
+                  ? `그 뒤 ${formatTime(data.lastPassedRollbackAt)}에 되돌렸습니다.`
+                  : '그 뒤 되돌린 기록은 없습니다.'}
+              </>
+            )}
           </p>
 
           {data.gates.length === 0 ? (
-            <Empty>기록된 배포·원복·CI 게이트가 없습니다.</Empty>
+            <Empty>기록이 없습니다. 배포하거나 되돌린 뒤 아래에서 남겨 두세요.</Empty>
           ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th scope="col">종류</th>
-                    <th scope="col">상태</th>
-                    <th scope="col">PR</th>
-                    <th scope="col">커밋</th>
-                    <th scope="col">환경</th>
-                    <th scope="col">요약</th>
-                    <th scope="col">시각</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.gates.map((gate: ReleaseGate) => (
-                    <tr key={gate.id}>
-                      <td>{GATE_LABELS[gate.gateType] ?? gate.gateType}</td>
-                      <td>
-                        <Badge tone={statusBadge(gate.status)}>{STATUS_LABELS[gate.status] ?? gate.status}</Badge>
-                      </td>
-                      <td>{gate.prNumber ?? '—'}</td>
-                      <td>
-                        <code className="code-inline">{gate.commitSha ?? '—'}</code>
-                      </td>
-                      <td>{gate.environment ?? '—'}</td>
-                      <td>
-                        {gate.summary}
-                        {gate.evidence.length > 0 ? <span className="card-meta"> · 증거 {gate.evidence.length}건</span> : null}
-                      </td>
-                      <td>{formatTime(gate.recordedAt)}</td>
-                    </tr>
+            <ul className="list" aria-label="배포 기록">
+              {data.gates.map((gate: ReleaseGate) => (
+                <li key={gate.id} className="history-item">
+                  <span className="list-row-head">
+                    <strong>{GATE_LABELS[gate.gateType] ?? gate.gateType}</strong>
+                    <Badge tone={statusBadge(gate.status)}>{STATUS_LABELS[gate.status] ?? gate.status}</Badge>
+                  </span>
+                  <span>{gate.summary}</span>
+                  <span className="todo-meta">
+                    {[
+                      formatTime(gate.recordedAt),
+                      gate.prNumber ? `PR ${gate.prNumber}번` : null,
+                      gate.commitSha ? `커밋 ${gate.commitSha.slice(0, 7)}` : null,
+                      gate.environment ? (ENVIRONMENT_LABELS[gate.environment] ?? gate.environment) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  {evidenceLinks(gate).map((url, index) => (
+                    <a key={url} href={url} target="_blank" rel="noreferrer noopener">
+                      증거 {index + 1}
+                    </a>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </li>
+              ))}
+            </ul>
           )}
 
-          <div className="form">
-            <h3 className="card-title">게이트 기록 추가</h3>
+          <FormDisclosure title="배포 기록 추가">
             <div className="grid grid-2">
               <div className="field">
                 <label className="label" htmlFor="gate-type">
@@ -228,7 +236,7 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
               </div>
               <div className="field">
                 <label className="label" htmlFor="gate-commit">
-                  커밋{needsDeploy ? ' (배포·원복 필수)' : ''}
+                  커밋{needsDeploy ? ' (배포·되돌리기 필수)' : ''}
                 </label>
                 <input
                   id="gate-commit"
@@ -252,7 +260,7 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
               </div>
               <div className="field">
                 <label className="label" htmlFor="gate-env">
-                  환경{needsDeploy ? ' (배포·원복 필수)' : ''}
+                  환경{needsDeploy ? ' (배포·되돌리기 필수)' : ''}
                 </label>
                 <select
                   id="gate-env"
@@ -260,12 +268,12 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
                   value={form.environment}
                   onChange={(event) => setForm({ ...form, environment: event.target.value })}
                 >
-                  <option value="">—</option>
-                  <option value="local">local</option>
-                  <option value="ci">ci</option>
-                  <option value="preview">preview</option>
-                  <option value="staging">staging</option>
-                  <option value="production">production</option>
+                  <option value="">고르지 않음</option>
+                  {Object.entries(ENVIRONMENT_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -306,19 +314,19 @@ export function ReleaseGateCard({ client }: { client: SupabaseClient }) {
               />
             </div>
             <button type="button" className="btn" onClick={() => void save()} disabled={busy || !canRecord}>
-              {busy ? '기록하는 중…' : '게이트 기록 저장'}
+              {busy ? '기록하는 중…' : '기록 저장'}
             </button>
             {!canRecord ? (
               <PermissionNote>
                 요약과 필수 항목({needsPr ? 'PR 번호' : '커밋'})이 맞아야 서버가 기록합니다.
               </PermissionNote>
             ) : null}
-          </div>
+          </FormDisclosure>
         </>
       ) : null}
 
-      {!list.loading && !data && !list.error ? <Empty>게이트 이력을 불러오지 못했습니다.</Empty> : null}
-      <PermissionNote>{data?.note ?? 'GitHub Actions 로그가 원본이며, 이 화면은 배포를 실행하지 않습니다.'}</PermissionNote>
+      {!list.loading && !data && !list.error ? <Empty>배포 기록을 불러오지 못했습니다.</Empty> : null}
+      <PermissionNote>확인한 것을 직접 적어 두는 곳입니다. 자동 검사 결과의 원본은 GitHub Actions입니다.</PermissionNote>
     </section>
   )
 }

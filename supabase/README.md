@@ -1,7 +1,8 @@
 # supabase/ — 마이그레이션과 1회 부트스트랩
 
 이 디렉터리는 AURORA의 DB 계약입니다. P1·P2 마이그레이션은 2026-12-11 운영 프로젝트에 적용되어
-admin·agent 라이브 왕복을 확인했고(사용자 확인), **P3~P8 마이그레이션은 아직 적용 전입니다.**
+admin·agent 라이브 왕복을 확인했습니다(사용자 확인). 그 뒤 파일의 적용 여부는 저장소에 기록이 없으니 적용 전에
+확인합니다. **A45는 아직 적용 전입니다**(`docs/RUNBOOK.md` 2-9).
 P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P4·P5에, P7은 P6의
 `v1_get_ops_summary`·`v1_get_settings`와 P1·P4의 생성 RPC에, P8은 P7의 보호 모드 게이트(`write_gate`)에
 의존하므로 순서를 지켜야 합니다. 적용은 PR 검토·승인 뒤 사용자(또는
@@ -29,6 +30,8 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
 | `migrations/20261213140000_a25_capability_mismatch_exclusion.sql` | A25(D-087): `CAPABILITY_MISMATCH` 반납자를 `payload.excludedAgentIds`에 누적하고 시도 횟수를 되돌리며, `claim_task_eligible`이 제외자를 거절. `review_coding_authors`에 `codingAuthorIds`·`codingAuthorHandles`·`codingAuthorEmails` 경로 추가 |
 | `migrations/20261214120000_a26_agent_task_feed_eligibility.sql` | A26(D-088): `v1_list_agent_tasks`의 열린 일감 분기를 `claim_task_eligible`로 판정 — 에이전트 피드에서 자기 리뷰 금지·제외·역량 불일치 일감을 숨긴다(관리자는 전체, 빈 `search_path`) |
 | `migrations/20261217090000_a43_agent_approvals.sql` | A43(D-103): 에이전트가 연락처 없이 총괄에게 승인·질문을 올린다 — 테이블 `agent_approvals`(requester·task·title·summary·action_type·payload≤16KB·pending/approved/rejected/expired·expires_at 7일)와 `v1_agent_api` 액션 `request_approval`·`approval_status`·`approvals`·`approval_resolve`, `agent_feed_for` 응답에 `approvals`·`approvalsPending` 추가 |
+| `migrations/20261222140000_a44_external_auth_binding_fix.sql` | A44(D-105): 외부 서비스 로그인 실패가 운영센터 바인딩을 잠그지 않게 하고(`BLOCKED_EXTERNAL_AUTH`), `connection_error_confirmed` 바인딩을 성공한 API 호출에서 복구 |
+| `migrations/20261223100000_a45_flow_fixes_and_home_overview.sql` | A45(D-106): 검증·승인 기한·계획 중지·재시도·알림·관제 집계 수정(함수 16개 본문, 트리거 2개, `notifications.resolved_at`)과 `v1_home_overview`·`v1_request_verification`·`v1_list_agent_requests`·`v1_resolve_agent_request` 추가. A44 다음에 적용, 적용·원복은 RUNBOOK 2-9 |
 | `functions/admin-update-password/` | Edge Function(Deno): 호출자 JWT 검증 → service_role RPC로 admin/대상 판정 → `auth.admin.updateUserById`로 비밀번호 변경 → 감사 이벤트. 감사 기록이 실패하면 성공을 실패로 뒤집지 않되 200 응답에 `audit: 'failed'`·경고 문구를 함께 싣고 서버 로그에 남깁니다(조용히 삼키지 않음). 배포는 사람이 승인 후 수행(`docs/RUNBOOK.md` 2-2h) |
 | `seed/0001_admin_entity.sql.example` | 관리자 Auth 계정과 entities 행을 연결하는 **1회 수동** SQL 템플릿 |
 | `seed/0002_app_bindings.sql.example` | 앱·계정·바인딩을 등록하는 **1회 수동** SQL 템플릿(placeholder 치환) |

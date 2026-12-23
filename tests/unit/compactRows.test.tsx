@@ -78,7 +78,7 @@ function setup(handlers: Record<string, Handler>) {
 }
 
 function renderPage(ui: React.ReactElement) {
-  return render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{ui}</MemoryRouter>)
+  return render(<MemoryRouter>{ui}</MemoryRouter>)
 }
 
 function task(id: string, title: string, status = 'open') {
@@ -130,7 +130,7 @@ beforeEach(() => {
 describe('compact rows — /tasks', () => {
   it('opens one task from its summary row and closes it with Escape, returning focus to that row', async () => {
     setup({
-      v1_list_tasks: () => envelope({ tasks: [task('t-1', '첫 업무'), task('t-2', '둘째 업무')], count: 2, total: 2, offset: 0, limit: 25, nextOffset: null }),
+      v1_list_tasks: () => envelope({ tasks: [task('t-1', '첫 업무', 'submitted'), task('t-2', '둘째 업무')], count: 2, total: 2, offset: 0, limit: 25, nextOffset: null }),
     })
     const user = userEvent.setup()
     renderPage(<TasksPage />)
@@ -142,9 +142,10 @@ describe('compact rows — /tasks', () => {
     await user.click(first)
     const sheet = await screen.findByRole('dialog')
     expect(first).toHaveAttribute('aria-expanded', 'true')
-    // The whole task lives in the detail: objective, review and cancel controls.
+    // The whole task lives in the detail: the objective and what can be decided now.
     expect(within(sheet).getByText('첫 업무 목표')).toBeInTheDocument()
-    expect(within(sheet).getByRole('button', { name: '검수 적용' })).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: '확인했음 · 완료' })).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: '다시 시키기' })).toBeInTheDocument()
     expect(document.activeElement?.getAttribute('aria-label')).toBe('상세 닫기')
 
     await user.keyboard('{Escape}')
@@ -185,7 +186,7 @@ describe('compact rows — /tasks', () => {
 describe('compact rows — action failures stay visible', () => {
   it('shows a refused review inside the task sheet that is still open', async () => {
     setup({
-      v1_list_tasks: () => envelope({ tasks: [task('t-1', '첫 업무')], count: 1, total: 1, offset: 0, limit: 25, nextOffset: null }),
+      v1_list_tasks: () => envelope({ tasks: [task('t-1', '첫 업무', 'submitted')], count: 1, total: 1, offset: 0, limit: 25, nextOffset: null }),
       v1_review_task: () =>
         envelope(null, { ok: false, code: 'INVALID_TRANSITION', message: '이미 완료된 업무입니다.' }),
     })
@@ -194,10 +195,10 @@ describe('compact rows — action failures stay visible', () => {
 
     await user.click(await screen.findByRole('button', { name: /첫 업무/ }))
     const sheet = await screen.findByRole('dialog')
-    await user.click(within(sheet).getByRole('button', { name: '검수 적용' }))
+    await user.click(within(sheet).getByRole('button', { name: '확인했음 · 완료' }))
 
     expect(await within(sheet).findByText('이미 완료된 업무입니다.')).toBeInTheDocument()
-    expect(within(sheet).getByRole('button', { name: '검수 적용' })).toBeEnabled()
+    expect(within(sheet).getByRole('button', { name: '확인했음 · 완료' })).toBeEnabled()
   })
 })
 
@@ -238,7 +239,7 @@ describe('compact rows — /reports', () => {
     const row = await screen.findByRole('button', { name: /공식 공고 확인/ })
     await user.click(row)
     const sheet = await screen.findByRole('dialog')
-    await waitFor(() => expect(within(sheet).getByText(/본문 전체/)).toBeInTheDocument())
+    await waitFor(() => expect(within(sheet).getByText('본문 전체')).toBeInTheDocument())
 
     // The fetched report must not keep the sheet alive after the selection clears.
     await user.click(within(sheet).getByRole('button', { name: '상세 닫기' }))
@@ -310,8 +311,8 @@ describe('compact rows — one detail at a time', () => {
     const user = userEvent.setup()
     renderPage(<MigrationPage />)
 
-    const first = await screen.findByRole('listitem', { name: '이관 단위 첫 단위' })
-    const second = screen.getByRole('listitem', { name: '이관 단위 둘째 단위' })
+    const first = await screen.findByRole('listitem', { name: '옮길 업무 첫 단위' })
+    const second = screen.getByRole('listitem', { name: '옮길 업무 둘째 단위' })
     await user.click(within(first).getAllByRole('button')[0])
     expect(await screen.findAllByRole('dialog')).toHaveLength(1)
 
@@ -358,8 +359,8 @@ describe('compact rows — /approvals', () => {
 
     const row = await screen.findByRole('button', { name: /결제 없는 게시/ })
     // The row answers "is this urgent" without opening: risk and expiry.
-    expect(within(row).getByText(/위험도 HIGH/)).toBeInTheDocument()
-    expect(within(row).getByText(/만료/)).toBeInTheDocument()
+    expect(within(row).getByText('위험 높음')).toBeInTheDocument()
+    expect(within(row).getByText(/기한/)).toBeInTheDocument()
     expect(screen.queryByText(/abcdef0123456789/)).not.toBeInTheDocument()
 
     await user.click(row)

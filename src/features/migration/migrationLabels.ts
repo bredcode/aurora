@@ -5,11 +5,11 @@
  */
 
 export const MIGRATION_STAGE_LABELS: Record<string, string> = {
-  imported_readonly: '읽기 전용 수집',
-  shadow_compared: '비교 운전',
+  imported_readonly: '가져옴',
+  shadow_compared: '비교함',
   cutover_approved: '전환 승인',
-  active_in_aurora: '오로라 활성',
-  rolled_back: '원복',
+  active_in_aurora: 'AURORA에서 운영',
+  rolled_back: '되돌림',
 }
 
 export function migrationStageLabel(value: string | null | undefined): string {
@@ -46,16 +46,16 @@ export function actionKindLabel(value: string | null | undefined): string {
 
 /** Why a cutover button is off, in words a person can act on. */
 export const CUTOVER_BLOCKER_LABELS: Record<string, string> = {
-  SOURCE_NOT_VERIFIED: '출처(레거시 원본) 확인이 기록되지 않았습니다.',
-  SHADOW_COMPARISON_REQUIRED: '비교 운전 기록이 없습니다.',
-  SHADOW_FIELDS_INCOMPLETE: '필수 7개 필드를 모두 비교한 새로운 기록이 필요합니다.',
-  SHADOW_MISMATCH_OPEN: '최신 비교에 불일치가 있어 전환할 수 없습니다.',
-  TASK_MISSING: '중앙 업무가 연결되어 있지 않습니다.',
-  TASK_NOT_PARKED: '중앙 업무가 대기(차단) 상태가 아닙니다.',
+  SOURCE_NOT_VERIFIED: '원래 자료를 확인했다는 기록이 없습니다.',
+  SHADOW_COMPARISON_REQUIRED: '비교한 기록이 없습니다.',
+  SHADOW_FIELDS_INCOMPLETE: '필수 항목 7개를 모두 비교한 새 기록이 필요합니다.',
+  SHADOW_MISMATCH_OPEN: '마지막 비교에서 다른 점이 있었습니다.',
+  TASK_MISSING: '연결된 AURORA 업무가 없습니다.',
+  TASK_NOT_PARKED: 'AURORA 업무가 멈춤 상태가 아닙니다.',
   EFFECT_KEY_REQUIRED: '외부 행동 중복 방지 키가 없습니다.',
-  EFFECT_KEY_TAKEN: '같은 외부 행동 키를 다른 업무가 이미 사용하고 있습니다.',
-  ITEM_ROLLED_BACK: '원복된 단위입니다. 다시 수집해야 합니다.',
-  ITEM_NOT_FOUND: '이관 단위를 찾지 못했습니다.',
+  EFFECT_KEY_TAKEN: '같은 외부 행동을 다른 업무가 이미 맡고 있습니다.',
+  ITEM_ROLLED_BACK: '되돌린 업무입니다. 다시 가져와야 합니다.',
+  ITEM_NOT_FOUND: '옮길 업무를 찾지 못했습니다.',
 }
 
 export function cutoverBlockerLabel(code: string): string {
@@ -63,7 +63,7 @@ export function cutoverBlockerLabel(code: string): string {
 }
 
 export const SOURCE_SYSTEM_LABELS: Record<string, string> = {
-  'event-entries': '기존 event-entries 응모·게시 업무',
+  'event-entries': '기존 응모·게시 업무',
 }
 
 export function sourceSystemLabel(value: string | null | undefined): string {

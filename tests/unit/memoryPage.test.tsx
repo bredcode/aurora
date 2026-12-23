@@ -5,7 +5,7 @@
  * an expired memory is labelled, a conflict needs an explicit admin decision and
  * the version history shows the earlier row instead of hiding it.
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -197,7 +197,7 @@ function setup(options: { role?: 'admin' | 'agent' } = {}) {
 
 function renderPage() {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <MemoryPage />
     </MemoryRouter>,
   )
@@ -212,24 +212,26 @@ describe('/memory', () => {
     setup()
     renderPage()
 
-    expect(await screen.findByRole('heading', { name: '기억 검색' })).toBeInTheDocument()
-    expect((await screen.findAllByText('창고 수령')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/사용자 지시/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/전역 정책|워크스페이스/).length).toBeGreaterThan(0)
-    expect(screen.getByText('만료')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '기억 충돌 검토' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '기억 2건' })).toBeInTheDocument()
+    const list = screen.getByRole('list', { name: '기억 검색 결과' })
+    expect(within(list).getByText('창고 수령')).toBeInTheDocument()
+    expect(within(list).getByText('사용자 지시')).toBeInTheDocument()
+    expect(within(list).getByText(/워크스페이스/)).toBeInTheDocument()
+    expect(within(list).getByText(/기한 지남/)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '결정이 필요한 기억' })).toBeInTheDocument()
     // The disputed body is one tap in, inside its own detail sheet.
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: /창고 수령.*v1/ }))
-    expect(await screen.findByText(/토요일도 공식 공지로 확인되지 않았다|토요일 수령은 공식 공지로 확인되지 않았다/)).toBeInTheDocument()
+    await user.click(within(list).getByRole('button', { name: /창고 수령/ }))
+    expect(await screen.findByText(/토요일 수령은 공식 공지로 확인되지 않았다/)).toBeInTheDocument()
   })
 
   it('never offers a secret sensitivity in the proposal form', async () => {
     setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '기억 제안' })
-    const sensitivity = screen.getByLabelText('sensitivity')
+    await userEvent.click(await screen.findByText('기억 추가하기'))
+    const sensitivity = screen.getByLabelText('공개 범위')
+    expect(sensitivity.querySelectorAll('option')).toHaveLength(4)
     const values = Array.from(sensitivity.querySelectorAll('option')).map((option) => option.getAttribute('value'))
     expect(values).not.toContain('secret')
   })
@@ -239,11 +241,10 @@ describe('/memory', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '기억 제안' })
-
-    await user.type(screen.getByLabelText('키'), 'benefit/depot')
-    await user.type(screen.getByLabelText('본문'), '토요일도 13시까지 운영한다.')
-    await user.click(screen.getByRole('button', { name: '기억 제안' }))
+    await user.click(await screen.findByText('기억 추가하기'))
+    await user.type(screen.getByLabelText('이름 (영문 키)'), 'benefit/depot')
+    await user.type(screen.getByLabelText('내용'), '토요일도 13시까지 운영한다.')
+    await user.click(screen.getByRole('button', { name: '기억 저장' }))
 
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith(
@@ -259,7 +260,7 @@ describe('/memory', () => {
       ),
     )
     expect(await screen.findByText(/같은 키의 활성 기억과 충돌합니다/)).toBeInTheDocument()
-    expect(screen.getByText(/검증 업무 task-verify/)).toBeInTheDocument()
+    expect(screen.getByText(/확인 업무를 함께 만들었습니다/)).toBeInTheDocument()
   })
 
   it('requires an explicit admin decision for a disputed memory', async () => {
@@ -267,9 +268,9 @@ describe('/memory', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '기억 충돌 검토' })
-    await user.click(screen.getByRole('button', { name: /창고 수령.*제안자/ }))
-    await user.click(await screen.findByRole('button', { name: '검증된 사실로 승인' }))
+    const conflicts = await screen.findByRole('list', { name: '결정이 필요한 기억 목록' })
+    await user.click(within(conflicts).getByRole('button', { name: /창고 수령/ }))
+    await user.click(await screen.findByRole('button', { name: '맞는 내용으로 승인' }))
 
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith(
@@ -290,24 +291,29 @@ describe('/memory', () => {
     setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '기억 검색' })
-    await user.click(screen.getByRole('button', { name: /창고 수령.*v1/ }))
+    const results = await screen.findByRole('list', { name: '기억 검색 결과' })
+    await user.click(within(results).getByRole('button', { name: /창고 수령/ }))
     expect(await screen.findAllByRole('dialog')).toHaveLength(1)
     expect(screen.getByRole('dialog')).toHaveTextContent(/토요일 수령은 공식 공지로 확인되지 않았다/)
 
-    await user.click(screen.getByRole('button', { name: /창고 수령.*제안자/ }))
+    const conflicts = await screen.findByRole('list', { name: '결정이 필요한 기억 목록' })
+    await user.click(within(conflicts).getByRole('button', { name: /창고 수령/ }))
     const sheets = await screen.findAllByRole('dialog')
     expect(sheets).toHaveLength(1)
     expect(sheets[0]).toHaveTextContent(/토요일도 13시까지 운영한다/)
   })
 
   it('hides the conflict inbox and deprecate action from an executor', async () => {
+    const user = userEvent.setup()
     setup({ role: 'agent' })
     renderPage()
 
-    await screen.findByRole('heading', { name: '기억 제안' })
-    expect(screen.queryByRole('heading', { name: '기억 충돌 검토' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '폐기 표시' })).not.toBeInTheDocument()
+    expect(await screen.findByText('기억 추가하기')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '결정이 필요한 기억' })).not.toBeInTheDocument()
+    const list = await screen.findByRole('list', { name: '기억 검색 결과' })
+    await user.click(within(list).getByRole('button', { name: /창고 수령/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '더 이상 쓰지 않기' })).not.toBeInTheDocument()
   })
 
   it('lists the earlier version in the history and offers a restore for an admin', async () => {
@@ -315,9 +321,9 @@ describe('/memory', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '버전 이력' })
-    await user.type(screen.getByLabelText('이력 키'), 'benefit/depot')
-    await user.click(screen.getByRole('button', { name: '이력 조회' }))
+    await user.click(await screen.findByText('이름으로 이전 버전 찾기'))
+    await user.type(screen.getByLabelText('기억 이름 (영문 키)'), 'benefit/depot')
+    await user.click(screen.getByRole('button', { name: '이전 버전 찾기' }))
 
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith('v1_list_knowledge_versions', {
@@ -327,8 +333,8 @@ describe('/memory', () => {
         p_limit: 20,
       }),
     )
-    expect(await screen.findByText('v2')).toBeInTheDocument()
-    expect(screen.getByText('v1')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '이 버전으로 원복' })).toBeInTheDocument()
+    expect(await screen.findByText('2번째 버전 · 사용 중')).toBeInTheDocument()
+    expect(screen.getByText('1번째 버전 · 이전 버전')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '이 버전으로 되돌리기' })).toBeInTheDocument()
   })
 })

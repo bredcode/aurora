@@ -1,4 +1,7 @@
 import { FAILURE_CODES, PARTIAL_COMPLETIONS, failureEntry } from '../../domain/failureCode'
+import { failureLabel as shortFailureLabel, taskStatusLabel } from '../admin/labels'
+import { FormDisclosure } from '../admin/ui'
+import { availabilityLabel, lifecycleLabel } from './agentLabels'
 import type { BindingSummary, TaskSummary } from '../../lib/auroraApi'
 import type { FailureDraft } from './failureDraft'
 import { ObservedAtField } from './ObservedAtField'
@@ -11,6 +14,8 @@ export interface FailureReportCardProps {
   canSubmit: boolean
   disabledReason: string
   busy: boolean
+  /** Shown open while an AI holds the task. */
+  open?: boolean
   bindings: BindingSummary[]
   /** The failure report needs the live lease token (admin may omit it). */
   needsToken: boolean
@@ -34,6 +39,7 @@ export function FailureReportCard({
   canSubmit,
   disabledReason,
   busy,
+  open,
   bindings,
   needsToken,
   hasToken,
@@ -43,24 +49,18 @@ export function FailureReportCard({
   const selected = draft.failureCode ? failureEntry(draft.failureCode) : null
 
   return (
-    <section className="card" aria-labelledby="failure-title">
-      <div className="card-head">
-        <h2 className="card-title" id="failure-title">
-          실패 / 부분 결과 보고
-        </h2>
-        <span className={`badge ${canSubmit ? 'badge--ok' : 'badge--muted'}`}>
-          {canSubmit ? '서버 보고 가능' : '대기'}
-        </span>
-      </div>
+    <FormDisclosure title="실패 / 부분 결과 보고" open={open}>
       <p className="card-text">
-        작업을 끝내지 못했거나 일부만 확인했을 때 씁니다. 고른 실패 코드에 따라 서버가 차단(blocked) 또는
-        재시도(open)로 상태를 정하고, 부분 결과는 체크포인트와 보고서에 남겨 다음 실행자가 이어서 씁니다.
-        임대 토큰은 화면·복사문에 표시하지 않습니다.
+        끝내지 못했거나 일부만 확인했을 때 씁니다. 실패 종류에 따라 다시 시도하거나 멈춤으로 바뀌고, 적어 둔
+        부분 결과는 다음 AI가 이어서 씁니다.
       </p>
 
       <div className="field">
         <label className="label" htmlFor="failure-code">
-          실패 코드<span className="req" aria-hidden="true">*</span>
+          실패 코드
+          <span className="req" aria-hidden="true">
+            *
+          </span>
         </label>
         <select
           id="failure-code"
@@ -79,14 +79,17 @@ export function FailureReportCard({
         </select>
         <p className="help" id="failure-code-help">
           {selected
-            ? `${selected.disposition === 'blocked' ? '차단' : '재시도'} 처리 · ${selected.hint}`
-            : '§10.2 목록의 코드만 서버가 받습니다. 응답이 없을 뿐이면 한도 소진이 아니라 NO_CONTACT입니다.'}
+            ? `${selected.disposition === 'blocked' ? '멈춤으로 바뀝니다' : '다시 시도합니다'}. ${selected.hint}`
+            : '응답이 없을 뿐이면 한도 소진이 아니라 NO_CONTACT를 고르세요.'}
         </p>
       </div>
 
       <div className="field">
         <label className="label" htmlFor="failure-reason">
-          실패 사유<span className="req" aria-hidden="true">*</span>
+          실패 사유
+          <span className="req" aria-hidden="true">
+            *
+          </span>
         </label>
         <textarea
           id="failure-reason"
@@ -106,7 +109,7 @@ export function FailureReportCard({
       {bindings.length > 0 ? (
         <div className="field">
           <label className="label" htmlFor="failure-binding">
-            관측 대상 바인딩
+            문제가 생긴 AI 연결
           </label>
           <select
             id="failure-binding"
@@ -119,14 +122,14 @@ export function FailureReportCard({
             <option value="">지정 안 함</option>
             {bindings.map((binding) => (
               <option key={binding.id} value={binding.id}>
-                {binding.name} ({binding.lifecycle ?? '—'} · {binding.availability})
+                {binding.name} ({lifecycleLabel(binding.lifecycle)} ·{' '}
+                {availabilityLabel(binding.availability)})
               </option>
             ))}
           </select>
           <p className="help" id="failure-binding-help">
-            한도 소진·EOS·정책 차단 같은 코드는 이 바인딩의 가용 상태에도 관측값으로 기록됩니다. 로그인·권한
-            코드(AUTH_REQUIRED·BLOCKED_EXTERNAL_AUTH)는 외부 서비스 인증 문제라 바인딩을 잠그지 않습니다. 본인에게
-            연결된 바인딩만 고를 수 있습니다.
+            한도 소진이나 서비스 종료는 이 연결의 상태에도 기록됩니다. 외부 서비스의 로그인·권한 문제는 연결을
+            막지 않습니다.
           </p>
         </div>
       ) : null}
@@ -208,9 +211,7 @@ export function FailureReportCard({
             name="partialCompletion"
             className="select"
             value={draft.completion}
-            onChange={(event) =>
-              onChange('completion', event.target.value as FailureDraft['completion'])
-            }
+            onChange={(event) => onChange('completion', event.target.value as FailureDraft['completion'])}
           >
             {PARTIAL_COMPLETIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -234,20 +235,17 @@ export function FailureReportCard({
       </div>
       <p className="help" id="failure-submit-reason">
         {disabledReason}
-        {needsToken && !hasToken
-          ? ' 현재 임대 토큰이 없습니다. 작업 가져오기(또는 새로고침 후 임대 복원)로 토큰을 받아야 합니다.'
-          : ''}
+        {needsToken && !hasToken ? ' 이 업무를 맡은 상태가 아닙니다. 작업 가져오기를 먼저 누르세요.' : ''}
       </p>
       {task ? (
         <p className="card-meta">
-          대상 업무 <span className="code-inline">{task.id}</span> · 현재 상태 {task.status}
-          {task.failureCode ? ` · 마지막 실패 ${task.failureCode}` : ''}
+          {task.title} · {taskStatusLabel(task.status)}
+          {task.failureCode ? ` · 지난 실패 ${shortFailureLabel(task.failureCode) ?? task.failureCode}` : ''}
         </p>
       ) : null}
       {requestId ? (
         <p className="help">
-          같은 내용으로 다시 보고하면 같은 request_id{' '}
-          <span className="code-inline">{requestId}</span> 로 재전송되어 보고서가 중복되지 않습니다.
+          답을 받지 못한 보고가 있습니다. 같은 내용으로 다시 보내도 보고서는 하나만 남습니다.
         </p>
       ) : null}
       {message ? (
@@ -255,6 +253,6 @@ export function FailureReportCard({
           {message}
         </p>
       ) : null}
-    </section>
+    </FormDisclosure>
   )
 }

@@ -9,10 +9,9 @@ import {
   type VerificationVerdict,
 } from '../../lib/auroraApi'
 import { newRequestId } from '../../lib/requestId'
-import {
-  OPERATIONAL_TASK_STATUS_LABEL_KO,
-  isOperationalStatus,
-} from '../../domain/taskStatus'
+import { OPERATIONAL_TASK_STATUS_LABEL_KO, isOperationalStatus } from '../../domain/taskStatus'
+import { FormDisclosure } from '../admin/ui'
+import { messageKindLabel, riskLabel, taskKindLabel } from '../admin/labels'
 import { formatTime } from './agentLabels'
 
 export interface CollaborationCardProps {
@@ -24,10 +23,10 @@ export interface CollaborationCardProps {
 type Busy = null | 'load' | 'send' | 'verify'
 
 const VERDICT_OPTIONS: { value: VerificationVerdict; label: string }[] = [
-  { value: 'pass', label: '통과 (pass)' },
+  { value: 'pass', label: '통과' },
   { value: 'pass_with_caveat', label: '조건부 통과' },
   { value: 'needs_revision', label: '수정 필요' },
-  { value: 'disputed', label: '이견 (disputed)' },
+  { value: 'disputed', label: '의견 다름' },
   { value: 'unverifiable', label: '검증 불가' },
 ]
 
@@ -137,7 +136,7 @@ export function CollaborationCard({ client, session, task }: CollaborationCardPr
     if (result.ok && result.data) {
       setVerdictSummary('')
       setNotice(
-        `검증 결과를 제출했습니다: ${result.data.verdict} → 대상 ${statusLabel(result.data.targetStatus)}` +
+        `검증 결과를 제출했습니다. 대상 업무 ${statusLabel(result.data.targetStatus)}` +
           (result.data.approvalRequired ? ' · 관리자 승인 대기' : ''),
       )
     } else {
@@ -152,38 +151,27 @@ export function CollaborationCard({ client, session, task }: CollaborationCardPr
   const canVerify = isVerifyTask && task?.status === 'claimed'
 
   return (
-    <section className="card" aria-labelledby="collab-title">
-      <div className="card-head">
-        <h2 className="card-title" id="collab-title">
-          추가 요청 · 협업
-        </h2>
-        <span className="badge badge--wait">v1_send_message</span>
-      </div>
-
+    <FormDisclosure title="요청·검증" open={isVerifyTask}>
       {!task ? (
         <p className="card-text">위에서 업무를 고르면 그 업무의 대화가 열립니다.</p>
       ) : (
         <>
           <p className="card-text">
-            <strong>{task.title}</strong> · <span className="code-inline">{task.kind}</span> ·{' '}
-            {statusLabel(task.status)}
-            {task.verificationLevel ? ` · 검증 레벨 ${task.verificationLevel}` : ''}
-            {typeof task.depth === 'number' ? ` · 깊이 ${task.depth}` : ''}
-            {task.risk ? ` · 위험 ${task.risk}` : ''}
+            <strong>{task.title}</strong> · {taskKindLabel(task.kind)} · {statusLabel(task.status)}
+            {task.risk ? ` · 위험 ${riskLabel(task.risk)}` : ''}
           </p>
 
           {task.status === 'waiting_dependency' ? (
             <p className="notice">
-              선행 업무가 끝나기를 기다립니다. 선행 업무가 완료되면 서버가 자동으로 실행 가능 상태로
-              엽니다.
+              먼저 끝나야 하는 업무를 기다립니다. 끝나면 자동으로 시작할 수 있게 됩니다.
             </p>
           ) : null}
 
           {task.status === 'waiting_approval' ? (
             <p className="notice notice--warn">
               관리자 승인 대기 중입니다.{' '}
-              {task.approvalExpiresAt ? `승인 만료 ${formatTime(task.approvalExpiresAt)}.` : ''}{' '}
-              승인·반려는 <span className="code-inline">/planning</span>에서 관리자가 결정합니다.
+              {task.approvalExpiresAt ? `기한 ${formatTime(task.approvalExpiresAt)}.` : ''} 관리자가 승인
+              화면에서 결정합니다.
             </p>
           ) : null}
 
@@ -199,20 +187,14 @@ export function CollaborationCard({ client, session, task }: CollaborationCardPr
           <h3 className="card-title">대화</h3>
           {busy === 'load' ? <p className="card-text">대화를 불러오는 중…</p> : null}
           {busy !== 'load' && messages.length === 0 ? (
-            <p className="card-text">
-              아직 대화가 없습니다. 업무 분할·권한·확인이 필요한 부분을 아래에 남기면 thread로
-              저장됩니다.
-            </p>
+            <p className="card-text">아직 대화가 없습니다. 확인이 필요한 것을 아래에 남기세요.</p>
           ) : null}
           {messages.length > 0 ? (
             <ul className="list">
               {messages.map((message) => (
                 <li key={message.id}>
                   <strong>{message.authorName ?? '알 수 없음'}</strong>{' '}
-                  <span className="code-inline">{message.kind}</span> {message.text}
-                  {message.revisionOf ? (
-                    <span className="help"> · 정정 대상 {message.revisionOf.slice(0, 8)}</span>
-                  ) : null}
+                  <span className="card-meta">{messageKindLabel(message.kind)}</span> {message.text}
                 </li>
               ))}
             </ul>
@@ -251,10 +233,7 @@ export function CollaborationCard({ client, session, task }: CollaborationCardPr
           {isVerifyTask ? (
             <form className="form" onSubmit={handleVerification} noValidate>
               <h3 className="card-title">검증 결과 제출</h3>
-              <p className="help">
-                중요 업무(레벨 2 이상)는 작성자와 다른 에이전트만 독립 검증으로 인정됩니다. 서버가
-                작성자·임대·라운드를 확인하고 거절하면 그대로 표시됩니다.
-              </p>
+              <p className="help">결과를 만든 AI는 자기 일을 검증할 수 없습니다.</p>
               <div className="field">
                 <label className="label" htmlFor="collab-verdict">
                   판정
@@ -275,7 +254,10 @@ export function CollaborationCard({ client, session, task }: CollaborationCardPr
               </div>
               <div className="field">
                 <label className="label" htmlFor="collab-verdict-summary">
-                  검증 요약<span className="req" aria-hidden="true">*</span>
+                  검증 요약
+                  <span className="req" aria-hidden="true">
+                    *
+                  </span>
                 </label>
                 <textarea
                   id="collab-verdict-summary"
@@ -300,6 +282,6 @@ export function CollaborationCard({ client, session, task }: CollaborationCardPr
           ) : null}
         </>
       )}
-    </section>
+    </FormDisclosure>
   )
 }

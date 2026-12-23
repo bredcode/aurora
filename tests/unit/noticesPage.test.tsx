@@ -114,7 +114,7 @@ function setup(handlers: Record<string, Handler>, role: 'admin' | 'agent' = 'adm
 }
 
 function renderPage(ui: React.ReactElement) {
-  return render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{ui}</MemoryRouter>)
+  return render(<MemoryRouter>{ui}</MemoryRouter>)
 }
 
 const LIST = { notices: [NOTICE], count: 1 }
@@ -139,13 +139,13 @@ describe('/notices — A34 공지·회신', () => {
     })
 
     renderPage(<NoticesPage />)
-    await screen.findByLabelText('제목')
+    await userEvent.click(await screen.findByText('공지 쓰기'))
 
     await userEvent.type(screen.getByLabelText('제목'), '키 전환 공지')
-    await userEvent.type(screen.getByLabelText(/요약/), 'API 키로 폴링해 주세요')
-    await userEvent.selectOptions(screen.getByLabelText('대상'), 'handles')
+    await userEvent.type(screen.getByLabelText('내용 (200자까지)'), 'API 키로 폴링해 주세요')
+    await userEvent.selectOptions(screen.getByLabelText('받는 AI'), 'handles')
     await userEvent.click(await screen.findByRole('button', { name: /코난/ }))
-    await userEvent.click(screen.getByRole('button', { name: '공지 발행' }))
+    await userEvent.click(screen.getByRole('button', { name: '공지 보내기' }))
 
     await waitFor(() => {
       expect(client.rpc).toHaveBeenCalledWith('v1_notice_create', {
@@ -170,7 +170,7 @@ describe('/notices — A34 공지·회신', () => {
 
     renderPage(<NoticesPage />)
     const row = await screen.findByRole('button', { name: /API 키 방식으로 전환해 주세요/ })
-    expect(within(row).getByText('미회신 1')).toBeInTheDocument()
+    expect(within(row).getByText('답 없음 1명')).toBeInTheDocument()
 
     await userEvent.click(row)
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith('v1_notice_status', { p_notice_id: 'notice-1' }))
@@ -180,7 +180,7 @@ describe('/notices — A34 공지·회신', () => {
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getAllByText('실패').length).toBeGreaterThan(0)
 
-    await userEvent.click(within(dialog).getByRole('button', { name: '미회신·실패자에게 재공지' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '답 없거나 실패한 AI에게 다시 보내기' }))
     await waitFor(() => {
       expect(client.rpc).toHaveBeenCalledWith('v1_notice_followup', {
         p_notice_id: 'notice-1',
@@ -196,12 +196,12 @@ describe('/notices — A34 공지·회신', () => {
   it('keeps the compose disabled until a title and summary exist', async () => {
     setup({ v1_list_notices: () => envelope({ notices: [], count: 0 }) })
     renderPage(<NoticesPage />)
-    await screen.findByLabelText('제목')
-    const send = screen.getByRole('button', { name: '공지 발행' })
+    await userEvent.click(await screen.findByText('공지 쓰기'))
+    const send = screen.getByRole('button', { name: '공지 보내기' })
     expect(send).toBeDisabled()
     await userEvent.type(screen.getByLabelText('제목'), '제목만')
     expect(send).toBeDisabled()
-    await userEvent.type(screen.getByLabelText(/요약/), '요약 있음')
+    await userEvent.type(screen.getByLabelText('내용 (200자까지)'), '요약 있음')
     expect(send).toBeEnabled()
   })
 })

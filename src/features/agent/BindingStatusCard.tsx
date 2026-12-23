@@ -1,3 +1,4 @@
+import { TechnicalDetails } from '../admin/ui'
 import type { BindingSummary } from '../../lib/auroraApi'
 import {
   availabilityBadge,
@@ -5,6 +6,7 @@ import {
   formatTime,
   lifecycleBadge,
   lifecycleLabel,
+  modeLabel,
 } from './agentLabels'
 
 export interface BindingStatusCardProps {
@@ -24,7 +26,7 @@ export function BindingStatusCard({ bindings, note, emptyText }: BindingStatusCa
     <section className="card" aria-labelledby="binding-title">
       <div className="card-head">
         <h2 className="card-title" id="binding-title">
-          연결된 바인딩
+          내 AI 연결
         </h2>
         <span className={`badge ${note ? 'badge--warn' : bindings.length > 0 ? 'badge--ok' : 'badge--muted'}`}>
           {note ? '조회 오류' : `${bindings.length}건`}
@@ -33,14 +35,14 @@ export function BindingStatusCard({ bindings, note, emptyText }: BindingStatusCa
 
       {note ? (
         <p className="error-text" role="alert">
-          바인딩을 읽지 못했습니다. {note}
+          연결을 읽지 못했습니다. {note}
         </p>
       ) : null}
 
       {!note && bindings.length === 0 ? (
         <p className="card-text">
           {emptyText ??
-            '이 계정에 연결된 바인딩이 없습니다. 앱·계정·바인딩 등록은 관리자가 SQL 시드(supabase/seed/0002_app_bindings.sql.example)로 한 번 수행합니다.'}
+            '이 계정에 연결된 AI 앱이 없습니다. 관리자가 앱 연결 화면에서 등록하면 여기에 보입니다.'}
         </p>
       ) : null}
 
@@ -48,8 +50,7 @@ export function BindingStatusCard({ bindings, note, emptyText }: BindingStatusCa
         <ul className="list">
           {bindings.map((binding) => (
             <li key={binding.id}>
-              <strong>{binding.name}</strong> · {binding.appName ?? '앱 미지정'} /{' '}
-              {binding.accountLabel ?? '계정 미지정'}{' '}
+              <strong>{binding.appName ?? binding.name}</strong> · {binding.accountLabel ?? '계정 미지정'}{' '}
               <span className={`badge ${lifecycleBadge(binding.lifecycle)}`}>
                 {lifecycleLabel(binding.lifecycle)}
               </span>{' '}
@@ -57,24 +58,23 @@ export function BindingStatusCard({ bindings, note, emptyText }: BindingStatusCa
                 {availabilityLabel(binding.availability)}
               </span>
               <div className="task-meta">
-                실행 방식 {binding.mode ?? '미확인'} · 바인딩 ID{' '}
-                <span className="code-inline">{binding.id}</span>
-                {binding.quotaGroup ? ` · quota group ${binding.quotaGroup}` : ''}
-                {binding.userDisabled ? ' · 사용자가 끈 상태' : ''}
+                마지막 접속 {formatTime(binding.lastContactAt)}
+                {binding.userDisabled ? ' · 관리자가 끈 상태' : ''}
               </div>
-              <div className="task-meta">
-                마지막 관측 {formatTime(binding.availabilityObservedAt)} (KST) · 마지막 접속{' '}
-                {formatTime(binding.lastContactAt)} · 다음 예약 미확인(앱 자체 예약)
-              </div>
+              <TechnicalDetails>
+                <div className="task-meta">
+                  {binding.name} · {modeLabel(binding.mode)} · 상태 확인 {formatTime(binding.availabilityObservedAt)}
+                  {binding.quotaGroup ? ` · 한도 묶음 ${binding.quotaGroup}` : ''}
+                </div>
+                <div className="task-meta">
+                  연결 ID <span className="code-inline">{binding.id}</span>
+                </div>
+              </TechnicalDetails>
             </li>
           ))}
         </ul>
       ) : null}
 
-      <p className="help">
-        lifecycle은 연결 허용 여부, availability는 최근 관측값입니다. 관측이 오래되면 그대로 ‘오래됨’으로
-        표시하며, 가용성이 계속 보장된다는 뜻이 아닙니다.
-      </p>
     </section>
   )
 }

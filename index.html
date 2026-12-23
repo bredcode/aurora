@@ -4,10 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#8A5CFF" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- The colour around the page. src/lib/preferences.ts sets both when a theme is chosen. -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f8ff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0e21" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="AURORA" />
     <meta
       name="description"
-      content="AURORA — Personal AI OS. 사람이 목표를 입력하면 AI 에이전트가 가져가 수행·검증·보고하는 운영센터."
+      content="AURORA — 내 AI들에게 일을 맡기고, 결과를 보고 결정하는 곳."
     />
     <title>AURORA — Personal AI OS</title>
   </head>

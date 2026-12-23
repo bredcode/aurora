@@ -14,13 +14,15 @@ import {
   Empty,
   Loading,
   PageHeader,
+  TechnicalDetails,
 } from '../admin/ui'
-import { formatPercent, taskStatusLabel, taskStatusBadge } from '../admin/labels'
+import { entityStatusLabel, formatAgo, formatPercent, roleLabel, taskStatusLabel, taskStatusBadge } from '../admin/labels'
+import { RichText } from '../admin/RichText'
 import { AgentPasswordForm } from './AgentPasswordForm'
 
 const LAST_SEEN_SOURCE_LABELS: Record<string, string> = {
-  heartbeat: '하트비트',
-  event: '이벤트',
+  heartbeat: '작업 중 신호',
+  event: '활동 기록',
   login: '로그인',
 }
 
@@ -39,12 +41,10 @@ function lastSeenLine(
   lastSeenSource: string | null | undefined,
   restricted: boolean | undefined,
 ): string {
-  if (restricted) return '최근 접속 기록 권한 없음'
-  if (!lastSeenAt) return '최근 접속 없음'
-  const source = lastSeenSource
-    ? (LAST_SEEN_SOURCE_LABELS[lastSeenSource] ?? lastSeenSource)
-    : '출처 미확인'
-  return `최근 접속 ${formatTime(lastSeenAt)} · ${source}`
+  if (restricted) return '접속 기록 볼 권한 없음'
+  if (!lastSeenAt) return '접속 기록 없음'
+  const source = lastSeenSource ? LAST_SEEN_SOURCE_LABELS[lastSeenSource] : null
+  return `최근 접속 ${formatAgo(lastSeenAt)}${source ? ` (${source})` : ''}`
 }
 
 /**
@@ -109,10 +109,9 @@ export function AgentsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="연결 · AI 인력"
         title="AI 인력"
         actions={<Link to="/meeting-room" className="btn">회의실 열기</Link>}
-        lead="인격과 능력, 주·부업무, 연결 바인딩, 최근 업무와 성과 평가를 한 화면에서 봅니다. 능력 선언은 실제 실행 증거와 구분해 표시합니다."
+        lead="등록된 AI마다 맡은 일, 최근 접속, 최근 업무와 성과를 봅니다."
       />
       <AdminGate operator={operator}>
         <ApiFailure error={agents.error ?? detail.error} />
@@ -126,7 +125,7 @@ export function AgentsPage() {
             <Badge tone="badge--muted">{agents.data?.count ?? 0}명</Badge>
           </div>
           {agents.data && agents.data.agents.length === 0 ? (
-            <Empty>등록된 AI 인력이 없습니다. /apps에서 앱·바인딩을 등록할 때 에이전트를 지정합니다.</Empty>
+            <Empty>등록된 AI가 없습니다.</Empty>
           ) : null}
           {agents.data && agents.data.agents.length > 0 ? (
             <CompactList label="AI 인력 목록">
@@ -137,18 +136,17 @@ export function AgentsPage() {
                     key={agent.id}
                     title={agent.name}
                     status={{
-                      label: agent.status,
+                      label: entityStatusLabel(agent.status),
                       tone: agent.status === 'active' ? 'badge--ok' : 'badge--muted',
                     }}
                     meta={[
-                      agent.handle ? `@${agent.handle}` : '핸들 없음',
-                      agent.kind,
+                      agent.handle ? `@${agent.handle}` : null,
                       lastSeenLine(agent.lastSeenAt, agent.lastSeenSource, agent.lastSeenRestricted),
                       bindings.error
-                        ? '가용성 확인 불가'
+                        ? '연결 상태를 읽지 못함'
                         : last.availability
-                          ? `가용성 ${availabilityLabel(last.availability)}`
-                          : '가용성 미확인',
+                          ? availabilityLabel(last.availability)
+                          : '연결 상태 미확인',
                     ]}
                     open={activeId === agent.id}
                     onOpen={detailSelection.openFrom(agent.id)}
@@ -165,17 +163,17 @@ export function AgentsPage() {
             title={agentDetail?.agent.name ?? (agents.data?.agents.find((agent) => agent.id === activeId)?.name ?? '인력 상세')}
             meta={
               agentDetail
-                ? `역할 ${agentDetail.agent.role} · ${lastSeenLine(
+                ? lastSeenLine(
                     agentDetail.agent.lastSeenAt,
                     agentDetail.agent.lastSeenSource,
                     agentDetail.agent.lastSeenRestricted,
-                  )}`
+                  )
                 : '상세를 불러오는 중…'
             }
             badge={
               agentDetail ? (
                 <Badge tone={agentDetail.agent.status === 'active' ? 'badge--ok' : 'badge--muted'}>
-                  {agentDetail.agent.status}
+                  {entityStatusLabel(agentDetail.agent.status)}
                 </Badge>
               ) : undefined
             }
@@ -201,19 +199,22 @@ export function AgentsPage() {
                   <span className="person-main">
                     <span className="person-name">{agentDetail.agent.name}</span>
                     <span className="person-meta">
-                      {agentDetail.agent.handle ? `@${agentDetail.agent.handle}` : '핸들 없음'} · {agentDetail.agent.role}
+                      {agentDetail.agent.handle ? `@${agentDetail.agent.handle} · ` : ''}
+                      {roleLabel(agentDetail.agent.role)}
                     </span>
                   </span>
                 </div>
-                <p className="card-text">
-                  {agentDetail.agent.instructions ?? '등록된 인격 지침이 없습니다. 지침은 기억·학습 화면에서 버전으로 관리합니다.'}
-                </p>
+                {agentDetail.agent.instructions ? (
+                  <RichText text={agentDetail.agent.instructions} />
+                ) : (
+                  <p className="card-text">등록된 지침이 없습니다.</p>
+                )}
 
                 <div className="grid grid-2">
                   <div>
-                    <h3 className="card-title">능력</h3>
+                    <h3 className="card-title">할 수 있다고 등록된 일</h3>
                     {agentDetail.agent.capabilities.length === 0 ? (
-                      <Empty>선언된 능력이 없습니다.</Empty>
+                      <Empty>등록된 능력이 없습니다.</Empty>
                     ) : (
                       <div className="chips">
                         {agentDetail.agent.capabilities.map((capability) => (
@@ -225,11 +226,11 @@ export function AgentsPage() {
                     )}
                   </div>
                   <div>
-                    <h3 className="card-title">주·부업무</h3>
+                    <h3 className="card-title">맡은 일</h3>
                     <p className="card-text">
-                      주업무: {agentDetail.agent.primaryTasks.join(', ') || '미정'}
+                      주로: {agentDetail.agent.primaryTasks.join(', ') || '미정'}
                       <br />
-                      부업무: {agentDetail.agent.secondaryTasks.join(', ') || '미정'}
+                      보조: {agentDetail.agent.secondaryTasks.join(', ') || '미정'}
                     </p>
                   </div>
                 </div>
@@ -237,81 +238,69 @@ export function AgentsPage() {
                 <h3 className="card-title">최근 접속</h3>
                 <p className="card-text">
                   {agentDetail.agent.lastSeenRestricted
-                    ? '이 계정에는 다른 인력의 접속 기록이 표시되지 않습니다.'
+                    ? '이 계정에서는 다른 AI의 접속 기록을 볼 수 없습니다.'
                     : agentDetail.agent.lastSeenAt
                       ? `${formatTime(agentDetail.agent.lastSeenAt)} · ${
                           agentDetail.agent.lastSeenSource
                             ? (LAST_SEEN_SOURCE_LABELS[agentDetail.agent.lastSeenSource] ?? agentDetail.agent.lastSeenSource)
-                            : '출처 미확인'
+                            : '근거 미확인'
                         }`
-                      : '없음 — 이 인력의 접속 기록이 아직 없습니다.'}
+                      : '아직 접속 기록이 없습니다.'}
                 </p>
-                <p className="card-meta">
-                  {sourceDefinition(agentDetail.agent.lastSeenSource) ??
-                    '정의: 실행자 본인의 실제 하트비트·바인딩 접촉·감사 이벤트 중 가장 최근 기록. 관리자가 대신 남긴 기록은 제외하며, 외부 앱 내부 실행은 관측할 수 없습니다.'}
-                </p>
+                <TechnicalDetails title="최근 접속은 이렇게 정합니다">
+                  <p className="card-meta">
+                    {sourceDefinition(agentDetail.agent.lastSeenSource) ??
+                      'AI 본인이 남긴 기록 중 가장 최근 것입니다. 관리자가 대신 남긴 기록은 빼며, 앱 안에서만 일어난 일은 알 수 없습니다.'}
+                  </p>
+                </TechnicalDetails>
 
-                <p className="card-meta">
-                  기억 {agentDetail.memory.total}건 · 활성 {agentDetail.memory.active}건 · 분쟁{' '}
-                  {agentDetail.memory.disputed}건
-                </p>
-
-                <h3 className="card-title">연결 바인딩</h3>
+                <h3 className="card-title">앱 연결</h3>
                 {agentDetail.bindings.length === 0 ? (
-                  <Empty>연결된 바인딩이 없습니다.</Empty>
+                  <Empty>연결된 앱이 없습니다.</Empty>
                 ) : (
-                  <div className="table-wrap">
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th scope="col">바인딩</th>
-                          <th scope="col">생애주기</th>
-                          <th scope="col">가용성</th>
-                          <th scope="col">마지막 접촉</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {agentDetail.bindings.map((binding) => (
-                          <tr key={binding.id}>
-                            <td>{binding.name}</td>
-                            <td>{lifecycleLabel(binding.lifecycle)}</td>
-                            <td>{availabilityLabel(binding.availability)}</td>
-                            <td>{formatTime(binding.lastContactAt)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ul className="list">
+                    {agentDetail.bindings.map((binding) => (
+                      <li key={binding.id} className="history-item">
+                        <strong>{binding.name}</strong>
+                        <span className="todo-meta">
+                          {[
+                            lifecycleLabel(binding.lifecycle),
+                            availabilityLabel(binding.availability),
+                            `접속 ${formatTime(binding.lastContactAt)}`,
+                          ].join(' · ')}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
 
                 <h3 className="card-title">최근 업무</h3>
                 {agentDetail.recentTasks.length === 0 ? (
-                  <Empty>이 인력에 배정·수행된 업무가 없습니다.</Empty>
+                  <Empty>아직 맡은 업무가 없습니다.</Empty>
                 ) : (
                   <ul className="list">
                     {agentDetail.recentTasks.map((task) => (
                       <li key={task.id} className="list-row">
-                        <span>{task.title}</span>
+                        <Link to={`/tasks?query=${task.id}&open=${task.id}`}>{task.title}</Link>
                         <Badge tone={taskStatusBadge(task.status)}>{taskStatusLabel(task.status)}</Badge>
                       </li>
                     ))}
                   </ul>
                 )}
 
-                <h3 className="card-title">성과 평가</h3>
+                <h3 className="card-title">성과</h3>
                 {agentDetail.evaluations.length === 0 ? (
-                  <Empty>기록된 평가가 없습니다. (측정하지 않은 항목은 0점으로 만들지 않습니다.)</Empty>
+                  <Empty>기록된 평가가 없습니다.</Empty>
                 ) : (
                   <ul className="list">
                     {agentDetail.evaluations.map((evaluation) => (
                       <li key={evaluation.id} className="list-row">
                         <div>
                           <strong>
-                            {evaluation.totalScore === null ? '총점 미측정' : `총점 ${evaluation.totalScore}`} / 100
+                            {evaluation.totalScore === null ? '총점 미측정' : `총점 ${evaluation.totalScore} / 100`}
                           </strong>
                           <p className="card-meta">
-                            측정 비중 {evaluation.measuredWeight}% · coverage {formatPercent(evaluation.coverage * 100)} ·{' '}
-                            {formatTime(evaluation.createdAt)}
+                            항목 {formatPercent(evaluation.coverage * 100)} 측정 · {formatTime(evaluation.createdAt)}
                           </p>
                         </div>
                         <span className="chips">
@@ -326,16 +315,21 @@ export function AgentsPage() {
                   </ul>
                 )}
 
+                <p className="card-meta">
+                  기억 {agentDetail.memory.total}건 (사용 중 {agentDetail.memory.active}건
+                  {agentDetail.memory.disputed > 0 ? `, 결정 필요 ${agentDetail.memory.disputed}건` : ''})
+                </p>
+
                 {operator.isAdmin ? (
                   <AgentPasswordForm client={operator.client} agent={agentDetail.agent} />
                 ) : null}
 
                 <nav className="related-links" aria-label="관련 화면">
                   <Link className="btn" to="/chat">
-                    스레드에서 대화
+                    대화
                   </Link>
                   <Link className="btn" to="/apps">
-                    바인딩·가용성
+                    앱 연결
                   </Link>
                   <Link className="btn" to="/learning">
                     학습·평가

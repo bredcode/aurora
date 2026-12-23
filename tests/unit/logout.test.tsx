@@ -94,7 +94,7 @@ function setupClient(signOut: () => Promise<{ error: { message: string } | null 
 
 function renderShell() {
   return render(
-    <MemoryRouter initialEntries={['/home']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={['/home']}>
       <Routes>
         <Route element={<AppShell />}>
           <Route path="home" element={<p>홈 본문</p>} />
@@ -107,7 +107,7 @@ function renderShell() {
 
 function renderSettings() {
   return render(
-    <MemoryRouter initialEntries={['/settings']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={['/settings']}>
       <Routes>
         <Route path="settings" element={<SettingsPage />} />
         <Route path="login" element={<p>로그인 본문</p>} />
@@ -268,7 +268,7 @@ describe('A20 R1 로그아웃 초안 정리와 교차 버튼 중복', () => {
     const client = setupClient(() => pending)
     const user = userEvent.setup()
     render(
-      <MemoryRouter initialEntries={['/settings']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter initialEntries={['/settings']}>
         <Routes>
           <Route element={<AppShell />}>
             <Route path="settings" element={<SettingsPage />} />

@@ -225,7 +225,7 @@ function setup(options: Options = {}) {
 
 function renderPage() {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <AgentPage />
     </MemoryRouter>,
   )
@@ -270,8 +270,9 @@ describe('/agent P3', () => {
       expect.objectContaining({ p_task_id: 'task-1', p_request_id: expect.any(String) }),
     )
 
-    expect(screen.getAllByText(/바인딩 A/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/가용 관측됨|미확인/).length).toBeGreaterThan(0)
+    // Bindings are the last request of the first load.
+    expect((await screen.findAllByText(/바인딩 A/)).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('미확인').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/임대 토큰/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/있음 \(화면·복사문에 표시하지 않음\)/).length).toBeGreaterThan(0)
 
@@ -298,7 +299,7 @@ describe('/agent P3', () => {
 
     await user.selectOptions(screen.getByLabelText(/실패 코드/), 'QUOTA_CONFIRMED')
     await user.type(screen.getByLabelText(/실패 사유/), '무료 한도 0 표시를 확인함')
-    await user.selectOptions(screen.getByLabelText('관측 대상 바인딩'), 'binding-1')
+    await user.selectOptions(screen.getByLabelText('문제가 생긴 AI 연결'), 'binding-1')
     await user.type(screen.getByLabelText('부분 산출물 제목'), '확인한 2건')
     await user.type(screen.getByLabelText('부분 산출물 본문'), '후보 A·B의 정책 문구만 확인')
 
@@ -324,7 +325,7 @@ describe('/agent P3', () => {
     })
 
     expect(await screen.findByText(/report-9/)).toBeInTheDocument()
-    expect(screen.getByText(/claimed → blocked/)).toBeInTheDocument()
+    expect(screen.getByText(/진행 중 → 멈춤/)).toBeInTheDocument()
     // The token stays in memory: it appears nowhere in the document.
     expect(document.body.textContent ?? '').not.toContain(LEASE_TOKEN)
   })
@@ -341,7 +342,7 @@ describe('/agent P3', () => {
     await user.type(screen.getByLabelText('원문 URL'), 'https://example.org/policy')
     await user.type(screen.getByLabelText('미확인 항목'), '예약 실행 미검증')
 
-    await user.click(screen.getByRole('button', { name: '결과 Markdown 복사' }))
+    await user.click(screen.getByRole('button', { name: '결과 복사' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
     const markdown = writeText.mock.calls[0][0] as string
     expect(markdown).toContain('# 확인 완료')
@@ -349,7 +350,7 @@ describe('/agent P3', () => {
     expect(markdown).toContain('https://example.org/policy')
     expect(markdown).not.toContain(LEASE_TOKEN)
 
-    await user.click(screen.getByRole('button', { name: 'JSON/요약 미리보기' }))
+    await user.click(screen.getByRole('button', { name: 'JSON 미리보기' }))
     const preview = await screen.findByLabelText('결과 JSON 미리보기')
     expect(preview.textContent).toContain('aurora.agent-result.v1')
     expect(preview.textContent).toContain('공식 페이지에서 확인함')
@@ -358,7 +359,7 @@ describe('/agent P3', () => {
     await user.click(screen.getByRole('button', { name: 'JSON 복사' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
 
-    await user.click(screen.getByRole('button', { name: '일반 필드 입력' }))
+    await user.click(screen.getByRole('button', { name: '칸에 입력' }))
     expect(await screen.findByLabelText(/결과 제목/)).toHaveValue('확인 완료')
   })
 
@@ -370,7 +371,7 @@ describe('/agent P3', () => {
     expect((await screen.findAllByText(/공식 무료 정책이 있는 후보 5개 이하 조사/)).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/결제 금지 · 공식 원문 우선/).length).toBeGreaterThan(0)
 
-    await user.click(screen.getByRole('button', { name: '업무 Markdown 복사' }))
+    await user.click(screen.getByRole('button', { name: '업무 내용 복사' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
     const markdown = writeText.mock.calls[0][0] as string
     expect(markdown).toContain('# 무료 정책 조사')
@@ -386,7 +387,10 @@ describe('/agent P3', () => {
     await screen.findByText(/새로고침 전 임대를 복원했습니다/)
     window.localStorage.setItem('aurora:draft:user-1:task-1', '{"title":"임시"}')
 
-    await user.click(screen.getByRole('button', { name: '세션 종료 (로그아웃)' }))
+    // Locked until the first load is done; a click before that does nothing.
+    const leave = screen.getByRole('button', { name: '로그아웃' })
+    await waitFor(() => expect(leave).toBeEnabled())
+    await user.click(leave)
 
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1))
     expect(await screen.findByText(/로그아웃했습니다/)).toBeInTheDocument()
@@ -404,7 +408,7 @@ describe('/agent P3', () => {
     await user.type(screen.getByLabelText(/실패 사유/), '응답 없음')
 
     expect(screen.getByRole('button', { name: '실패/부분 결과 보고' })).toBeDisabled()
-    expect(screen.getAllByText(/임대 토큰이 없습니다/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/이 업무를 맡은 상태가 아닙니다/)).toBeInTheDocument()
   })
 
   it('shows a copy failure instead of pretending it copied', async () => {

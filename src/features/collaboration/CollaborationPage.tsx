@@ -5,7 +5,8 @@ import { auroraApi, type MessageKind } from '../../lib/auroraApi'
 import { newRequestId } from '../../lib/requestId'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
-import { messageKindLabel, taskStatusBadge, taskStatusLabel } from '../admin/labels'
+import { messageKindLabel, taskKindLabel, taskStatusBadge, taskStatusLabel } from '../admin/labels'
+import { RichText } from '../admin/RichText'
 import {
   AdminGate,
   ApiFailure,
@@ -14,6 +15,7 @@ import {
   CompactRow,
   DetailSheet,
   Empty,
+  FormDisclosure,
   Loading,
   PageHeader,
 } from '../admin/ui'
@@ -47,9 +49,14 @@ export function CollaborationPage() {
     revisionOf: '',
   })
 
-  const threads = useEnvelope(operator.client, 'collab-threads', () => auroraApi.listThreads(operator.client!, null, 50), {
-    enabled: operator.isAdmin,
-  })
+  const threads = useEnvelope(
+    operator.client,
+    'collab-threads',
+    () => auroraApi.listThreads(operator.client!, null, 50),
+    {
+      enabled: operator.isAdmin,
+    },
+  )
 
   const activeThread = useMemo(() => {
     const list = threads.data?.threads ?? []
@@ -109,12 +116,11 @@ export function CollaborationPage() {
   return (
     <>
       <PageHeader
-        eyebrow="연결 · 협업"
-        title="협업 타임라인"
-        lead="메시지·결과·검증·반론·정정을 시간순으로 봅니다. 정정은 원본을 덮어쓰지 않고 이전 메시지를 가리킵니다."
+        title="협업 기록"
+        lead="AI들이 주고받은 말과 결과, 반론·정정을 시간순으로 봅니다. 정정해도 원래 말은 지워지지 않습니다."
         actions={
           <Link className="btn btn--ghost" to="/chat">
-            대화로 답장
+            대화 화면
           </Link>
         }
       />
@@ -134,19 +140,18 @@ export function CollaborationPage() {
         <section className="card" aria-labelledby="collab-threads-title">
           <div className="card-head">
             <h2 id="collab-threads-title" className="card-title">
-              스레드
+              대화
             </h2>
             <Badge tone="badge--muted">{threads.data?.total ?? 0}건</Badge>
           </div>
           {threads.loading && !threads.data ? <Loading /> : null}
-          {threads.data && threads.data.threads.length === 0 ? <Empty>협업 스레드가 없습니다.</Empty> : null}
+          {threads.data && threads.data.threads.length === 0 ? <Empty>아직 대화가 없습니다.</Empty> : null}
           {threads.data && threads.data.threads.length > 0 ? (
-            <CompactList label="협업 스레드 목록">
+            <CompactList label="협업 대화 목록">
               {(threads.data?.threads ?? []).map((thread) => (
                 <CompactRow
                   key={thread.id}
                   title={thread.title}
-                  status={{ label: thread.status, tone: thread.status === 'active' ? 'badge--ok' : 'badge--muted' }}
                   meta={[`메시지 ${thread.messageCount}개`, formatTime(thread.lastMessageAt)]}
                   open={activeThread?.id === thread.id}
                   onOpen={detailSelection.openFrom(thread.id)}
@@ -158,7 +163,7 @@ export function CollaborationPage() {
 
         {activeThread ? (
           <DetailSheet
-            eyebrow="협업 타임라인"
+            eyebrow="협업 기록"
             title={activeThread.title}
             meta={`메시지 ${activeThread.messageCount}개 · ${formatTime(activeThread.lastMessageAt)}`}
             onClose={detailSelection.close}
@@ -172,7 +177,7 @@ export function CollaborationPage() {
 
             <div className="field">
               <label className="label" htmlFor="collab-kind">
-                종류 필터
+                볼 종류
               </label>
               <select
                 id="collab-kind"
@@ -193,7 +198,7 @@ export function CollaborationPage() {
             ) : messagesList.length === 0 ? (
               <Empty>이 조건에 맞는 메시지가 없습니다.</Empty>
             ) : (
-              <ol className="timeline" aria-label="협업 타임라인">
+              <ol className="timeline" aria-label="협업 기록">
                 {messagesList.map((item) => (
                   <li key={item.id} className={`timeline-item timeline-item--${item.kind}`}>
                     <div className="timeline-head">
@@ -202,10 +207,14 @@ export function CollaborationPage() {
                         {item.authorName ?? '알 수 없음'} · {formatTime(item.createdAt)}
                       </span>
                     </div>
-                    <p className="timeline-text">{item.text}</p>
+                    <div className="timeline-text">
+                      <RichText text={item.text} />
+                    </div>
                     {item.revisionOf ? (
                       <p className="card-meta">
-                        정정 대상: {messagesList.find((m) => m.id === item.revisionOf)?.summary ?? item.revisionOf}
+                        정정한 메시지:{' '}
+                        {messagesList.find((m) => m.id === item.revisionOf)?.summary ??
+                          '이 목록에 없는 메시지'}
                       </p>
                     ) : null}
                   </li>
@@ -213,7 +222,7 @@ export function CollaborationPage() {
               </ol>
             )}
 
-            <div className="form">
+            <FormDisclosure title="메시지·반론·정정 남기기">
               <div className="field">
                 <label className="label" htmlFor="collab-text">
                   메시지 <span className="req">*</span>
@@ -243,7 +252,7 @@ export function CollaborationPage() {
                 </div>
                 <div className="field">
                   <label className="label" htmlFor="collab-revision">
-                    정정 대상
+                    어느 메시지에 대한 것인가요?
                   </label>
                   <select
                     id="collab-revision"
@@ -268,18 +277,19 @@ export function CollaborationPage() {
               >
                 {busy === 'send' ? '보내는 중…' : '보내기'}
               </button>
-            </div>
+            </FormDisclosure>
 
-            <h3 className="card-title">하위 업무</h3>
+            <h3 className="card-title">연결된 업무</h3>
             {childTasks.loading && !childTasks.data ? <Loading /> : null}
             {childTasks.data && childTasks.data.tasks.length === 0 ? (
-              <Empty>이 스레드에 연결된 업무가 없습니다.</Empty>
+              <Empty>이 대화에 연결된 업무가 없습니다.</Empty>
             ) : (
               <ul className="list">
                 {(childTasks.data?.tasks ?? []).map((task) => (
                   <li key={task.id} className="list-row">
                     <span>
-                      {task.title} <span className="muted">· {task.kind}</span>
+                      <Link to={`/tasks?query=${task.id}&open=${task.id}`}>{task.title}</Link>{' '}
+                      <span className="muted">· {taskKindLabel(task.kind)}</span>
                     </span>
                     <Badge tone={taskStatusBadge(task.status)}>{taskStatusLabel(task.status)}</Badge>
                   </li>

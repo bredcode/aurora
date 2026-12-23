@@ -42,7 +42,7 @@ export function PageHeader({
             aria-controls="page-guide"
             onClick={() => setShowGuide(!showGuide)}
           >
-            화면 안내
+            도움말
           </button>
         ) : null}
       </div>
@@ -175,15 +175,59 @@ export function Stat({
 }
 
 /**
- * The one place a failed envelope becomes readable text. `code` is the server's
- * code (for example SCHEMA_NOT_PUBLISHED), kept verbatim.
+ * The one place a failed envelope becomes readable text. The sentence comes first;
+ * the server's code stays next to it, verbatim, for a report.
  */
-export function ApiFailure({ error }: { error: ApiEnvelope<unknown> | null }) {
+export function ApiFailure({ error, onRetry }: { error: ApiEnvelope<unknown> | null; onRetry?: () => void }) {
   if (!error) return null
   return (
     <div className="notice notice--warn" role="alert">
-      <strong>{error.code}</strong> · {error.message}
+      <p>{error.message}</p>
+      <p className="subtle-note">오류 코드 {error.code}</p>
+      {onRetry ? (
+        <button type="button" className="btn" onClick={onRetry}>
+          다시 시도
+        </button>
+      ) : null}
     </div>
+  )
+}
+
+/**
+ * A form that is only needed now and then. It used to be spread open under every
+ * list, so a phone scrolled past it each time (A45). Nothing is removed: the form is
+ * one tap away and keeps what was typed when it is folded again.
+ */
+export function FormDisclosure({ title, open, children }: { title: string; open?: boolean; children: ReactNode }) {
+  return (
+    <details className="form-disclosure" open={open}>
+      <summary>{title}</summary>
+      <div className="form-disclosure-body">{children}</div>
+    </details>
+  )
+}
+
+/**
+ * A card whose content is only read when it is opened, so a list on mobile data does
+ * not also fetch the history or the statistics under it (A45).
+ */
+export function FoldCard({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="card fold-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="card-title">{title}</summary>
+      {open ? <div className="fold-card-body">{children}</div> : null}
+    </details>
+  )
+}
+
+/** Values an operator looks up when something is wrong, not when reading. */
+export function TechnicalDetails({ title = '기술 정보', children }: { title?: string; children: ReactNode }) {
+  return (
+    <details className="details">
+      <summary>{title}</summary>
+      {children}
+    </details>
   )
 }
 
@@ -266,6 +310,7 @@ export function CompactList({ label, children }: { label?: string; children: Rea
  */
 export function CompactRow({
   title,
+  note,
   status,
   meta,
   open = false,
@@ -274,6 +319,8 @@ export function CompactRow({
   bare = false,
 }: {
   title: ReactNode
+  /** One line of the content itself, cut to the row. */
+  note?: string
   /** The server's status word, kept verbatim; the tone is its badge class. */
   status?: { label: string; tone: string } | null
   meta?: ReactNode[]
@@ -301,6 +348,7 @@ export function CompactRow({
         )}
         <span className="compact-main">
           <span className="compact-title">{title}</span>
+          {note ? <span className="compact-note">{note}</span> : null}
           {facts.length > 0 ? (
             <span className="compact-meta">
               {facts.map((fact, index) => (
@@ -489,32 +537,38 @@ export function AdminGate({
   if (!operator.env.configured) {
     return (
       <div className="notice notice--warn" role="alert">
-        Supabase 공개 설정이 없어 이 화면은 비활성 상태입니다. <code>VITE_SUPABASE_URL</code>과{' '}
-        <code>VITE_SUPABASE_PUBLISHABLE_KEY</code>를 설정한 뒤 다시 빌드해야 합니다.
+        서버 연결 설정이 없어 이 화면을 열 수 없습니다. <code>VITE_SUPABASE_URL</code>과{' '}
+        <code>VITE_SUPABASE_PUBLISHABLE_KEY</code>를 넣고 다시 빌드해야 합니다.
       </div>
     )
   }
-  if (operator.loading) return <Loading label="세션과 엔티티를 확인하는 중…" />
+  if (operator.loading) return <Loading label="로그인 상태를 확인하는 중…" />
   if (!operator.session) {
     return (
       <div className="notice notice--warn" role="alert">
-        로그인이 필요합니다. <Link to="/login">관리자 로그인</Link> 뒤에 다시 열어 주세요.
+        <p>로그인이 필요합니다.</p>
+        <Link className="btn btn--primary" to="/login">
+          로그인
+        </Link>
       </div>
     )
   }
   if (operator.identityError) {
     return (
       <div className="notice notice--warn" role="alert">
-        {operator.identityError}
+        <p>{operator.identityError}</p>
+        <button type="button" className="btn" onClick={operator.refreshIdentity}>
+          다시 시도
+        </button>
       </div>
     )
   }
-  if (!operator.entity) return <Loading label="엔티티를 확인하는 중…" />
+  if (!operator.entity) return <Loading label="계정을 확인하는 중…" />
   if (!operator.isAdmin && !(allowAgent && operator.entity.role === 'agent')) {
     return (
       <div className="notice notice--warn" role="alert">
-        이 화면은 {allowAgent ? '관리자(owner) 또는 AI 실행자(agent)' : '관리자(owner)'}만 조회합니다. 현재 역할:{' '}
-        <strong>{operator.entity.role}</strong>. 화면 숨김은 권한이 아니며, 서버 RPC도 같은 요청을 거절합니다.
+        이 화면은 {allowAgent ? '관리자와 AI 실행자' : '관리자'}만 볼 수 있습니다. 지금 계정의 역할:{' '}
+        <strong>{operator.entity.role}</strong>
       </div>
     )
   }

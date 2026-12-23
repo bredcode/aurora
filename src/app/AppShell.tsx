@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Suspense, useContext, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { AuroraMark } from '../components/AuroraMark'
 import {
   IconBell,
@@ -24,9 +24,11 @@ import {
   type Preferences,
 } from '../lib/preferences'
 import { loadSidebarCollapsed, saveSidebarCollapsed } from '../lib/shellLayout'
+import { HomeOverviewContext } from '../lib/homeOverviewContext'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import { MenuPanel, ThemeButton } from './MenuPanel'
-import { menuByPath, searchMenus, NAV_ITEMS, TOOL_ITEMS, type NavItem } from './navigation'
+import { ErrorBoundary } from './ErrorBoundary'
+import { ALL_ITEMS, menuByPath, searchMenus, type NavItem } from './navigation'
 
 /** Phone bottom tabs: the four screens used every day, then the full menu. */
 const BOTTOM_TABS: Array<{ path: string; label: string; Icon: ComponentType<IconProps> }> = [
@@ -45,20 +47,22 @@ const PHONE_QUERY = '(max-width: 900px)'
  * choice is remembered in this browser. A phone gets five bottom tabs — 홈,
  * 대화, 업무, 승인, 메뉴 — and the fifth opens the fullscreen menu that carries
  * the menu search, favourites, the 15 admin menus plus tools of §12.1 and the
- * theme switch. `/settings` stays one tap away inside that menu.
+ * theme switch. The 승인 tab and the bell carry the number of things that wait, so
+ * a person can tell from any screen whether they are needed (A45).
  *
  * Two pieces of markup, not one pretending to be both: the phone menu is only
  * mounted while it is open, so it can be a real modal (scroll lock, Escape,
  * focus returned to the button that opened it) and the sidebar is never a
  * hidden copy of it.
  *
- * The header and footer say what the app is and what it has actually checked —
  * "서비스 설정 완료" means the public configuration is present, not that a live
- * round trip was verified (AGENTS.md §3).
+ * round trip was verified (AGENTS.md §3). It is only worth header space when it is
+ * missing.
  */
 export function AppShell() {
   const env = resolvePublicEnv()
   const location = useLocation()
+  const navigationType = useNavigationType()
   const isPhone = useMediaQuery(PHONE_QUERY)
   const [prefs, setPrefs] = useState<Preferences>(() => loadPreferences())
   const [menuOpen, setMenuOpen] = useState(false)
@@ -79,10 +83,19 @@ export function AppShell() {
     setQuery('')
   }, [location.pathname])
 
+  // A new screen starts at its top. Going back keeps the browser's own position.
+  useEffect(() => {
+    if (navigationType !== 'POP') document.documentElement.scrollTop = 0
+    document.title = `${menuByPath(location.pathname)?.label ?? '운영센터'} · AURORA`
+    // Only a path change is a new screen; a filter in the query string is not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname])
+
   // While the phone menu is open the page behind it must not scroll or take
-  // focus, Escape must close it, Tab must stay inside it, and focus starts in
-  // the search field. `aria-modal` alone does not stop Tab from reaching the
-  // page underneath, so the background is made inert and Tab wraps here.
+  // focus, Escape must close it, Tab must stay inside it, and focus starts on the
+  // close button — focusing the search field raised the keyboard over the very
+  // menu that was asked for (A45). `aria-modal` alone does not stop Tab from
+  // reaching the page underneath, so the background is made inert and Tab wraps.
   useEffect(() => {
     if (!menuOpen) return
     const previousOverflow = document.body.style.overflow
@@ -124,7 +137,7 @@ export function AppShell() {
 
     window.addEventListener('keydown', onKey)
     const frame = window.setTimeout(() => {
-      overlayRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
+      overlayRef.current?.querySelector<HTMLElement>('.menu-close')?.focus()
     }, 0)
     return () => {
       document.body.style.overflow = previousOverflow
@@ -166,10 +179,14 @@ export function AppShell() {
   const favorites = useMemo(
     () =>
       prefs.favorites
-        .map((path) => [...NAV_ITEMS, ...TOOL_ITEMS].find((item) => item.path === path))
+        .map((path) => ALL_ITEMS.find((item) => item.path === path))
         .filter((item): item is NavItem => Boolean(item)),
     [prefs.favorites],
   )
+
+  const counts = useContext(HomeOverviewContext)?.data?.counts
+  const approvalCount = (counts?.approvals ?? 0) + (counts?.agent_requests ?? 0)
+  const unreadCount = counts?.unreadNotifications ?? 0
 
   const currentItem = menuByPath(location.pathname)
   const pageTitle = currentItem?.label ?? '홈'
@@ -196,7 +213,6 @@ export function AppShell() {
               <AuroraMark size={36} />
               <span className="brand-text">
                 <span className="brand-word">AURORA</span>
-                <span className="brand-sub">PERSONAL AI WORKSPACE</span>
               </span>
             </Link>
             <button
@@ -215,9 +231,7 @@ export function AppShell() {
           <MenuPanel idPrefix="sidebar" {...menuPanelProps} />
 
           <div className="sidebar-foot">
-            <span className="foot-text">Intelligence in motion.</span>
             <span className="foot-text">{env.configured ? '서비스 설정 완료' : '초기 설정 필요'}</span>
-            <span className="foot-text">무료 범위 · 결제 없음</span>
             <ThemeButton theme={prefs.theme} onChange={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })} />
           </div>
         </aside>
@@ -233,34 +247,35 @@ export function AppShell() {
               </Link>
             ) : (
               <div className="topbar-titles">
-                <span className="topbar-kicker">Personal AI Workspace</span>
                 <span className="topbar-page">{pageTitle}</span>
               </div>
             )}
           </div>
           <div className="topbar-right">
-            {!isPhone ? <Link className="btn btn--ghost topbar-link" to="/notifications">알림 센터</Link> : null}
-            <span
-              className={`badge ${env.configured ? 'badge--ok' : 'badge--muted'}`}
-              aria-label={`서비스 설정 상태: ${env.configured ? '공개 설정 입력됨, 연결 검증 전' : '초기 설정 필요'}`}
-              title="공개 설정이 입력되어 있습니다. 실제 연결 검증은 별도입니다."
+            {env.configured ? null : (
+              <span className="badge badge--muted" aria-label="서비스 설정 상태: 초기 설정 필요">
+                초기 설정 필요
+              </span>
+            )}
+            <Link
+              className="topbar-bell"
+              to="/notifications"
+              aria-label={unreadCount > 0 ? `알림 센터, 안 읽음 ${unreadCount}건` : '알림 센터'}
             >
-              {env.configured ? '서비스 설정 완료' : '초기 설정 필요'}
-            </span>
-            {isPhone ? (
-              <Link className="topbar-bell" to="/notifications" aria-label="알림 센터"><IconBell size={20} /></Link>
-            ) : null}
+              <IconBell size={22} />
+              <CountBubble count={unreadCount} />
+            </Link>
             <LogoutButton className="btn btn--ghost topbar-logout" />
           </div>
         </header>
 
         <main id="main-content" className="content" tabIndex={-1}>
-          <Outlet />
+          <ErrorBoundary resetKey={location.pathname}>
+            <Suspense fallback={<p className="muted" role="status">화면을 여는 중…</p>}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
-
-        <footer className="footer-note">
-          AURORA · Personal AI Workspace — 연결·검증 상태는 실제로 확인된 범위만 표시합니다.
-        </footer>
       </div>
 
       <nav className="bottom-nav" aria-label="빠른 이동">
@@ -268,6 +283,7 @@ export function AppShell() {
           <NavLink key={path} to={path} className="bottom-nav-link">
             <span className="bottom-nav-icon" aria-hidden="true">
               <Icon size={24} />
+              {path === '/approvals' ? <CountBubble count={approvalCount} /> : null}
             </span>
             <span className="bottom-nav-label">{label}</span>
           </NavLink>
@@ -302,26 +318,30 @@ export function AppShell() {
                 <AuroraMark size={34} />
                 <span className="brand-text">
                   <span className="brand-word">AURORA</span>
-                  <span className="brand-sub">PERSONAL AI WORKSPACE</span>
                 </span>
               </Link>
-              <button type="button" className="icon-btn" aria-label="메뉴 닫기" onClick={closeMenu}>
+              <button type="button" className="icon-btn menu-close" aria-label="메뉴 닫기" onClick={closeMenu}>
                 <IconClose size={20} />
               </button>
             </div>
 
             <div className="menu-sheet-body">
-              <MenuPanel idPrefix="overlay" {...menuPanelProps} />
+              <MenuPanel idPrefix="overlay" tiles {...menuPanelProps} />
             </div>
 
             <div className="menu-sheet-foot">
               <span className="foot-text">{env.configured ? '서비스 설정 완료' : '초기 설정 필요'}</span>
-              <span className="foot-text">무료 범위 · 결제 없음</span>
-              <ThemeButton theme={prefs.theme} onChange={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })} />
+                <ThemeButton theme={prefs.theme} onChange={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })} />
             </div>
           </div>
         </div>
       ) : null}
     </div>
   )
+}
+
+/** A count that needs attention. The number is read out by the control that owns it. */
+function CountBubble({ count }: { count: number }) {
+  if (count <= 0) return null
+  return <span className="count-bubble">{count > 99 ? '99+' : count}</span>
 }

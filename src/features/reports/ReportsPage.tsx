@@ -1,14 +1,11 @@
-import { useDetailSelection } from '../admin/useDetailSelection'
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { auroraApi, type ReportSummary } from '../../lib/auroraApi'
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { auroraApi, type ReportDetailData, type ReportSummary } from '../../lib/auroraApi'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
-import {
-  reportKindLabel,
-  reportStatusLabel,
-  verificationLevelLabel,
-} from '../admin/labels'
+import { downloadText, toMarkdown } from '../admin/export'
+import { formatAgo, readableSummary, reportKindLabel, reportStatusLabel, verificationLevelLabel, withoutTitle } from '../admin/labels'
+import { ResultView } from '../admin/ResultView'
 import {
   AdminGate,
   ApiFailure,
@@ -17,61 +14,70 @@ import {
   CompactRow,
   DetailSheet,
   Empty,
+  FilterChips,
   Loading,
   PageHeader,
   Pager,
+  TechnicalDetails,
 } from '../admin/ui'
-import { downloadText, toMarkdown } from '../admin/export'
+import { useDetailSelection } from '../admin/useDetailSelection'
 
-const KINDS = [
-  'result',
-  'checkpoint_summary',
-  'verification',
-  'rebuttal',
-  'correction',
-  'briefing',
-  'message',
-  'finding',
-  'notification',
-  'evaluation',
+/** Results first: chat messages are reports too and used to bury them (A45). */
+const KIND_CHIPS = [
+  { value: 'result', label: '결과' },
+  { value: 'verification', label: '검증' },
+  { value: 'correction', label: '정정' },
+  { value: 'message', label: '메시지' },
+  { value: '', label: '전체' },
 ]
 
+const OTHER_KINDS = ['checkpoint_summary', 'rebuttal', 'briefing', 'finding', 'notification', 'evaluation']
 const STATUSES = ['draft', 'submitted', 'verified', 'disputed', 'superseded', 'archived']
+const LIMIT = 20
 
 /**
  * `/reports` — original, summary, source, verification level, period filter and
  * export (§12.1).
  *
  * The list is bounded; the full body and evidence only arrive when one report is
- * opened. Export writes exactly what the server returned: a local Markdown or
- * JSON copy, not a re-summary.
+ * opened. Export writes exactly what the server returned: a local Markdown or JSON
+ * copy, not a re-summary.
  */
 export function ReportsPage() {
   const operator = useOperator()
-  const [filter, setFilter] = useState({ kind: '', status: '', query: '', from: '', to: '' })
-  const [page, setPage] = useState(0)
-  const detailSelection = useDetailSelection()
-  const selected = detailSelection.selectedId
-  const setSelected = detailSelection.select
-  const limit = 20
+  const [params, setParams] = useSearchParams()
+  const kind = params.get('kind') ?? 'result'
+  const status = params.get('status') ?? ''
+  const query = params.get('q') ?? ''
+  const from = params.get('from') ?? ''
+  const to = params.get('to') ?? ''
+  const page = Number(params.get('page') ?? '0') || 0
+  const [draftQuery, setDraftQuery] = useState(query)
+  const selection = useDetailSelection()
+  const selected = selection.selectedId
 
-  const key = useMemo(
-    () => `reports:${filter.kind}:${filter.status}:${filter.query}:${filter.from}:${filter.to}:${page}`,
-    [filter, page],
-  )
+  const patch = (next: Record<string, string>) => {
+    const merged = new URLSearchParams(params)
+    merged.delete('page')
+    for (const [key, value] of Object.entries(next)) {
+      if (value === '' && key !== 'kind') merged.delete(key)
+      else merged.set(key, value)
+    }
+    setParams(merged, { replace: true })
+  }
 
   const list = useEnvelope(
     operator.client,
-    key,
+    `reports:${kind}:${status}:${query}:${from}:${to}:${page}`,
     () =>
       auroraApi.listReports(operator.client!, {
-        kind: filter.kind || null,
-        status: filter.status || null,
-        query: filter.query.trim() || null,
-        from: filter.from ? `${filter.from}T00:00:00Z` : null,
-        to: filter.to ? `${filter.to}T23:59:59Z` : null,
-        limit,
-        offset: page * limit,
+        kind: kind || null,
+        status: status || null,
+        query: query || null,
+        from: from ? new Date(`${from}T00:00:00`).toISOString() : null,
+        to: to ? new Date(`${to}T23:59:59`).toISOString() : null,
+        limit: LIMIT,
+        offset: page * LIMIT,
       }),
     { enabled: operator.canReadOperations },
   )
@@ -87,17 +93,157 @@ export function ReportsPage() {
   // detail is only usable when it belongs to the report that is selected now.
   const detailData = detail.data && detail.data.report.id === selected ? detail.data : null
   const active: ReportSummary | null = selected
-    ? detailData?.report ?? list.data?.reports.find((report) => report.id === selected) ?? null
+    ? (detailData?.report ?? list.data?.reports.find((report) => report.id === selected) ?? null)
     : null
+  const narrowed = Boolean(status || query || from || to || (kind && OTHER_KINDS.includes(kind)))
 
-  const exportJson = () => {
-    if (!detailData) return
-    downloadText(`report-${detailData.report.id}.json`, JSON.stringify(detailData, null, 2), 'application/json')
-  }
+  return (
+    <>
+      <PageHeader title="보고서" lead="AI가 낸 결과와 검증 기록의 원문입니다. 누르면 본문·출처를 읽고 내려받을 수 있습니다." />
+      <AdminGate operator={operator} allowAgent>
+        <ApiFailure error={list.error} onRetry={list.reload} />
 
-  const exportMarkdown = () => {
-    if (!detailData) return
-    const report = detailData.report
+        <FilterChips label="보고서 종류" options={KIND_CHIPS} value={kind} onChange={(next) => patch({ kind: next })} />
+
+        <form
+          className="search-row"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault()
+            patch({ q: draftQuery.trim() })
+          }}
+        >
+          <label className="visually-hidden" htmlFor="report-query">
+            검색
+          </label>
+          <input
+            id="report-query"
+            className="input"
+            type="search"
+            enterKeyHint="search"
+            value={draftQuery}
+            onChange={(event) => setDraftQuery(event.target.value)}
+            placeholder="요약·본문에서 찾기"
+          />
+          <button type="submit" className="btn">
+            찾기
+          </button>
+        </form>
+
+        <details className="details" open={narrowed || undefined}>
+          <summary>기간·상태로 좁히기{narrowed ? ' · 적용 중' : ''}</summary>
+          <div className="filter-row">
+            <div className="field">
+              <label className="label" htmlFor="report-from">
+                시작일
+              </label>
+              <input id="report-from" className="input" type="date" value={from} onChange={(event) => patch({ from: event.target.value })} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="report-to">
+                종료일
+              </label>
+              <input id="report-to" className="input" type="date" value={to} onChange={(event) => patch({ to: event.target.value })} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="report-status">
+                상태
+              </label>
+              <select id="report-status" className="select" value={status} onChange={(event) => patch({ status: event.target.value })}>
+                <option value="">전체</option>
+                {STATUSES.map((value) => (
+                  <option key={value} value={value}>
+                    {reportStatusLabel(value)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="report-kind">
+                종류
+              </label>
+              <select id="report-kind" className="select" value={kind} onChange={(event) => patch({ kind: event.target.value })}>
+                {[...KIND_CHIPS.map((chip) => chip.value), ...OTHER_KINDS].map((value) => (
+                  <option key={value || 'all'} value={value}>
+                    {value ? reportKindLabel(value) : '전체'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </details>
+
+        {list.loading && !list.data ? <Loading /> : null}
+
+        {list.data ? (
+          <section className="card" aria-labelledby="report-list-title">
+            <h2 id="report-list-title" className="card-title">
+              {list.data.total}건
+            </h2>
+            {list.data.reports.length === 0 ? (
+              <Empty>조건에 맞는 보고서가 없습니다.</Empty>
+            ) : (
+              <CompactList label="보고서 목록">
+                {list.data.reports.map((report) => (
+                  <CompactRow
+                    key={report.id}
+                    title={report.task && report.kind === 'result' ? report.task.title : readableSummary(report.summary)}
+                    note={report.task && report.kind === 'result' ? withoutTitle(report.summary, report.task.title) : undefined}
+                    status={
+                      report.status === 'verified'
+                        ? { label: '검증됨', tone: 'badge--ok' }
+                        : kind === 'result' && report.status === 'submitted'
+                          ? null
+                          : { label: kind ? reportStatusLabel(report.status) : reportKindLabel(report.kind), tone: 'badge--muted' }
+                    }
+                    meta={[report.authorName ?? '작성자 알 수 없음', formatAgo(report.createdAt)]}
+                    open={selected === report.id}
+                    onOpen={selection.openFrom(report.id)}
+                  />
+                ))}
+              </CompactList>
+            )}
+            <Pager
+              total={list.data.total}
+              offset={page * LIMIT}
+              limit={LIMIT}
+              nextOffset={list.data.nextOffset}
+              onOffset={(next) => {
+                const merged = new URLSearchParams(params)
+                merged.set('page', String(Math.floor(next / LIMIT)))
+                setParams(merged)
+              }}
+            />
+          </section>
+        ) : null}
+
+        {selected ? (
+          <DetailSheet
+            eyebrow={active ? reportKindLabel(active.kind) : '보고서'}
+            title={active ? (active.task?.title ?? readableSummary(active.summary)) : '보고서'}
+            meta={active ? `${active.authorName ?? '작성자 알 수 없음'} · ${formatTime(active.createdAt)}` : undefined}
+            badge={
+              active ? (
+                <Badge tone={active.status === 'verified' ? 'badge--ok' : 'badge--muted'}>{reportStatusLabel(active.status)}</Badge>
+              ) : undefined
+            }
+            onClose={selection.close}
+            returnFocusRef={selection.triggerRef}
+          >
+            <ApiFailure error={detail.error} onRetry={detail.reload} />
+            {detail.loading && !detailData ? <Loading label="원문을 불러오는 중…" /> : null}
+            {detailData ? <ReportBody data={detailData} onOpen={selection.select} /> : null}
+          </DetailSheet>
+        ) : null}
+      </AdminGate>
+    </>
+  )
+}
+
+function ReportBody({ data, onOpen }: { data: ReportDetailData; onOpen: (id: string) => void }) {
+  const report = data.report
+  const exportJson = () => downloadText(`report-${report.id}.json`, JSON.stringify(data, null, 2), 'application/json')
+  const exportMarkdown = () =>
     downloadText(
       `report-${report.id}.md`,
       toMarkdown({
@@ -115,274 +261,66 @@ export function ReportsPage() {
       }),
       'text/markdown;charset=utf-8',
     )
-  }
 
   return (
     <>
-      <PageHeader
-        eyebrow="기록 · 보고서"
-        title="보고서"
-        lead="원본·요약·출처·검증 수준을 함께 봅니다. 기간과 종류로 거르고, 원본은 JSON 또는 Markdown으로 내려받을 수 있습니다."
-        actions={
-          <>
-            <button type="button" className="btn" onClick={() => exportJson()} disabled={!detailData}>
-              JSON 내보내기
-            </button>
-            <button type="button" className="btn" onClick={() => exportMarkdown()} disabled={!detailData}>
-              Markdown 내보내기
-            </button>
-          </>
-        }
-      />
-      <AdminGate operator={operator} allowAgent>
-        <ApiFailure error={list.error ?? detail.error} />
+      <ResultView body={report.body} summary={report.summary} />
 
-        <section className="card" aria-labelledby="report-filter-title">
-          <h2 id="report-filter-title" className="card-title">
-            필터
-          </h2>
-          <div className="grid grid-2">
-            <div className="field">
-              <label className="label" htmlFor="report-kind">
-                종류
-              </label>
-              <select
-                id="report-kind"
-                className="select"
-                value={filter.kind}
-                onChange={(event) => {
-                  setFilter({ ...filter, kind: event.target.value })
-                  setPage(0)
-                }}
-              >
-                <option value="">전체</option>
-                {KINDS.map((kind) => (
-                  <option key={kind} value={kind}>
-                    {reportKindLabel(kind)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="report-status">
-                상태
-              </label>
-              <select
-                id="report-status"
-                className="select"
-                value={filter.status}
-                onChange={(event) => {
-                  setFilter({ ...filter, status: event.target.value })
-                  setPage(0)
-                }}
-              >
-                <option value="">전체</option>
-                {STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {reportStatusLabel(status)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="report-from">
-                시작일
-              </label>
-              <input
-                id="report-from"
-                className="input"
-                type="date"
-                value={filter.from}
-                onChange={(event) => {
-                  setFilter({ ...filter, from: event.target.value })
-                  setPage(0)
-                }}
-              />
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="report-to">
-                종료일
-              </label>
-              <input
-                id="report-to"
-                className="input"
-                type="date"
-                value={filter.to}
-                onChange={(event) => {
-                  setFilter({ ...filter, to: event.target.value })
-                  setPage(0)
-                }}
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label className="label" htmlFor="report-query">
-              검색
-            </label>
-            <input
-              id="report-query"
-              className="input"
-              value={filter.query}
-              onChange={(event) => {
-                setFilter({ ...filter, query: event.target.value })
-                setPage(0)
-              }}
-              placeholder="요약·본문 검색"
-            />
-          </div>
-        </section>
-
-        {list.loading && !list.data ? <Loading /> : null}
-
-        <section className="card" aria-labelledby="report-list-title">
-          <div className="card-head">
-            <h2 id="report-list-title" className="card-title">
-              목록 {list.data?.total ?? 0}건
-            </h2>
-            <Badge tone="badge--muted">누르면 원문이 열립니다</Badge>
-          </div>
-          {list.data && list.data.reports.length === 0 ? <Empty>조건에 맞는 보고서가 없습니다.</Empty> : null}
-          {list.data && list.data.reports.length > 0 ? (
-            <CompactList label="보고서 목록">
-              {list.data.reports.map((report) => (
-                <CompactRow
-                  key={report.id}
-                  title={`${reportKindLabel(report.kind)} · ${report.summary}`}
-                  status={{
-                    label: reportStatusLabel(report.status),
-                    tone: report.status === 'verified' ? 'badge--ok' : 'badge--muted',
-                  }}
-                  meta={[
-                    report.authorName ?? '작성자 알 수 없음',
-                    formatTime(report.createdAt),
-                    `출처 ${report.sources.length}건`,
-                  ]}
-                  open={selected === report.id}
-                  onOpen={detailSelection.openFrom(report.id)}
-                />
-              ))}
-            </CompactList>
-          ) : null}
-          <Pager
-            total={list.data?.total ?? 0}
-            offset={page * limit}
-            limit={limit}
-            nextOffset={list.data?.nextOffset ?? null}
-            onOffset={(next) => setPage(Math.floor(next / limit))}
-          />
-        </section>
-
-        {active ? (
-          <DetailSheet
-            eyebrow={`보고서 · ${reportKindLabel(active.kind)}`}
-            title={active.summary}
-            meta={`작성 ${active.authorName ?? '알 수 없음'} · ${formatTime(active.createdAt)}`}
-            badge={
-              <Badge tone={active.status === 'verified' ? 'badge--ok' : 'badge--muted'}>
-                {reportStatusLabel(active.status)}
-              </Badge>
-            }
-            onClose={detailSelection.close}
-            returnFocusRef={detailSelection.triggerRef}
-            footer={
-              <div className="btn-row">
-                <button type="button" className="btn" onClick={() => exportJson()} disabled={!detailData}>
-                  JSON 내보내기
-                </button>
-                <button type="button" className="btn btn--ghost" onClick={() => exportMarkdown()} disabled={!detailData}>
-                  Markdown 내보내기
-                </button>
-              </div>
-            }
-          >
-            {detail.error ? (
-              <>
-                <ApiFailure error={detail.error} />
-                <div className="btn-row">
-                  <button type="button" className="btn" onClick={() => detail.reload()} disabled={detail.loading}>
-                    {detail.loading ? '다시 불러오는 중…' : '다시 불러오기'}
-                  </button>
-                </div>
-              </>
-            ) : null}
-            {detail.loading && !detailData ? (
-              <Loading label="원본을 불러오는 중…" />
-            ) : (
-              <>
-                <div className="chips">
-                  <span className="chip">{reportKindLabel(active.kind)}</span>
-                  <span className="chip">작성 {active.authorName ?? '알 수 없음'}</span>
-                  <span className="chip">{formatTime(active.createdAt)}</span>
-                  {active.task ? (
-                    <Link className="chip" to={`/tasks?query=${encodeURIComponent(active.task.title)}`}>
-                      업무 {active.task.title}
-                    </Link>
-                  ) : null}
-                  {detailData?.taskDetail ? (
-                    <span className="chip">
-                      검증 {verificationLevelLabel(detailData.taskDetail.verificationLevel)}
-                    </span>
-                  ) : null}
-                </div>
-
-                <p className="card-text">{active.bodyPreview}</p>
-
-                {/* The header clamps a very long summary; the whole of it is here. */}
-                {active.summary.length > 120 ? (
-                  <>
-                    <h3 className="card-title">요약 전문</h3>
-                    <p className="card-text">{active.summary}</p>
-                  </>
-                ) : null}
-
-                {detailData ? (
-                  <details className="details" open>
-                    <summary>본문·증거 원본</summary>
-                    <pre className="pre-block">{JSON.stringify(detailData.report.body, null, 2)}</pre>
-                    <pre className="pre-block">{JSON.stringify(detailData.report.evidence, null, 2)}</pre>
-                  </details>
-                ) : null}
-
-                <h3 className="card-title">출처</h3>
-                {active.sources.length === 0 ? (
-                  <Empty>기록된 출처가 없습니다. URL 문자열만으로 원문 열람을 주장하지 않습니다.</Empty>
+      {report.sources.length > 0 ? (
+        <section>
+          <h3 className="result-heading">출처</h3>
+          <ul className="list">
+            {report.sources.map((source, index) => (
+              <li key={`${source.url}-${index}`}>
+                {source.url && /^https?:\/\//.test(source.url) ? (
+                  <a href={source.url} target="_blank" rel="noopener noreferrer">
+                    {source.title ?? source.url}
+                  </a>
                 ) : (
-                  <ul className="list">
-                    {active.sources.map((source, index) => (
-                      <li key={`${source.url}-${index}`} className="list-row">
-                        <span>{source.title ?? '제목 없음'}</span>
-                        <span className="muted">{source.url ?? '주소 없음'}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  (source.title ?? source.url ?? '제목 없음')
                 )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
-                {detailData?.revisions.length ? (
-                  <>
-                    <h3 className="card-title">이 보고서를 정정한 기록</h3>
-                    <ul className="list">
-                      {detailData.revisions.map((revision) => (
-                        <li key={revision.id} className="list-row">
-                          <button type="button" className="link-button" onClick={() => setSelected(revision.id)}>
-                            {reportKindLabel(revision.kind)} · {revision.summary}
-                          </button>
-                          <span className="muted">{formatTime(revision.createdAt)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                ) : null}
+      {data.revisions.length > 0 ? (
+        <section>
+          <h3 className="result-heading">이 보고서를 고친 기록</h3>
+          <ul className="list">
+            {data.revisions.map((revision) => (
+              <li key={revision.id}>
+                <button type="button" className="link-button" onClick={() => onOpen(revision.id)}>
+                  {reportKindLabel(revision.kind)} · {revision.summary}
+                </button>{' '}
+                <span className="muted">{formatTime(revision.createdAt)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {data.answers ? <p className="card-meta">고친 대상: {data.answers.summary}</p> : null}
 
-                {detailData?.answers ? (
-                  <p className="card-meta">
-                    이 정정이 답한 원본: {detailData.answers.summary} ({formatTime(detailData.answers.createdAt)})
-                  </p>
-                ) : null}
-              </>
-            )}
-          </DetailSheet>
+      <div className="btn-row">
+        {report.task ? (
+          <Link className="btn btn--primary" to={`/tasks?query=${report.task.id}&open=${report.task.id}`}>
+            이 업무 열기
+          </Link>
         ) : null}
-      </AdminGate>
+        <button type="button" className="btn" onClick={exportMarkdown}>
+          Markdown 내보내기
+        </button>
+        <button type="button" className="btn" onClick={exportJson}>
+          JSON 내보내기
+        </button>
+      </div>
+
+      <TechnicalDetails title="원본 데이터">
+        {data.taskDetail ? <p className="card-meta">검증 수준 {verificationLevelLabel(data.taskDetail.verificationLevel)}</p> : null}
+        <pre className="pre-block">{JSON.stringify(report.body, null, 2)}</pre>
+        <pre className="pre-block">{JSON.stringify(report.evidence, null, 2)}</pre>
+      </TechnicalDetails>
     </>
   )
 }

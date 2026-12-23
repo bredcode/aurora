@@ -10,7 +10,15 @@ import {
 import { useEnvelope } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
 import { formatBytes } from '../admin/labels'
-import { ApiFailure, Badge, Empty, Loading, PermissionNote } from '../admin/ui'
+import { ApiFailure, Badge, Empty, FormDisclosure, Loading, PermissionNote } from '../admin/ui'
+
+const KIND_LABELS: Record<string, string> = { incremental: '증분', full: '전체' }
+const STORAGE_LABELS: Record<string, string> = {
+  user_pc: '내 PC',
+  user_drive: '내 드라이브',
+  local_dev: '개발 환경',
+  other: '기타',
+}
 
 function manifestBadge(state: string): { tone: string; label: string } {
   switch (state) {
@@ -158,7 +166,7 @@ export function BackupCard({ client, onChanged }: { client: SupabaseClient; onCh
     <section className="card" aria-labelledby="ops-backup-title">
       <div className="card-head">
         <h2 id="ops-backup-title" className="card-title">
-          암호화 백업·복원 검증
+          백업
         </h2>
         {data ? (
           <Badge tone={backupReady ? 'badge--ok' : 'badge--warn'}>
@@ -184,58 +192,40 @@ export function BackupCard({ client, onChanged }: { client: SupabaseClient; onCh
           <p className="card-meta">{data.status.note}</p>
 
           {data.manifests.length === 0 ? (
-            <Empty>기록된 백업이 없습니다. 자동 백업 실행 주체가 없어 수동 백업이 필요한 상태입니다.</Empty>
+            <Empty>기록된 백업이 없습니다. 자동 백업이 없으므로 직접 백업해야 합니다.</Empty>
           ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th scope="col">파일</th>
-                    <th scope="col">export</th>
-                    <th scope="col">크기</th>
-                    <th scope="col">상태</th>
-                    <th scope="col">복원 시험</th>
-                    <th scope="col">확인</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.manifests.map((manifest) => {
-                    const badge = manifestBadge(manifest.verificationState)
-                    return (
-                      <tr key={manifest.id}>
-                        <td>
-                          {manifest.fileName}
-                          <br />
-                          <span className="card-meta">
-                            {manifest.backupKind} · {manifest.storage} · sha256 {manifest.checksumSha256.slice(0, 12)}…
-                          </span>
-                        </td>
-                        <td>{formatTime(manifest.exportAt)}</td>
-                        <td>{formatBytes(manifest.sizeBytes)}</td>
-                        <td>
-                          <Badge tone={badge.tone}>{badge.label}</Badge>
-                        </td>
-                        <td>{manifest.restoreTested ? `예 (${formatTime(manifest.restoreTestedAt)})` : '아니오'}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn btn--ghost"
-                            onClick={() => {
-                              setVerifyId(manifest.id)
-                              setVerifyChecksum('')
-                              setVerifyRestore(false)
-                            }}
-                            disabled={busy}
-                          >
-                            검증 기록
-                          </button>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <ul className="list" aria-label="백업 목록">
+              {data.manifests.map((manifest) => {
+                const badge = manifestBadge(manifest.verificationState)
+                return (
+                  <li key={manifest.id} className="history-item">
+                    <span className="list-row-head">
+                      <strong>{formatTime(manifest.exportAt)}</strong>
+                      <Badge tone={badge.tone}>{badge.label}</Badge>
+                    </span>
+                    <span>{manifest.fileName}</span>
+                    <span className="todo-meta">
+                      {KIND_LABELS[manifest.backupKind] ?? manifest.backupKind} ·{' '}
+                      {STORAGE_LABELS[manifest.storage] ?? manifest.storage} · {formatBytes(manifest.sizeBytes)} · 복원 시험{' '}
+                      {manifest.restoreTested ? `통과 (${formatTime(manifest.restoreTestedAt)})` : '안 함'}
+                    </span>
+                    <span className="todo-meta">SHA-256 {manifest.checksumSha256.slice(0, 12)}…</span>
+                    <button
+                      type="button"
+                      className="btn btn--small"
+                      onClick={() => {
+                        setVerifyId(manifest.id)
+                        setVerifyChecksum('')
+                        setVerifyRestore(false)
+                      }}
+                      disabled={busy}
+                    >
+                      검증 기록
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
           )}
 
           {verifyId ? (
@@ -291,8 +281,7 @@ export function BackupCard({ client, onChanged }: { client: SupabaseClient; onCh
             </div>
           ) : null}
 
-          <div className="form">
-            <h3 className="card-title">백업 기록 추가</h3>
+          <FormDisclosure title="백업 기록 추가">
             <div className="grid grid-2">
               <div className="field">
                 <label className="label" htmlFor="backup-file">
@@ -320,7 +309,7 @@ export function BackupCard({ client, onChanged }: { client: SupabaseClient; onCh
               </div>
               <div className="field">
                 <label className="label" htmlFor="backup-export">
-                  export 시각
+                  백업한 시각
                 </label>
                 <input
                   id="backup-export"
@@ -415,8 +404,9 @@ export function BackupCard({ client, onChanged }: { client: SupabaseClient; onCh
             {!canRecord ? (
               <PermissionNote>파일 이름·스키마 버전·시각·64자리 체크섬·크기가 모두 맞아야 서버가 기록합니다.</PermissionNote>
             ) : null}
-          </div>
+          </FormDisclosure>
 
+          <h3 className="card-title">오래된 기록 정리</h3>
           <div className="btn-row">
             <button type="button" className="btn btn--ghost" onClick={() => void runRetention(false)} disabled={busy}>
               정리 후보 미리보기
@@ -461,8 +451,7 @@ export function BackupCard({ client, onChanged }: { client: SupabaseClient; onCh
 
       {!list.loading && !data && !list.error ? <Empty>백업 이력을 불러오지 못했습니다.</Empty> : null}
       <PermissionNote>
-         기록은 수동 기록입니다. 자동 백업이 없는 동안 이 화면은 완료를 대신 주장하지 않습니다. 파일과 암호는 저장소·DB에
-        두지 않습니다.
+        이 목록은 직접 적는 수동 기록입니다. 자동 백업은 없습니다. 백업 파일과 암호는 저장소나 DB에 올리지 마세요.
       </PermissionNote>
     </section>
   )

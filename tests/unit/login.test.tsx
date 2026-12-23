@@ -65,7 +65,7 @@ function setupClient(options: {
 
 function renderLogin() {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <LoginPage />
     </MemoryRouter>,
   )
@@ -132,7 +132,7 @@ describe('LoginPage session handling', () => {
     await screen.findByRole('heading', { name: '로그인됨' })
     await user.click(screen.getByRole('button', { name: '로그아웃' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('로그아웃 요청을 보내지 못했습니다')
+    expect(await screen.findByRole('alert')).toHaveTextContent('로그아웃하지 못했습니다. 인터넷 연결을 확인하고')
     expect(screen.getByRole('heading', { name: '로그인됨' })).toBeInTheDocument()
   })
 

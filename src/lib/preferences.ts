@@ -31,11 +31,17 @@ export const DEFAULT_WIDGETS: DashboardWidget[] = [
 
 export const DEFAULT_PREFERENCES: Preferences = {
   theme: 'system',
-  favorites: ['/home', '/tasks', '/approvals', '/notifications'],
+  favorites: [],
   widgets: DEFAULT_WIDGETS,
 }
 
 const STORAGE_KEY = 'aurora.preferences.v1'
+
+/**
+ * The favourites every browser started with before A45. They repeated the first four
+ * menus, so a list nobody changed is treated as no list at all.
+ */
+const OLD_DEFAULT_FAVORITES = '/home,/tasks,/approvals,/notifications'
 
 function isTheme(value: unknown): value is ThemeMode {
   return value === 'light' || value === 'dark' || value === 'system'
@@ -79,7 +85,7 @@ export function loadPreferences(storage: Storage | undefined = safeStorage()): P
       : [...DEFAULT_PREFERENCES.favorites]
     return {
       theme: isTheme(record.theme) ? record.theme : 'system',
-      favorites,
+      favorites: favorites.join(',') === OLD_DEFAULT_FAVORITES ? [] : favorites,
       widgets: sanitizeWidgets(record.widgets),
     }
   } catch {
@@ -94,6 +100,25 @@ export function savePreferences(prefs: Preferences, storage: Storage | undefined
   } catch {
     // A full or blocked storage must not break the page; the choice just does
     // not persist. The UI still reports that it was applied for this session.
+  }
+}
+
+const SEEN_RESULTS_KEY = 'aurora.home.seen-results.v1'
+
+/** The newest result this browser has already shown; null on the first visit. */
+export function loadSeenResultsAt(storage: Storage | undefined = safeStorage()): string | null {
+  try {
+    return storage?.getItem(SEEN_RESULTS_KEY) ?? null
+  } catch {
+    return null
+  }
+}
+
+export function saveSeenResultsAt(at: string, storage: Storage | undefined = safeStorage()): void {
+  try {
+    storage?.setItem(SEEN_RESULTS_KEY, at)
+  } catch {
+    // Without storage every result simply looks already seen next time.
   }
 }
 
@@ -124,12 +149,21 @@ export function orderedVisibleWidgets(prefs: Preferences): string[] {
   return prefs.widgets.filter((w) => !w.hidden).map((w) => w.id)
 }
 
+/** The page background of each theme (`--bg` in tokens.css), for the browser's own bars. */
+const THEME_COLORS = { light: '#f6f8ff', dark: '#0b0e21' } as const
+
 export function applyTheme(theme: ThemeMode, root: HTMLElement | undefined = safeDocument()): void {
   if (!root) return
   if (theme === 'system') {
     root.removeAttribute('data-theme')
   } else {
     root.setAttribute('data-theme', theme)
+  }
+  // index.html carries one tag per system theme. An explicit choice overrides both, so
+  // the bar of an installed app does not stay white around a dark page (A45).
+  for (const meta of root.ownerDocument.querySelectorAll('meta[name="theme-color"]')) {
+    const system = meta.getAttribute('media')?.includes('dark') ? 'dark' : 'light'
+    meta.setAttribute('content', THEME_COLORS[theme === 'system' ? system : theme])
   }
 }
 

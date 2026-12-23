@@ -26,11 +26,10 @@ export function TaskPayloadCard({ payload }: { payload: Record<string, unknown> 
   return (
     <section className="card" aria-labelledby="task-payload-title">
       <h3 className="card-title" id="task-payload-title">
-        업무 payload 원본
+        업무 자료
       </h3>
       <p className="help">
-        잘라 보여 주지 않습니다(전체 {json.length.toLocaleString()}자). 리뷰는 풀별로 본문 전문을 확인하고 그대로
-        복사할 수 있습니다.
+        관리자가 넣어 둔 자료 전체입니다({json.length.toLocaleString()}자).
       </p>
       {reviews.length > 0 ? (
         <div className="review-list">
@@ -51,13 +50,13 @@ export function TaskPayloadCard({ payload }: { payload: Record<string, unknown> 
       ) : null}
       <details className="payload-raw">
         <summary>
-          payload JSON 전체 보기 · 키 {keys.length}개 · {json.length.toLocaleString()}자
+          원본 전체 보기 · 항목 {keys.length}개
         </summary>
         <pre className="pre-block">{json}</pre>
       </details>
       <div className="btn-row">
         <button type="button" className="btn" onClick={() => void copy('json', json)}>
-          {copied === 'json' ? 'payload 복사됨' : 'payload 전체 복사'}
+          {copied === 'json' ? '자료 복사됨' : '자료 전체 복사'}
         </button>
       </div>
     </section>

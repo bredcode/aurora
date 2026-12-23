@@ -277,7 +277,7 @@ function setupClient(overrides: Partial<ServerState> = {}) {
 
 function renderPage() {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <PlanningPage />
     </MemoryRouter>,
   )
@@ -294,11 +294,14 @@ describe('/planning', () => {
 
     expect(await screen.findByText('요청: 무료 웹서비스 수익 기회')).toBeInTheDocument()
     expect(await screen.findByText('고위험 실행')).toBeInTheDocument()
-    expect(screen.getByText('통합 사업 검토')).toBeInTheDocument()
+    // The graph is a second request, sent once the list has named its first plan.
+    expect(await screen.findByText('통합 사업 검토')).toBeInTheDocument()
     expect(screen.getAllByText('승인 대기').length).toBeGreaterThan(0)
-    expect(screen.getByText('선행 업무 대기')).toBeInTheDocument()
-    expect(screen.getByText(/검증 레벨 4 · 위험 HIGH/)).toBeInTheDocument()
-    expect(screen.getByText(/선행 관계: work-1|선행 관계: /)).toBeInTheDocument()
+    const flow = within(screen.getByRole('region', { name: '전체 흐름' }))
+    expect(flow.getByText('순서 대기')).toBeInTheDocument()
+    expect(flow.getByText(/위험 높음 · /)).toBeInTheDocument()
+    // What a step waits for is named, not given as an id.
+    expect(flow.getByText('먼저 끝나야 하는 일: 고위험 실행')).toBeInTheDocument()
   })
 
   it('submits free text through v1_submit_user_input and shows the created PLAN task', async () => {
@@ -306,10 +309,13 @@ describe('/planning', () => {
     const { client, state } = setupClient()
     renderPage()
 
-    await screen.findByText('새 요청 접수')
+    await user.click(await screen.findByText('새 요청 보내기'))
 
     await user.type(screen.getByLabelText(/요청 내용/), '새 계획')
-    await user.click(screen.getByRole('button', { name: '접수하고 기획 업무 만들기' }))
+    // Locked until the account is known; a click before that does nothing.
+    const send = screen.getByRole('button', { name: '요청 보내기' })
+    await waitFor(() => expect(send).toBeEnabled())
+    await user.click(send)
 
     await waitFor(() => expect(state.inputMessage).toBe('새 계획'))
     expect(client.rpc).toHaveBeenCalledWith('v1_submit_user_input', expect.objectContaining({ p_text: '새 계획' }))
@@ -328,7 +334,7 @@ describe('/planning', () => {
     await waitFor(() => expect(state.approvalDecision).toBe('approve'))
     expect(client.rpc).toHaveBeenCalledWith(
       'v1_decide_approval',
-      expect.objectContaining({ p_task_id: 'work-1', p_decision: 'approve' }),
+      expect.objectContaining({ p_task_id: 'work-1', p_decision: 'approve', p_payload_hash: 'a'.repeat(32) }),
     )
     expect(await screen.findByText(/승인했습니다/)).toBeInTheDocument()
   })
@@ -358,6 +364,6 @@ describe('/planning', () => {
     })
     renderPage()
 
-    expect(screen.getByRole('button', { name: '접수하고 기획 업무 만들기' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '요청 보내기' })).toBeDisabled()
   })
 })

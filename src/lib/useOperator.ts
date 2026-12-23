@@ -6,12 +6,16 @@
  * the server decides, and this hook only mirrors the answer so the screen can
  * explain a refusal instead of offering an action that will fail.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session, SupabaseClient } from '@supabase/supabase-js'
 import type { ApiEnvelope, EntitySummary } from './auroraApi'
 import { auroraApi } from './auroraApi'
 import { ENV_ISSUE_MESSAGE, resolvePublicEnv, type PublicEnv } from './env'
+import { OperatorContext } from './operatorContext'
 import { getSupabaseClient } from './supabase'
+
+/** A screen that was left alone longer than this reloads when it is looked at again. */
+const STALE_AFTER_MS = 30_000
 
 export interface OperatorState {
   env: PublicEnv
@@ -30,79 +34,90 @@ export interface OperatorState {
   refreshIdentity: () => void
 }
 
+interface Identity {
+  userId: string
+  entity: EntitySummary | null
+  error: string | null
+}
+
 export function useOperator(): OperatorState {
+  const shared = useContext(OperatorContext)
+  const own = useOperatorState(shared !== null)
+  return shared ?? own
+}
+
+/**
+ * Resolves the session and the entity behind it. `skip` is for a page that already
+ * has the app-wide answer: hooks must run unconditionally, requests must not.
+ */
+export function useOperatorState(skip = false): OperatorState {
   const [env] = useState(() => resolvePublicEnv())
   const client = useMemo(() => {
-    if (!env.configured) return null
+    if (skip || !env.configured) return null
     try {
       return getSupabaseClient(env)
     } catch {
       return null
     }
-  }, [env])
+  }, [env, skip])
 
   const [session, setSession] = useState<Session | null>(null)
-  const [entity, setEntity] = useState<EntitySummary | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [identityError, setIdentityError] = useState<string | null>(null)
+  // Until the stored session has been read, "no session" is not an answer. Pages
+  // used to flash "로그인이 필요합니다" to a signed-in person because it was treated
+  // as one.
+  const [sessionRead, setSessionRead] = useState(false)
+  const [sessionError, setSessionError] = useState<string | null>(null)
+  const [identity, setIdentity] = useState<Identity | null>(null)
   const [nonce, setNonce] = useState(0)
-  const active = useRef(true)
 
   useEffect(() => {
-    active.current = true
-    if (!client) {
-      setLoading(false)
-      return () => {
-        active.current = false
-      }
-    }
-
+    if (!client) return
+    let active = true
     void client.auth
       .getSession()
       .then(({ data }) => {
-        if (active.current) setSession(data.session)
+        if (active) setSession(data.session)
       })
       .catch(() => {
-        if (active.current) setIdentityError('세션을 읽지 못했습니다. 새로고침 후 다시 시도하세요.')
+        if (active) setSessionError('세션을 읽지 못했습니다. 새로고침 후 다시 시도하세요.')
+      })
+      .finally(() => {
+        if (active) setSessionRead(true)
       })
 
     const { data: subscription } = client.auth.onAuthStateChange((_event, nextSession) => {
-      if (active.current) setSession(nextSession)
+      if (!active) return
+      setSession(nextSession)
+      if (nextSession) setSessionRead(true)
     })
 
     return () => {
-      active.current = false
+      active = false
       subscription.subscription.unsubscribe()
     }
   }, [client])
 
+  // Supabase repeats SIGNED_IN when the tab comes back and rotates the token every
+  // hour. Neither changes who is signed in, so only the user id may start a new
+  // lookup; otherwise the gate unmounts the page and an open sheet or a half-typed
+  // note is gone.
+  const userId = session?.user?.id ?? null
+
   useEffect(() => {
-    if (!client || !session) {
-      setEntity(null)
-      setLoading(false)
-      return
-    }
+    if (!client || !userId) return
     let current = true
-    setLoading(true)
-    void auroraApi
-      .whoami(client)
-      .then((answer) => {
-        if (!current) return
-        if (answer.ok && answer.data) {
-          setEntity(answer.data.entity)
-          setIdentityError(null)
-        } else {
-          setEntity(null)
-          setIdentityError(answer.message || '이 계정에 연결된 AURORA 엔티티가 없습니다.')
-        }
-      })
-      .finally(() => {
-        if (current) setLoading(false)
-      })
+    void auroraApi.whoami(client).then((answer) => {
+      if (!current) return
+      setIdentity(
+        answer.ok && answer.data
+          ? { userId, entity: answer.data.entity, error: null }
+          : { userId, entity: null, error: answer.message || '이 계정에 연결된 AURORA 사용자가 없습니다.' },
+      )
+    })
     return () => {
       current = false
     }
-  }, [client, session, nonce])
+  }, [client, userId, nonce])
 
   const refreshIdentity = useCallback(() => setNonce((n) => n + 1), [])
 
@@ -114,8 +129,11 @@ export function useOperator(): OperatorState {
     const { error } = await client.auth.signOut()
     if (error) throw new Error(error.message)
     setSession(null)
-    setEntity(null)
+    setIdentity(null)
   }, [client])
+
+  const known = identity !== null && identity.userId === userId ? identity : null
+  const entity = known?.entity ?? null
 
   return {
     env,
@@ -124,8 +142,8 @@ export function useOperator(): OperatorState {
     entity,
     isAdmin: entity?.role === 'admin',
     canReadOperations: entity?.role === 'admin' || entity?.role === 'agent',
-    loading,
-    identityError: client ? identityError : ENV_ISSUE_MESSAGE[env.issue ?? 'missing'],
+    loading: client !== null && (!sessionRead || (userId !== null && known === null)),
+    identityError: client ? (sessionError ?? known?.error ?? null) : ENV_ISSUE_MESSAGE[env.issue ?? 'missing'],
     signOut,
     refreshIdentity,
   }
@@ -146,20 +164,26 @@ export interface EnvelopeState<T> {
  * an unchanged filter does not re-render into an endless fetch. The answer keeps
  * the server's code and message so a missing migration reads as
  * SCHEMA_NOT_DEPLOYED rather than an empty page.
+ *
+ * A phone comes back to the same tab hours later, so returning to a stale screen
+ * reads again (A45). The previous rows stay until the new ones arrive. `pollMs`
+ * keeps a screen current while it is being looked at; nothing runs in a hidden tab.
  */
 export function useEnvelope<T>(
   client: SupabaseClient | null,
   key: string,
   loader: () => Promise<ApiEnvelope<T>>,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; pollMs?: number } = {},
 ): EnvelopeState<T> {
   const enabled = options.enabled ?? true
+  const pollMs = options.pollMs ?? 0
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<ApiEnvelope<T> | null>(null)
   const [loading, setLoading] = useState(false)
   const [nonce, setNonce] = useState(0)
   const loaderRef = useRef(loader)
   loaderRef.current = loader
+  const settledAt = useRef(0)
 
   useEffect(() => {
     if (!client || !enabled) {
@@ -192,12 +216,29 @@ export function useEnvelope<T>(
         }
       })
       .finally(() => {
-        if (current) setLoading(false)
+        if (!current) return
+        settledAt.current = Date.now()
+        setLoading(false)
       })
     return () => {
       current = false
     }
   }, [client, key, enabled, nonce])
+
+  useEffect(() => {
+    if (!client || !enabled) return
+    const refresh = (maxAge: number) => {
+      if (document.visibilityState !== 'visible' || settledAt.current === 0) return
+      if (Date.now() - settledAt.current >= maxAge) setNonce((n) => n + 1)
+    }
+    const onVisible = () => refresh(STALE_AFTER_MS)
+    document.addEventListener('visibilitychange', onVisible)
+    const timer = pollMs > 0 ? window.setInterval(() => refresh(pollMs / 2), pollMs) : null
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      if (timer !== null) window.clearInterval(timer)
+    }
+  }, [client, enabled, pollMs])
 
   return {
     data,

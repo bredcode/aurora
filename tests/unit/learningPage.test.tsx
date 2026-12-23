@@ -188,7 +188,7 @@ function setup(options: { role?: 'admin' | 'agent'; frozen?: boolean } = {}) {
 
 function renderPage() {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <LearningPage />
     </MemoryRouter>,
   )
@@ -203,13 +203,18 @@ describe('/learning', () => {
     setup()
     renderPage()
 
-    expect(await screen.findByRole('heading', { name: '학습 제안' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '개선 제안' })).toBeInTheDocument()
     expect(await screen.findByText('공고 확인 순서 개선')).toBeInTheDocument()
-    expect(screen.getByText(/자동 승격 불가/)).toBeInTheDocument()
-    expect(screen.getAllByText(/knowledge-v1/).length).toBeGreaterThan(0)
-    expect(screen.getByText(/측정 비중 25%/)).toBeInTheDocument()
-    expect(screen.getByText(/20 \/ 100/)).toBeInTheDocument()
-    expect(screen.getByText(/동결 정책이 없습니다/)).toBeInTheDocument()
+    expect(screen.getByText(/직접 결정 필요/)).toBeInTheDocument()
+    // Evaluations come from their own request.
+    expect(await screen.findByText(/항목 25% 측정/)).toBeInTheDocument()
+    expect(screen.getByText('20 / 100')).toBeInTheDocument()
+    // No freeze means no notice; it appears only while a freeze is on.
+    expect(screen.queryByText(/변경을 멈춘 기간입니다/)).not.toBeInTheDocument()
+
+    // The version a change can go back to is one tap in, with the proposal.
+    await userEvent.click(screen.getByRole('button', { name: /공고 확인 순서 개선/ }))
+    expect(within(await screen.findByRole('dialog')).getByText('knowledge-v1')).toBeInTheDocument()
   })
 
   it('submits a proposal with baseline, sample, criteria and rollback version', async () => {
@@ -217,15 +222,15 @@ describe('/learning', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '학습 제안 등록' })
+    await user.click(await screen.findByText('개선 제안 올리기'))
 
     await user.type(screen.getByLabelText('제목'), '새 절차')
-    await user.type(screen.getByLabelText('근거'), '표본 비교에서 개선됨')
-    await user.type(screen.getByLabelText('기준선 값'), '0.5')
-    await user.type(screen.getByLabelText('원복 버전'), 'knowledge-v1')
-    await user.type(screen.getByLabelText('성공 기준'), '0.7 이상')
-    await user.type(screen.getByLabelText('실패 기준'), '0.05 초과 하락')
-    await user.click(screen.getByRole('button', { name: '제안 등록' }))
+    await user.type(screen.getByLabelText('바꾸려는 이유'), '표본 비교에서 개선됨')
+    await user.type(screen.getByLabelText('지금 값'), '0.5')
+    await user.type(screen.getByLabelText('되돌릴 버전'), 'knowledge-v1')
+    await user.type(screen.getByLabelText('이러면 성공'), '0.7 이상')
+    await user.type(screen.getByLabelText('이러면 실패'), '0.05 초과 하락')
+    await user.click(screen.getByRole('button', { name: '제안 올리기' }))
 
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith(
@@ -251,13 +256,14 @@ describe('/learning', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '제안 평가·승격' })
+    await screen.findByText('공고 확인 순서 개선')
+    await user.click(screen.getByText('제안을 시험한 결과 입력'))
 
     await user.selectOptions(screen.getByLabelText('제안'), 'p-1')
-    await user.type(screen.getByLabelText('평가 표본 수'), '5')
-    await user.type(screen.getByLabelText('기준선'), '0.5')
-    await user.type(screen.getByLabelText('결과'), '0.8')
-    await user.click(screen.getByRole('button', { name: '평가·승격' }))
+    await user.type(screen.getByLabelText('시험 횟수'), '5')
+    await user.type(screen.getByLabelText('바꾸기 전 값'), '0.5')
+    await user.type(screen.getByLabelText('바꾼 뒤 값'), '0.8')
+    await user.click(screen.getByRole('button', { name: '결과 보내기' }))
 
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith(
@@ -280,12 +286,14 @@ describe('/learning', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '평가 기록' })
+    await user.click(await screen.findByText('AI 성과 기록하기'))
+    await screen.findByRole('option', { name: 'Agent One' })
 
-    const measure = screen.getAllByLabelText('측정 구분')[0]
-    await user.selectOptions(measure, 'measured')
-    await user.type(screen.getByLabelText(/업무 정확성·품질/), '20')
-    await user.click(screen.getByRole('button', { name: '평가 기록' }))
+    const score = screen.getByLabelText(/^업무 정확성·품질 \(/)
+    expect(score).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('업무 정확성·품질 확인 방법'), 'measured')
+    await user.type(score, '20')
+    await user.click(screen.getByRole('button', { name: '성과 저장' }))
 
     await waitFor(() => {
       const call = (client.rpc as ReturnType<typeof vi.fn>).mock.calls.find(
@@ -301,14 +309,14 @@ describe('/learning', () => {
         measurement: 'unmeasured',
       })
     })
-    expect(await screen.findByText((content) => content.includes('평가 기록:'))).toBeInTheDocument()
+    expect(await screen.findByText(/성과를 기록했습니다. 20 \/ 100/)).toBeInTheDocument()
   })
 
   it('shows the freeze notice and keeps the promotion form from claiming auto promotion', async () => {
     setup({ frozen: true })
     renderPage()
 
-    expect(await screen.findByText(/운영 실험 동결 중입니다/)).toBeInTheDocument()
+    expect(await screen.findByText(/지금은 변경을 멈춘 기간입니다/)).toBeInTheDocument()
     expect(screen.getByText(/연말 동결/)).toBeInTheDocument()
   })
 
@@ -317,10 +325,10 @@ describe('/learning', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '학습 제안' })
-    await user.click(screen.getByRole('button', { name: /공고 확인 순서 개선/ }))
-    const rollbackInput = await screen.findByLabelText('공고 확인 순서 개선 원복 사유')
-    const rollbackButton = screen.getByRole('button', { name: '원복' })
+    await user.click(await screen.findByRole('button', { name: /공고 확인 순서 개선/ }))
+    const sheet = within(await screen.findByRole('dialog', { name: /공고 확인 순서 개선/ }))
+    const rollbackInput = sheet.getByLabelText('되돌리는 이유')
+    const rollbackButton = sheet.getByRole('button', { name: '이전 버전으로 되돌리기' })
     expect(rollbackButton).toBeDisabled()
 
     await user.type(rollbackInput, '회귀 확인')
@@ -339,8 +347,8 @@ describe('/learning', () => {
     setup({ role: 'agent' })
     renderPage()
 
-    await screen.findByRole('heading', { name: '학습 제안' })
-    expect(screen.queryByRole('heading', { name: '평가 기록' })).not.toBeInTheDocument()
-    expect(within(screen.getByRole('heading', { name: '성과 평가' }).parentElement as HTMLElement).getByText(/1건/)).toBeInTheDocument()
+    expect(await screen.findByText('개선 제안 올리기')).toBeInTheDocument()
+    expect(screen.queryByText('AI 성과 기록하기')).not.toBeInTheDocument()
+    expect(await within(screen.getByRole('region', { name: 'AI 성과' })).findByText('1건')).toBeInTheDocument()
   })
 })

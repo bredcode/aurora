@@ -6,6 +6,7 @@
 // the light/dark palette cascade and the phone menu. It still says nothing about
 // a signed-in session, a live database or a real AI app — see docs/TRACEABILITY.md.
 import { spawn, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -14,7 +15,9 @@ import assert from 'node:assert/strict'
 import { createServer as createViteServer, normalizePath } from 'vite'
 const delay = ms => new Promise(r => setTimeout(r, ms))
 const candidates = [process.env.CHROME_PATH,'google-chrome','google-chrome-stable','chromium','chromium-browser'].filter(Boolean)
-const chrome = candidates.find(p => spawnSync(p,['--version'],{stdio:'ignore'}).status===0)
+// On Windows `--version` prints nothing and opens a browser window that never returns.
+const usable = p => process.platform === 'win32' ? existsSync(p) : spawnSync(p,['--version'],{stdio:'ignore'}).status===0
+const chrome = candidates.find(usable)
 if (!chrome) throw new Error('Chromium/Chrome executable required; configure CHROME_PATH. Browser smoke was not run.')
 const profile = await mkdtemp(join(tmpdir(),'aurora-browser-'))
 let browser, preview, ws
@@ -405,20 +408,23 @@ async function checkPhoneMenu(){
   await until(()=>evaluate('!!document.querySelector("#mobile-menu")'),'phone menu opens')
   const menu = await evaluate(`(() => {
     const sheet = document.querySelector('#mobile-menu')
-    const search = sheet.querySelector('input[type=search]')
     return {
       dialog: sheet.getAttribute('role'),
       modal: sheet.getAttribute('aria-modal'),
-      searchFocused: document.activeElement === search,
+      closeFocused: document.activeElement?.matches('.menu-close') ?? false,
       items: new Set(Array.from(sheet.querySelectorAll('a.nav-link')).map(a => a.getAttribute('href'))).size,
       scrollLocked: getComputedStyle(document.body).overflow,
       labelled: sheet.getAttribute('aria-label'),
+      lastRowBottom: Math.max(...Array.from(sheet.querySelectorAll('.nav a.nav-link')).map(a => a.getBoundingClientRect().bottom)),
+      editTop: sheet.querySelector('.menu-sheet-body > button')?.getBoundingClientRect().top ?? null,
     }
   })()`)
   assert.equal(menu.dialog,'dialog','phone menu needs role=dialog')
   assert.equal(menu.modal,'true','phone menu needs aria-modal')
   assert.equal(menu.labelled,'전체 메뉴')
-  assert.equal(menu.searchFocused,true,'menu search must take focus')
+  // Not the search box: focusing it would open the phone keyboard over the menu (A45).
+  assert.equal(menu.closeFocused,true,'the close button must take focus when the menu opens')
+  assert.ok(menu.editTop !== null && menu.editTop >= menu.lastRowBottom,'the favourites button must sit below the last menu row, not on it')
   assert.equal(menu.items,21,'phone menu must list the 15 admin menus + 6 tools')
   assert.ok(await evaluate('Boolean(document.querySelector(\'#mobile-menu a[href="/meeting-room"]\'))'), 'meeting room missing from mobile menu')
   assert.equal(menu.scrollLocked,'hidden','menu must lock the page behind it')
@@ -434,7 +440,7 @@ async function checkPhoneMenu(){
   assert.equal(restored.focus,'메뉴 열기','focus must return to the tab that opened the menu')
   assert.equal(restored.expanded,'false','menu tab must report it is closed')
   assert.notEqual(restored.scroll,'hidden','page scroll must be restored')
-  console.log('PASS phone menu 21 screens, search focus, Escape close, focus return')
+  console.log('PASS phone menu 21 screens, close button focus, Escape close, focus return')
 }
 
 // ---------- compact row / detail sheet density (UI-Renewal, D-066) ----------

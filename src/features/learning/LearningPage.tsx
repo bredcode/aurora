@@ -21,8 +21,26 @@ import {
   proposalStateLabel,
   riskLabel,
 } from '../memory/memoryLabels'
-import { CompactList, CompactRow, DetailSheet } from '../admin/ui'
+import { CompactList, CompactRow, DetailList, DetailSheet, FormDisclosure, PageHeader } from '../admin/ui'
+import { RichText } from '../admin/RichText'
 import { useDetailSelection } from '../admin/useDetailSelection'
+
+const PROPOSAL_KIND_LABELS: Record<string, string> = {
+  procedure: '일하는 순서',
+  research_method: '조사 방법',
+  report_format: '보고 형식',
+  assignment_weight: '일 나누는 기준',
+  directive: '지침',
+}
+
+function proposalKindLabel(kind: string): string {
+  return PROPOSAL_KIND_LABELS[kind] ?? kind
+}
+
+function formatDay(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })
+}
 
 const RISK_CLASSES: LearningRiskClass[] = [
   'low',
@@ -261,7 +279,7 @@ export function LearningPage() {
     setBusy(null)
 
     if (result.ok && result.data) {
-      setMessage(`${result.message} ${result.data.proposal.title} (${result.data.proposal.state})`)
+      setMessage(`${result.message} ${result.data.proposal.title}`)
       setProposalForm((prev) => ({
         ...prev,
         title: '',
@@ -301,7 +319,7 @@ export function LearningPage() {
     setBusy(null)
 
     if (result.ok) {
-      setMessage(`${result.message} (${result.data?.outcome ?? 'OK'})`)
+      setMessage(result.message)
     } else {
       setError(`${result.message} (${result.code})`)
     }
@@ -324,7 +342,7 @@ export function LearningPage() {
     setBusy(null)
 
     if (result.ok) {
-      setMessage(`${result.message} (원복 지식 ${result.data?.restoredKnowledgeId ?? '—'})`)
+      setMessage(result.message)
       setRollbackReason('')
     } else {
       setError(`${result.message} (${result.code})`)
@@ -382,9 +400,9 @@ export function LearningPage() {
     if (result.ok && result.data) {
       const evaluation = result.data.evaluation
       setMessage(
-        `평가 기록: ${evaluation.totalScore ?? '미측정'} / 100 · 측정 비중 ${Math.round(
+        `성과를 기록했습니다. ${evaluation.totalScore === null ? '미측정' : `${evaluation.totalScore} / 100`} · 전체 항목 중 ${Math.round(
           evaluation.coverage * 100,
-        )}% (${evaluation.measuredWeight}점 분량)`,
+        )}% 측정`,
       )
       setEvaluationForm((prev) => ({ ...prev, note: '' }))
     } else {
@@ -404,39 +422,24 @@ export function LearningPage() {
 
   return (
     <>
-      <section className="page-head" aria-labelledby="learning-title">
-        <p className="page-eyebrow">도구 · 학습·평가</p>
-        <h1 id="learning-title" className="page-title">
-          바꿔도 되는가, 되돌릴 수 있는가
-        </h1>
-        <p className="page-lead">
-          개선안은 기준선·검증 표본·성공/실패 기준·원복 버전을 갖춘 버전 제안으로만 저장됩니다. 동결 기간에는
-          승격하지 않고, 보안·비용·사용자 목표·핵심 코드·승인 정책 변경은 자동 승격하지 않습니다. 회귀하면
-          이전 버전으로 되돌리고 실패 사유를 남깁니다.
+      <PageHeader
+        title="학습·평가"
+        lead="AI의 일하는 방법을 바꾸자는 제안과 AI별 성과 점수를 봅니다. 제안은 시험해 보고 나아졌을 때만 적용하고, 나빠지면 이전으로 되돌립니다. 보안·비용·목표·핵심 코드·승인 규칙은 자동으로 바뀌지 않습니다."
+      />
+      {!env.configured ? (
+        <p className="notice notice--warn">{envNote}</p>
+      ) : identityNote ? (
+        <p className="notice notice--warn">{identityNote}</p>
+      ) : session ? null : (
+        <p className="notice notice--warn">
+          로그인이 필요합니다. <Link to="/login">로그인</Link>
         </p>
-
-        {!env.configured ? (
-          <p className="notice notice--warn">{envNote}</p>
-        ) : session ? (
-          <p className={identityNote ? 'notice notice--warn' : 'notice notice--ok'}>
-            {identityNote
-              ? identityNote
-              : entity
-                ? `Supabase Auth 세션 확인 · 엔티티 ${entity.name} (${entity.role})`
-                : 'Supabase Auth 세션 확인 · 엔티티 조회 중'}
-          </p>
-        ) : (
-          <p className="notice notice--warn">
-            로그인 전입니다. <Link to="/login">/login</Link>에서 로그인하면 학습·평가를 볼 수 있습니다.
-          </p>
-        )}
-
-        <p className={freeze.frozen ? 'notice notice--warn' : 'notice notice--ok'}>
-          {freeze.frozen
-            ? `운영 실험 동결 중입니다. 해제 ${formatTime(freeze.until ?? null)} · ${freeze.reason ?? '사유 미기록'}`
-            : '운영 실험 동결 정책이 없습니다. 승격 전 표본·기준 검사를 서버가 수행합니다.'}
+      )}
+      {freeze.frozen ? (
+        <p className="notice notice--warn">
+          {`지금은 변경을 멈춘 기간입니다. ${formatTime(freeze.until ?? null)}까지 · ${freeze.reason ?? '사유가 적혀 있지 않습니다'}`}
         </p>
-      </section>
+      ) : null}
 
       {error ? (
         <p className="notice notice--warn" role="alert">
@@ -453,25 +456,25 @@ export function LearningPage() {
       <section className="card" aria-labelledby="proposal-list-title">
         <div className="card-head">
           <h2 className="card-title" id="proposal-list-title">
-            학습 제안
+            개선 제안
           </h2>
           <span className="badge badge--muted">{proposals.length}건</span>
         </div>
 
         {proposals.length === 0 ? (
-          <p className="card-text">등록된 학습 제안이 없습니다.</p>
+          <p className="card-text">아직 개선 제안이 없습니다.</p>
         ) : (
           <>
-          <CompactList label="학습 제안 목록">
+          <CompactList label="개선 제안 목록">
             {proposals.map((proposal) => (
               <CompactRow
                 key={proposal.id}
                 title={proposal.title}
                 status={{ label: proposalStateLabel(proposal.state), tone: proposalStateBadge(proposal.state) }}
                 meta={[
-                  `${proposal.kind} · 위험 ${riskLabel(proposal.riskClass)}`,
-                  proposal.autoPromotable ? '자동 승격 가능' : '자동 승격 불가',
-                  `원복 ${proposal.rollbackVersion}`,
+                  proposalKindLabel(proposal.kind),
+                  proposal.riskClass === 'low' ? '위험 낮음' : `${riskLabel(proposal.riskClass)} 관련`,
+                  proposal.autoPromotable ? null : '직접 결정 필요',
                 ]}
                 open={detail.selectedId === `proposal:${proposal.id}`}
                 onOpen={detail.openFrom(`proposal:${proposal.id}`)}
@@ -480,11 +483,9 @@ export function LearningPage() {
           </CompactList>
           {selectedProposal ? (
             <DetailSheet
-              eyebrow={`학습 제안 · ${selectedProposal.kind}`}
+              eyebrow={`개선 제안 · ${proposalKindLabel(selectedProposal.kind)}`}
               title={selectedProposal.title}
-              meta={`위험 ${riskLabel(selectedProposal.riskClass)} · 표본 ${selectedProposal.sampleSize ?? 0}/${String(
-                selectedProposal.sample.minSampleSize ?? '—',
-              )} · 제안 ${selectedProposal.proposedByName ?? selectedProposal.proposedBy}`}
+              meta={`${selectedProposal.proposedByName ?? '이름 없음'} · ${formatTime(selectedProposal.createdAt)}`}
               badge={
                 <span className={`badge ${proposalStateBadge(selectedProposal.state)}`}>
                   {proposalStateLabel(selectedProposal.state)}
@@ -498,21 +499,27 @@ export function LearningPage() {
                   {error}
                 </div>
               ) : null}
-              <p className="card-text">{selectedProposal.rationale}</p>
-              <div className="chips">
-                <span className="chip">원복 {selectedProposal.rollbackVersion}</span>
-                <span className="chip">{formatTime(selectedProposal.createdAt)}</span>
-                {selectedProposal.autoPromotable ? null : <span className="chip chip--warn">자동 승격 불가</span>}
-              </div>
-              {selectedProposal.failureReason ? (
-                <p className="help">실패·원복 사유: {selectedProposal.failureReason}</p>
-              ) : null}
+              <RichText text={selectedProposal.rationale} />
+              <DetailList
+                items={[
+                  { label: '영향', value: selectedProposal.riskClass === 'low' ? '위험 낮음' : `${riskLabel(selectedProposal.riskClass)} 관련` },
+                  {
+                    label: '시험 횟수',
+                    value: `${selectedProposal.sampleSize ?? 0}회 / 최소 ${String(selectedProposal.sample.minSampleSize ?? '—')}회`,
+                  },
+                  { label: '적용 방법', value: selectedProposal.autoPromotable ? '시험을 통과하면 자동 적용' : '관리자가 직접 결정' },
+                  { label: '되돌릴 버전', value: selectedProposal.rollbackVersion },
+                  ...(selectedProposal.failureReason
+                    ? [{ label: '실패·되돌린 이유', value: selectedProposal.failureReason }]
+                    : []),
+                ]}
+              />
               {isAdmin && selectedProposal.state === 'promoted' ? (
-                <div className="btn-row">
+                <div className="form">
                   <input
                     className="input"
-                    aria-label={`${selectedProposal.title} 원복 사유`}
-                    placeholder="원복 사유"
+                    aria-label="되돌리는 이유"
+                    placeholder="되돌리는 이유를 적어 주세요"
                     value={rollbackReason}
                     onChange={(event) => setRollbackReason(event.target.value)}
                   />
@@ -522,7 +529,7 @@ export function LearningPage() {
                     onClick={() => void handleRollback(selectedProposal)}
                     disabled={busy !== null || !rollbackReason.trim()}
                   >
-                    {busy === `rollback:${selectedProposal.id}` ? '원복 중…' : '원복'}
+                    {busy === `rollback:${selectedProposal.id}` ? '되돌리는 중…' : '이전 버전으로 되돌리기'}
                   </button>
                 </div>
               ) : null}
@@ -533,13 +540,7 @@ export function LearningPage() {
       </section>
 
       {isAdmin || entity?.role === 'agent' ? (
-        <section className="card" aria-labelledby="proposal-form-title">
-          <div className="card-head">
-            <h2 className="card-title" id="proposal-form-title">
-              학습 제안 등록
-            </h2>
-            <span className="badge badge--muted">기준선·표본·원복 버전 필수</span>
-          </div>
+        <FormDisclosure title="개선 제안 올리기">
 
           <div className="grid grid-2">
             <div className="field">
@@ -552,16 +553,16 @@ export function LearningPage() {
                 value={proposalForm.kind}
                 onChange={(event) => setProposalForm((prev) => ({ ...prev, kind: event.target.value }))}
               >
-                <option value="procedure">절차</option>
-                <option value="research_method">조사 방식</option>
-                <option value="report_format">보고 형식</option>
-                <option value="assignment_weight">배정 가중치</option>
-                <option value="directive">지침</option>
+                {Object.entries(PROPOSAL_KIND_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="field">
               <label className="label" htmlFor="proposal-risk">
-                위험 분류
+                무엇에 영향을 주나요?
               </label>
               <select
                 id="proposal-risk"
@@ -573,7 +574,7 @@ export function LearningPage() {
               >
                 {RISK_CLASSES.map((risk) => (
                   <option key={risk} value={risk}>
-                    {riskLabel(risk)} ({risk})
+                    {risk === 'low' ? '위험 낮음' : riskLabel(risk)}
                   </option>
                 ))}
               </select>
@@ -595,7 +596,7 @@ export function LearningPage() {
 
           <div className="field">
             <label className="label" htmlFor="proposal-rationale">
-              근거
+              바꾸려는 이유
             </label>
             <textarea
               id="proposal-rationale"
@@ -610,7 +611,7 @@ export function LearningPage() {
           <div className="grid grid-2">
             <div className="field">
               <label className="label" htmlFor="proposal-metric">
-                기준선 지표명
+                무엇을 재나요?
               </label>
               <input
                 id="proposal-metric"
@@ -621,7 +622,7 @@ export function LearningPage() {
             </div>
             <div className="field">
               <label className="label" htmlFor="proposal-baseline">
-                기준선 값
+                지금 값
               </label>
               <input
                 id="proposal-baseline"
@@ -637,7 +638,7 @@ export function LearningPage() {
           <div className="grid grid-2">
             <div className="field">
               <label className="label" htmlFor="proposal-sample">
-                최소 표본 수
+                최소 시험 횟수
               </label>
               <input
                 id="proposal-sample"
@@ -650,7 +651,7 @@ export function LearningPage() {
             </div>
             <div className="field">
               <label className="label" htmlFor="proposal-rollback">
-                원복 버전
+                되돌릴 버전
               </label>
               <input
                 id="proposal-rollback"
@@ -664,7 +665,7 @@ export function LearningPage() {
 
           <div className="field">
             <label className="label" htmlFor="proposal-success">
-              성공 기준
+              이러면 성공
             </label>
             <input
               id="proposal-success"
@@ -676,7 +677,7 @@ export function LearningPage() {
 
           <div className="field">
             <label className="label" htmlFor="proposal-failure">
-              실패 기준
+              이러면 실패
             </label>
             <input
               id="proposal-failure"
@@ -700,7 +701,7 @@ export function LearningPage() {
             </div>
             <div className="field">
               <label className="label" htmlFor="proposal-body">
-                제안 본문 (선택)
+                바꿀 내용 (선택)
               </label>
               <input
                 id="proposal-body"
@@ -727,19 +728,16 @@ export function LearningPage() {
                 !proposalForm.failureSummary.trim()
               }
             >
-              {busy === 'proposal' ? '등록 중…' : '제안 등록'}
+              {busy === 'proposal' ? '올리는 중…' : '제안 올리기'}
             </button>
           </div>
-        </section>
+        </FormDisclosure>
       ) : null}
 
-      <section className="card" aria-labelledby="evaluate-title">
-        <div className="card-head">
-          <h2 className="card-title" id="evaluate-title">
-            제안 평가·승격
-          </h2>
-          <span className="badge badge--muted">표본 미달·회귀·동결은 승격하지 않음</span>
-        </div>
+      <FormDisclosure title="제안을 시험한 결과 입력">
+        <p className="card-text">
+          시험 횟수가 모자라거나 결과가 나빠졌거나 변경을 멈춘 기간이면 적용되지 않습니다. 판단은 서버가 합니다.
+        </p>
 
         <div className="field">
           <label className="label" htmlFor="evaluate-proposal">
@@ -763,7 +761,7 @@ export function LearningPage() {
         <div className="grid grid-2">
           <div className="field">
             <label className="label" htmlFor="evaluate-sample">
-              평가 표본 수
+              시험 횟수
             </label>
             <input
               id="evaluate-sample"
@@ -776,7 +774,7 @@ export function LearningPage() {
           </div>
           <div className="field">
             <label className="label" htmlFor="evaluate-metric">
-              지표명
+              잰 것
             </label>
             <input
               id="evaluate-metric"
@@ -790,7 +788,7 @@ export function LearningPage() {
         <div className="grid grid-2">
           <div className="field">
             <label className="label" htmlFor="evaluate-baseline">
-              기준선
+              바꾸기 전 값
             </label>
             <input
               id="evaluate-baseline"
@@ -803,7 +801,7 @@ export function LearningPage() {
           </div>
           <div className="field">
             <label className="label" htmlFor="evaluate-candidate">
-              결과
+              바꾼 뒤 값
             </label>
             <input
               id="evaluate-candidate"
@@ -824,13 +822,13 @@ export function LearningPage() {
               checked={evaluateForm.higherIsBetter}
               onChange={(event) => setEvaluateForm((prev) => ({ ...prev, higherIsBetter: event.target.checked }))}
             />{' '}
-            높을수록 좋은 지표
+            높을수록 좋은 값입니다
           </label>
         </div>
 
         <div className="field">
           <label className="label" htmlFor="evaluate-note">
-            평가 메모
+            메모 (선택)
           </label>
           <input
             id="evaluate-note"
@@ -853,15 +851,15 @@ export function LearningPage() {
               evaluateForm.candidate.trim() === ''
             }
           >
-            {busy === 'evaluate' ? '평가 중…' : '평가·승격'}
+            {busy === 'evaluate' ? '확인하는 중…' : '결과 보내기'}
           </button>
         </div>
-      </section>
+      </FormDisclosure>
 
       <section className="card" aria-labelledby="evaluation-list-title">
         <div className="card-head">
           <h2 className="card-title" id="evaluation-list-title">
-            성과 평가
+            AI 성과
           </h2>
           <span className="badge badge--muted">{evaluations.length}건</span>
         </div>
@@ -870,19 +868,18 @@ export function LearningPage() {
           <p className="card-text">기록된 평가가 없습니다.</p>
         ) : (
           <>
-          <CompactList label="성과 평가 목록">
+          <CompactList label="AI 성과 목록">
             {evaluations.map((evaluation) => (
               <CompactRow
                 key={evaluation.id}
                 title={evaluation.subjectName ?? evaluation.subjectAgentId}
                 status={{
-                  label: `${evaluation.totalScore ?? '미측정'} / 100`,
+                  label: evaluation.totalScore === null ? '미측정' : `${evaluation.totalScore} / 100`,
                   tone: evaluation.totalScore === null ? 'badge--muted' : 'badge--ok',
                 }}
                 meta={[
-                  `측정 비중 ${Math.round(evaluation.coverage * 100)}%`,
-                  `${formatTime(evaluation.periodStart)} → ${formatTime(evaluation.periodEnd)}`,
-                  `평가자 ${evaluation.evaluatorName ?? '—'}`,
+                  `항목 ${Math.round(evaluation.coverage * 100)}% 측정`,
+                  `${formatDay(evaluation.periodStart)} ~ ${formatDay(evaluation.periodEnd)}`,
                 ]}
                 open={detail.selectedId === `evaluation:${evaluation.id}`}
                 onOpen={detail.openFrom(`evaluation:${evaluation.id}`)}
@@ -891,27 +888,33 @@ export function LearningPage() {
           </CompactList>
           {selectedEvaluation ? (
             <DetailSheet
-              eyebrow="성과 평가"
+              eyebrow="AI 성과"
               title={selectedEvaluation.subjectName ?? selectedEvaluation.subjectAgentId}
-              meta={`${formatTime(selectedEvaluation.periodStart)} → ${formatTime(
-                selectedEvaluation.periodEnd,
-              )} · 표본 ${selectedEvaluation.sampleSize ?? '—'} · 평가자 ${selectedEvaluation.evaluatorName ?? '—'}`}
+              meta={`${formatDay(selectedEvaluation.periodStart)} ~ ${formatDay(selectedEvaluation.periodEnd)}`}
               badge={
                 <span className={`badge ${selectedEvaluation.totalScore === null ? 'badge--muted' : 'badge--ok'}`}>
-                  {selectedEvaluation.totalScore ?? '미측정'} / 100
+                  {selectedEvaluation.totalScore === null ? '미측정' : `${selectedEvaluation.totalScore} / 100`}
                 </span>
               }
               onClose={detail.close}
               returnFocusRef={detail.triggerRef}
             >
-              <p className="card-meta">측정 비중 {Math.round(selectedEvaluation.coverage * 100)}%</p>
-              <div className="grid grid-2">
-                {selectedEvaluation.items.map((item: EvaluationItem) => (
-                  <p className="help" key={item.key}>
-                    {item.label}: {item.score ?? '미측정'} / {item.weight} · {measurementLabel(item.measurement)}
-                  </p>
-                ))}
-              </div>
+              <DetailList
+                items={selectedEvaluation.items.map((item: EvaluationItem) => ({
+                  label: item.label,
+                  value:
+                    item.score === null
+                      ? '미측정'
+                      : `${item.score} / ${item.weight}점${item.measurement === 'measured' ? '' : ` (${measurementLabel(item.measurement)})`}`,
+                }))}
+              />
+              <p className="card-meta">
+                {[
+                  `전체 항목 중 ${Math.round(selectedEvaluation.coverage * 100)}% 측정`,
+                  `업무 ${selectedEvaluation.sampleSize ?? '—'}건 기준`,
+                  `평가한 사람 ${selectedEvaluation.evaluatorName ?? '—'}`,
+                ].join(' · ')}
+              </p>
             </DetailSheet>
           ) : null}
           </>
@@ -919,18 +922,13 @@ export function LearningPage() {
       </section>
 
       {isAdmin ? (
-        <section className="card" aria-labelledby="evaluation-form-title">
-          <div className="card-head">
-            <h2 className="card-title" id="evaluation-form-title">
-              평가 기록
-            </h2>
-            <span className="badge badge--muted">미확인 항목은 점수 없이 남깁니다</span>
-          </div>
+        <FormDisclosure title="AI 성과 기록하기">
+          <p className="card-text">확인하지 못한 항목은 ‘미확인’으로 두면 점수 없이 남습니다.</p>
 
           <div className="grid grid-2">
             <div className="field">
               <label className="label" htmlFor="evaluation-subject">
-                대상 에이전트
+                평가할 AI
               </label>
               <select
                 id="evaluation-subject"
@@ -940,17 +938,17 @@ export function LearningPage() {
                   setEvaluationForm((prev) => ({ ...prev, subjectAgentId: event.target.value }))
                 }
               >
-                {agents.length === 0 ? <option value="">에이전트 없음</option> : null}
+                {agents.length === 0 ? <option value="">등록된 AI 없음</option> : null}
                 {agents.map((agent) => (
                   <option key={agent.id} value={agent.id}>
-                    {agent.name} ({agent.status})
+                    {agent.name}
                   </option>
                 ))}
               </select>
             </div>
             <div className="field">
               <label className="label" htmlFor="evaluation-sample">
-                기록 표본 수
+                살펴본 업무 수
               </label>
               <input
                 id="evaluation-sample"
@@ -1011,7 +1009,7 @@ export function LearningPage() {
                 </div>
                 <div className="field">
                   <label className="label" htmlFor={`evaluation-measure-${entry.key}`}>
-                    측정 구분
+                    {entry.label} 확인 방법
                   </label>
                   <select
                     id={`evaluation-measure-${entry.key}`}
@@ -1029,13 +1027,13 @@ export function LearningPage() {
           })}
 
           <div className="field">
-            <label className="label" htmlFor="evaluation-task-ids">근거 완료 업무 ID (쉼표/줄바꿈 구분, 선택)</label>
+            <label className="label" htmlFor="evaluation-task-ids">근거가 되는 완료 업무 ID (선택, 쉼표나 줄바꿈으로 구분)</label>
             <textarea id="evaluation-task-ids" className="textarea" value={evaluationForm.evidenceTaskIds} onChange={event=>setEvaluationForm(prev=>({...prev,evidenceTaskIds:event.target.value}))} />
-            <p className="help">같은 유형·평가 기간·대상 에이전트의 실제 완료 업무만 배정 점수 근거가 됩니다. 미확인 근거는 중립 처리됩니다.</p>
+            <p className="help">이 AI가 평가 기간에 실제로 끝낸 업무만 점수에 반영됩니다.</p>
           </div>
           <div className="field">
             <label className="label" htmlFor="evaluation-note">
-              기록 메모
+              메모 (선택)
             </label>
             <input
               id="evaluation-note"
@@ -1052,10 +1050,10 @@ export function LearningPage() {
               onClick={() => void handleRecordEvaluation()}
               disabled={busy !== null || !evaluationForm.subjectAgentId}
             >
-              {busy === 'evaluation' ? '기록 중…' : '평가 기록'}
+              {busy === 'evaluation' ? '기록 중…' : '성과 저장'}
             </button>
           </div>
-        </section>
+        </FormDisclosure>
       ) : null}
     </>
   )
