@@ -72,7 +72,7 @@ export const FAILURE_CODES = [
     code: 'POLICY_BLOCK',
     label: '정책상 금지 (POLICY_BLOCK)',
     disposition: 'blocked',
-    hint: '약관·정책·권한 때문에 실행할 수 없습니다. 우회하지 않습니다.',
+    hint: '약관·정책·권한 때문에 실행할 수 없습니다. 우회하지 않습니다. 이 업무만 멈춥니다.',
   },
   {
     code: 'BLOCKED_COST',
