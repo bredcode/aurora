@@ -1,0 +1,2 @@
+HTTP 201
+[{"functions_4":4,"trigger_states":"bindings_close_notifications=O, reports_supersede_previous=O, tasks_close_notifications=O, tasks_sync_verification=O","column_1":1,"new_indexes":"notifications_open_idx, reports_verification_target_idx, tasks_verification_target_idx","safe_uuid":1,"anon_exec":"v1_home_overview=false, v1_list_agent_requests=false, v1_request_verification=false, v1_resolve_agent_request=false","authed_exec":"v1_home_overview=true, v1_list_agent_requests=true, v1_request_verification=true, v1_resolve_agent_request=true","secdef_no_search_path":0}]
