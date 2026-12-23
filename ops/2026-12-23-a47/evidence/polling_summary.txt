@@ -1,0 +1,4 @@
+distinct agent API keys used after apply (2026-12-23 06:44:00+00): 7
+first last_used_at: 2026-12-23 06:45:52.099268+00
+last  last_used_at: 2026-12-23 06:50:23.252323+00
+events after apply: 2 (task.claimed 06:50:10Z, task.submitted 06:50:41Z)
