@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { HomePage } from '../../src/features/home/HomePage'
 import { AgentPage } from '../../src/features/agent/AgentPage'
 import { LoginPage } from '../../src/features/auth/LoginPage'
+import { SettingsPage } from '../../src/features/settings/SettingsPage'
 import { draftKey, saveDraft, type ResultDraft } from '../../src/features/agent/draftStorage'
 
 const OTHER_DRAFT: ResultDraft = {
@@ -21,26 +22,28 @@ describe('P0 pages', () => {
     window.localStorage.clear()
   })
 
-  it('home states what does not work yet instead of claiming a live system', () => {
+  it('home shows no number before the server answered', () => {
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <HomePage />
       </MemoryRouter>,
     )
-    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
-    expect(screen.getByText('아직 안 되는 것')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'AI 워커 화면 열기' })).toHaveAttribute('href', '/agent')
+    expect(screen.getByRole('heading', { level: 1, name: '오늘' })).toBeInTheDocument()
+    expect(screen.queryByText(/할 일이 없습니다|할 일 \d+건/)).not.toBeInTheDocument()
   })
 
-  it('home reports CI as configured and cites the run that proves it', () => {
+  it('settings states what does not work yet, signed in or not', () => {
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <HomePage />
+      <MemoryRouter>
+        <SettingsPage />
       </MemoryRouter>,
     )
-    expect(screen.getByText('구성됨')).toBeInTheDocument()
-    expect(screen.getByText(/48747884471/)).toBeInTheDocument()
-    expect(screen.queryByText('미구성 (workflows 권한 대기)')).not.toBeInTheDocument()
+    const status = screen.getByRole('region', { name: '시스템 상태' })
+    expect(within(status).getByText('아직 안 되는 것')).toBeInTheDocument()
+    expect(within(status).getByText(/왕복 검증 — 기록된 증거 0건/)).toBeInTheDocument()
+    // CI is configured, and its result is read where it is recorded.
+    expect(within(status).getByText('구성됨')).toBeInTheDocument()
+    expect(within(status).getByText(/GitHub Actions에서 확인합니다/)).toBeInTheDocument()
   })
 
   it('agent page labels every field and keeps server actions disabled in P0', () => {
@@ -69,7 +72,7 @@ describe('P0 pages', () => {
     await user.click(save)
     const stored = window.localStorage.getItem(draftKey({ userId: 'anonymous', taskId: 'unassigned' }))
     expect(stored).toContain('공식 무료 정책 확인 2건')
-    expect(screen.getByRole('status')).toHaveTextContent('브라우저 임시 저장했습니다')
+    expect(screen.getByRole('status')).toHaveTextContent('이 브라우저에 임시 저장했습니다. 아직 제출한 것은 아닙니다.')
   })
 
   it('agent draft is scoped to the account and task, not shared by the origin', async () => {
@@ -86,7 +89,7 @@ describe('P0 pages', () => {
 
   it('login explains the disabled state when public Supabase config is absent', () => {
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <LoginPage />
       </MemoryRouter>,
     )

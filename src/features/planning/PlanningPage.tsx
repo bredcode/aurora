@@ -18,6 +18,7 @@ import { newRequestId } from '../../lib/requestId'
 import { formatTime } from '../agent/agentLabels'
 import { CompactList, CompactRow, DetailSheet, FormDisclosure, PageHeader } from '../admin/ui'
 import {
+  formatAgo,
   messageKindLabel,
   riskLabel,
   roleLabel,
@@ -239,7 +240,7 @@ export function PlanningPage() {
     setBusy(null)
   }
 
-  async function handleDecision(taskId: string, decision: 'approve' | 'reject') {
+  async function handleDecision(approval: ApprovalSummary, decision: 'approve' | 'reject') {
     if (!client || busy !== null) return
 
     setBusy('approve')
@@ -247,9 +248,11 @@ export function PlanningPage() {
     setError(null)
 
     const result = await auroraApi.decideApproval(client, {
-      taskId,
+      taskId: approval.id,
       decision,
       note: approvalNote.trim() || null,
+      // The decision covers what was on screen; the server refuses a changed payload.
+      payloadHash: approval.approvalPayloadHash,
       requestId: newRequestId(),
     })
 
@@ -384,7 +387,7 @@ export function PlanningPage() {
                   meta={[
                     `업무 ${plan.childCount}건 중 ${plan.openChildCount}건 남음`,
                     plan.waitingApprovalCount > 0 ? `승인 대기 ${plan.waitingApprovalCount}건` : null,
-                    formatTime(plan.createdAt),
+                    formatAgo(plan.createdAt),
                   ]}
                   open={selectedPlanId === plan.id}
                   onOpen={() => void loadGraph(plan.id)}
@@ -417,7 +420,7 @@ export function PlanningPage() {
                   meta={[
                     `위험 ${riskLabel(approval.risk ?? 'LOW')}`,
                     approval.approvalExpiresAt
-                      ? `${formatTime(approval.approvalExpiresAt)}까지`
+                      ? `기한 ${formatAgo(approval.approvalExpiresAt)}`
                       : '기한 없음',
                   ]}
                   open={approvalDetail.selectedId === approval.id}
@@ -448,7 +451,7 @@ export function PlanningPage() {
                     type="button"
                     className="btn btn--primary btn--action"
                     disabled={busy !== null}
-                    onClick={() => void handleDecision(selectedApproval.id, 'approve')}
+                    onClick={() => void handleDecision(selectedApproval, 'approve')}
                   >
                     {busy === 'approve' ? '처리 중…' : '승인'}
                   </button>
@@ -456,7 +459,7 @@ export function PlanningPage() {
                     type="button"
                     className="btn btn--action"
                     disabled={busy !== null}
-                    onClick={() => void handleDecision(selectedApproval.id, 'reject')}
+                    onClick={() => void handleDecision(selectedApproval, 'reject')}
                   >
                     반려
                   </button>

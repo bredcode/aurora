@@ -1,9 +1,8 @@
 /**
  * UNIT — /apps binding view against a mocked Supabase client (MOCK).
- * Registration is a SQL seed; this page only reads and updates state through the
- * v1 RPCs, so the test checks the calls and the honest empty/observed labels.
+ * The page registers, reads and updates state through the v1 RPCs only, so the test checks the calls and the honest empty/observed labels.
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -199,10 +198,18 @@ function setup(options: { role?: 'admin' | 'agent'; bindings?: BindingSummary[] 
 
 function renderPage() {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <AppsPage />
     </MemoryRouter>,
   )
+}
+
+async function openConnection(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+  const list = await screen.findByRole('list', { name: '연결된 AI 앱 목록' })
+  await user.click(within(list).getByRole('button', { name }))
+  const sheet = within(await screen.findByRole('dialog', { name }))
+  await user.click(sheet.getByText('단계·상태 바꾸기'))
+  return sheet
 }
 
 beforeEach(() => {
@@ -212,14 +219,18 @@ beforeEach(() => {
 
 describe('/apps', () => {
   it('shows my bindings, the admin list and the capability checklist', async () => {
+    const user = userEvent.setup()
     setup()
     renderPage()
 
-    expect(await screen.findByRole('heading', { name: '전체 바인딩 관제' })).toBeInTheDocument()
-    expect(screen.getAllByText(/바인딩 A/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/바인딩 B/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/Agent Two/).length).toBeGreaterThan(0)
-    expect(screen.getByText(/증거 없이는 verified 없음/)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '연결된 AI 앱' })).toBeInTheDocument()
+    const list = screen.getByRole('list', { name: '연결된 AI 앱 목록' })
+    expect(within(list).getByRole('button', { name: /Agent One/ })).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: /Agent Two/ })).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: '내 AI 연결' })).getByText(/바인딩 A/)).toBeInTheDocument()
+
+    await user.click(screen.getByText('새 앱을 확인할 때 볼 것'))
+    expect(await screen.findByText(/증거가 없으면 확인된 앱으로 치지 않습니다/)).toBeInTheDocument()
     expect(screen.getByText('FREE')).toBeInTheDocument()
     expect(screen.getByText('FAIL')).toBeInTheDocument()
     expect(screen.getByText(/docs\/APP_CAPABILITY_MATRIX.md/)).toBeInTheDocument()
@@ -230,11 +241,11 @@ describe('/apps', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '전체 바인딩 관제' })
-
-    await user.selectOptions(screen.getByLabelText('lifecycle'), 'disabled')
-    await user.type(screen.getByLabelText('사유'), '사용자 요청으로 중지')
-    await user.click(screen.getByRole('button', { name: '상태 적용' }))
+    // The change is made inside the connection it is about.
+    const sheet = await openConnection(user, /Agent One/)
+    await user.selectOptions(sheet.getByLabelText('단계'), 'disabled')
+    await user.type(sheet.getByLabelText('사유'), '사용자 요청으로 중지')
+    await user.click(sheet.getByRole('button', { name: '적용' }))
 
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith(
@@ -250,7 +261,8 @@ describe('/apps', () => {
         }),
       ),
     )
-    expect(await screen.findByText(/active → disabled/)).toBeInTheDocument()
+    expect(await screen.findByText(/단계 활성 → 직접 끔/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('requires the explicit re-enable confirmation for a user-disabled binding', async () => {
@@ -258,16 +270,14 @@ describe('/apps', () => {
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '전체 바인딩 관제' })
+    const sheet = await openConnection(user, /Agent Two/)
+    expect(sheet.getByText('관리자가 직접 끈 연결입니다')).toBeInTheDocument()
+    await user.selectOptions(sheet.getByLabelText('단계'), 'active')
 
-    await user.selectOptions(screen.getByLabelText('바인딩'), 'binding-2')
-    await user.selectOptions(screen.getByLabelText('lifecycle'), 'active')
-
-    const apply = screen.getByRole('button', { name: '상태 적용' })
+    const apply = sheet.getByRole('button', { name: '적용' })
     expect(apply).toBeDisabled()
-    expect(screen.getByText(/사용자가 비활성화했습니다/)).toBeInTheDocument()
 
-    await user.click(screen.getByLabelText(/사용자가 끈 바인딩을 명시적으로 다시 켭니다/))
+    await user.click(sheet.getByLabelText('직접 껐던 연결을 다시 켜는 것이 맞습니다'))
     await waitFor(() => expect(apply).toBeEnabled())
     await user.click(apply)
 
@@ -284,17 +294,33 @@ describe('/apps', () => {
     )
   })
 
+  it('drops a half-made change when another connection is opened', async () => {
+    const user = userEvent.setup()
+    const { client } = setup()
+    renderPage()
+
+    const first = await openConnection(user, /Agent One/)
+    await user.selectOptions(first.getByLabelText('단계'), 'disabled')
+    await user.type(first.getByLabelText('사유'), '첫 연결에 적은 사유')
+
+    const second = await openConnection(user, /Agent Two/)
+    await waitFor(() => expect(second.getByLabelText('사유')).toHaveValue(''))
+    expect(second.getByLabelText('단계')).toHaveValue('')
+    expect(second.getByRole('button', { name: '적용' })).toBeDisabled()
+    expect(client.rpc.mock.calls.map((call) => call[0])).not.toContain('v1_update_binding_state')
+  })
+
   it('registers a new app for an admin as a candidate binding', async () => {
     const user = userEvent.setup()
     const { client } = setup()
     renderPage()
 
-    await screen.findByRole('heading', { name: '새 앱·계정·바인딩 등록' })
+    await user.click(await screen.findByText('새 앱 연결 등록', { selector: 'summary' }))
 
     await user.type(screen.getByLabelText('앱 이름'), '새 앱')
-    await user.type(screen.getByLabelText(/안정 식별자/), 'new-app')
-    await user.type(screen.getByLabelText('계정 label'), '계정 1')
-    await user.type(screen.getByLabelText(/무료 정책 출처/), 'https://example.com/free')
+    await user.type(screen.getByLabelText('앱 ID (영문)'), 'new-app')
+    await user.type(screen.getByLabelText('계정 별명'), '계정 1')
+    await user.type(screen.getByLabelText('무료 정책을 확인한 주소'), 'https://example.com/free')
     await user.click(screen.getByRole('button', { name: '등록' }))
 
     await waitFor(() =>
@@ -315,9 +341,9 @@ describe('/apps', () => {
     setup({ role: 'agent' })
     renderPage()
 
-    expect(await screen.findByRole('heading', { name: '연결된 바인딩' })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: '전체 바인딩 관제' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '상태 적용' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: '새 앱·계정·바인딩 등록' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '내 AI 연결' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '연결된 AI 앱' })).not.toBeInTheDocument()
+    expect(screen.queryByText('단계·상태 바꾸기')).not.toBeInTheDocument()
+    expect(screen.queryByText('새 앱 연결 등록')).not.toBeInTheDocument()
   })
 })

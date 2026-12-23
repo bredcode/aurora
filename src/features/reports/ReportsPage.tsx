@@ -4,7 +4,7 @@ import { auroraApi, type ReportDetailData, type ReportSummary } from '../../lib/
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
 import { downloadText, toMarkdown } from '../admin/export'
-import { formatAgo, reportKindLabel, reportStatusLabel, verificationLevelLabel } from '../admin/labels'
+import { formatAgo, readableSummary, reportKindLabel, reportStatusLabel, verificationLevelLabel, withoutTitle } from '../admin/labels'
 import { ResultView } from '../admin/ResultView'
 import {
   AdminGate,
@@ -187,7 +187,8 @@ export function ReportsPage() {
                 {list.data.reports.map((report) => (
                   <CompactRow
                     key={report.id}
-                    title={report.task && report.kind === 'result' ? report.task.title : report.summary}
+                    title={report.task && report.kind === 'result' ? report.task.title : readableSummary(report.summary)}
+                    note={report.task && report.kind === 'result' ? withoutTitle(report.summary, report.task.title) : undefined}
                     status={
                       report.status === 'verified'
                         ? { label: '검증됨', tone: 'badge--ok' }
@@ -219,7 +220,7 @@ export function ReportsPage() {
         {selected ? (
           <DetailSheet
             eyebrow={active ? reportKindLabel(active.kind) : '보고서'}
-            title={active ? (active.task?.title ?? active.summary) : '보고서'}
+            title={active ? (active.task?.title ?? readableSummary(active.summary)) : '보고서'}
             meta={active ? `${active.authorName ?? '작성자 알 수 없음'} · ${formatTime(active.createdAt)}` : undefined}
             badge={
               active ? (

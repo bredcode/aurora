@@ -40,7 +40,7 @@ const SIDEBAR_KEY = 'aurora.shell.sidebar.v1'
 
 function renderShell(initial = '/home') {
   return render(
-    <MemoryRouter initialEntries={[initial]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[initial]}>
       <Routes>
         <Route element={<AppShell />}>
           <Route path="home" element={<p>홈 본문</p>} />
@@ -183,7 +183,6 @@ describe('admin shell — desktop sidebar', () => {
 
   it('does not claim a verified connection in the header or footer', () => {
     renderShell()
-    expect(screen.getByText('Personal AI Workspace')).toBeInTheDocument()
     expect(screen.getAllByText('홈').length).toBeGreaterThan(0)
     expect(screen.getAllByText('서비스 설정 완료').length).toBeGreaterThan(0)
     expect(screen.queryByText(/15개 메뉴/)).not.toBeInTheDocument()
@@ -208,7 +207,7 @@ describe('admin shell — phone tabs and fullscreen menu', () => {
     expect(within(nav).getByRole('link', { name: '홈' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('opens the fullscreen menu with search, favourites, all screens and the theme switch', async () => {
+  it('opens the fullscreen menu with search, all screens and the theme switch', async () => {
     const user = userEvent.setup()
     renderShell()
 
@@ -219,7 +218,9 @@ describe('admin shell — phone tabs and fullscreen menu', () => {
     const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(within(dialog).getByLabelText('메뉴 검색')).toBeInTheDocument()
-    expect(within(dialog).getByText('즐겨찾기')).toBeInTheDocument()
+    // No favourites yet, so there is no empty group; pinning is one button away.
+    expect(within(dialog).queryByText('즐겨찾기')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: '즐겨찾기 편집' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: /테마:/ })).toBeInTheDocument()
 
     for (const item of [...NAV_ITEMS, ...TOOL_ITEMS]) {
@@ -240,7 +241,8 @@ describe('admin shell — phone tabs and fullscreen menu', () => {
     await user.click(menuTab)
     expect(document.body.style.overflow).toBe('hidden')
     const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
-    expect(within(dialog).getByLabelText('메뉴 검색')).toHaveFocus()
+    // Not the search box: focusing it would open the phone keyboard over the menu.
+    expect(within(dialog).getByRole('button', { name: '메뉴 닫기' })).toHaveFocus()
 
     await user.click(screen.getByRole('button', { name: '메뉴 닫기' }))
     expect(document.body.style.overflow).toBe('')
@@ -325,9 +327,15 @@ describe('admin shell — phone tabs and fullscreen menu', () => {
     const results = within(dialog).getByRole('list', { name: '메뉴 검색 결과' })
     expect(within(results).getAllByRole('link').some((link) => link.getAttribute('href') === '/memory')).toBe(true)
 
+    // Stars appear only while editing, so a tap on a tile never pins by accident.
+    expect(within(dialog).queryByRole('button', { name: /즐겨찾기 추가/ })).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: '즐겨찾기 편집' }))
     await user.click(within(dialog).getByRole('button', { name: '즐겨찾기 추가: 목표' }))
     const stored = JSON.parse(window.localStorage.getItem('aurora.preferences.v1') ?? '{}')
     expect(stored.favorites).toContain('/goals')
+    // A favourite moves to the top instead of being listed twice.
+    expect(within(dialog).getByText('즐겨찾기')).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('link', { name: '목표' })).toHaveLength(1)
   })
 
   it('replaces the sidebar with the menu on a phone viewport', async () => {

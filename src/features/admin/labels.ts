@@ -355,3 +355,15 @@ export function formatPercent(percent: number | null | undefined): string {
   if (percent === null || percent === undefined) return '미관측'
   return `${percent.toFixed(1)}%`
 }
+
+/** The server opens a failure report with `[실패 CODE]`; people read the code's name. */
+export function readableSummary(summary: string): string {
+  return summary.replace(/^\[실패 ([A-Z_]+)\]\s*/, (_, code: string) => `${failureLabel(code)} — `)
+}
+
+/** Agents often start a summary with the task title; reading it twice helps nobody. */
+export function withoutTitle(raw: string, title: string): string {
+  const summary = readableSummary(raw)
+  const rest = summary.startsWith(title) ? summary.slice(title.length) : summary
+  return rest.replace(/^[\s:·—-]*(결과[\s:·—-]+)?/, '')
+}

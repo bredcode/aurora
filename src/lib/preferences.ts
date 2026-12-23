@@ -149,12 +149,21 @@ export function orderedVisibleWidgets(prefs: Preferences): string[] {
   return prefs.widgets.filter((w) => !w.hidden).map((w) => w.id)
 }
 
+/** The page background of each theme (`--bg` in tokens.css), for the browser's own bars. */
+const THEME_COLORS = { light: '#f6f8ff', dark: '#0b0e21' } as const
+
 export function applyTheme(theme: ThemeMode, root: HTMLElement | undefined = safeDocument()): void {
   if (!root) return
   if (theme === 'system') {
     root.removeAttribute('data-theme')
   } else {
     root.setAttribute('data-theme', theme)
+  }
+  // index.html carries one tag per system theme. An explicit choice overrides both, so
+  // the bar of an installed app does not stay white around a dark page (A45).
+  for (const meta of root.ownerDocument.querySelectorAll('meta[name="theme-color"]')) {
+    const system = meta.getAttribute('media')?.includes('dark') ? 'dark' : 'light'
+    meta.setAttribute('content', THEME_COLORS[theme === 'system' ? system : theme])
   }
 }
 

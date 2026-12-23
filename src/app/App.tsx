@@ -35,7 +35,7 @@ const NoticesPage = lazy(() => import('../features/notices/NoticesPage').then((m
  */
 export function App() {
   return (
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <BrowserRouter>
       <Providers>
         <Routes>
           <Route element={<AppShell />}>

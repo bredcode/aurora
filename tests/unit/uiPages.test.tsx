@@ -2,8 +2,7 @@
  * UNIT / MOCK — UI-Pages behaviour that the renewal added (D-064).
  *
  * These are the promises a person can check on the screen without a database:
- * the urgent banner cannot be hidden, the status summary shows server counts
- * instead of gaps, a chat draft stays in its own conversation, a phone switches
+ * the to-do list on the home cannot be hidden, a failed read is not an empty list, a chat draft stays in its own conversation, a phone switches
  * between the thread list and one thread, the task filter chips ask the server for
  * one status, and an approval says when it does not know the cost and offers a
  * refresh after a conflict.
@@ -81,7 +80,7 @@ function setup(handlers: Record<string, Handler>, role = 'admin') {
 }
 
 function renderPage(ui: React.ReactElement, path = '/') {
-  return render(<MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{ui}</MemoryRouter>)
+  return render(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>)
 }
 
 function phoneViewport() {
@@ -185,7 +184,7 @@ describe('meeting room', () => {
     })
     const user = userEvent.setup()
     renderPage(<MeetingRoomPage />)
-    const panel = await screen.findByRole('region', { name: '선택한 에이전트' })
+    const panel = await screen.findByRole('region', { name: '선택한 AI' })
     expect(within(panel).getByText('검토할 요약')).toBeVisible()
     expect(within(panel).getByRole('img', { name: '피클' })).toHaveAttribute('src', '/app-icons/pickle.jpg')
     const chair = screen.getByRole('button', { name: /좌석 0/ })
@@ -213,7 +212,7 @@ describe('meeting room', () => {
     })
     const user = userEvent.setup()
     renderPage(<MeetingRoomPage />)
-    await screen.findByText('회의실에 표시할 등록 에이전트가 없습니다.')
+    await screen.findByText('등록된 AI가 없습니다.')
     const reads = () => client.rpc.mock.calls.filter(([fn]) => fn === 'v1_list_agents').length
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const visibility = vi.spyOn(document, 'visibilityState', 'get')
@@ -235,129 +234,185 @@ describe('meeting room', () => {
 })
 
 describe('UI-Pages /home priority', () => {
-  it('shows actionable counts on mobile and opens the original widget details on demand', async () => {
+  const HOME = {
+    attention: [
+      {
+        kind: 'approval', id: 'task-pay', taskId: 'task-pay', title: '블로그 글 게시', detail: '블로그 글 게시: 초안을 마쳤습니다', severity: 'critical',
+        at: '2026-12-11T08:00:00Z', expiresAt: '2099-12-31T00:00:00Z', expired: false, agentName: null, actionType: null, failureCode: null,
+      },
+      {
+        kind: 'agent_request', id: 'req-1', taskId: 'task-9', title: '어느 계정으로 올릴까요?', detail: null, severity: 'important',
+        at: '2026-12-11T08:30:00Z', expiresAt: null, expired: false, agentName: '머스크', actionType: 'question', failureCode: null,
+      },
+      {
+        kind: 'problem', id: 'alert-1', taskId: 't-fail', title: '공고 조사', detail: '세 번 시도했습니다', severity: 'critical',
+        at: '2026-12-11T09:00:00Z', expiresAt: null, expired: false, agentName: null, actionType: 'failure', failureCode: 'NO_CONTACT',
+      },
+    ],
+    counts: { total: 3, approvals: 1, agent_requests: 1, checks: 0, problems: 1, active: 1, waiting: 4, resultsToday: 2, unreadNotifications: 3 },
+    results: [
+      {
+        reportId: 'r-1', taskId: 'task-1', title: '무료 정책 조사', summary: '무료 정책 조사 결과: 후보 3곳이 무료입니다', agentName: '피클',
+        taskStatus: 'done', verified: true, createdAt: '2026-12-11T10:00:00Z',
+      },
+    ],
+    active: [
+      {
+        taskId: 'task-2', title: '시세 정리', kind: 'EXECUTE', agentName: 'Agent One', startedAt: '2026-12-11T11:00:00Z',
+        lastHeartbeatAt: '2026-12-11T11:30:00Z', progressNote: '5건 중 2건 확인',
+      },
+    ],
+    agents: [{ id: 'agent-1', name: 'Agent One', handle: 'agent1', lastSeenAt: '2026-12-11T11:30:00Z', working: true }],
+    emergencyStop: null,
+    generatedAt: '2026-12-11T12:00:00Z',
+  }
+
+  const homeHandlers = (overrides: Partial<typeof HOME> = {}) => ({
+    v1_home_overview: () => envelope({ ...HOME, ...overrides }),
+    v1_briefing: () => envelope(BRIEFING),
+    v1_get_ops_summary: () => envelope(OPS),
+  })
+
+  it('puts what waits for the person first and links each item to where it is decided', async () => {
     phoneViewport()
-    setup({
-      v1_briefing: () => envelope(BRIEFING),
-      v1_get_ops_summary: () => envelope(OPS),
-      v1_list_agents: () => envelope({ agents: [], count: 0 }),
-      v1_list_bindings: () => envelope({ bindings: [], count: 0 }),
+    setup(homeHandlers())
+    renderPage(<HomePage />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: '할 일 3건' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '새 일 시키기' })).toHaveAttribute('href', '/chat?compose=new')
+
+    const todo = screen.getByRole('list', { name: '내가 할 일 목록' })
+    const links = within(todo).getAllByRole('link')
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/approvals?open=task-pay',
+      '/approvals?open=req-1',
+      '/tasks?query=t-fail&open=t-fail',
+    ])
+    // The title is not read twice, and a failure says why in words.
+    expect(within(links[0]).getByText('초안을 마쳤습니다')).toBeInTheDocument()
+    expect(within(links[1]).getByText('질문')).toBeInTheDocument()
+    expect(within(links[2]).getByText(/응답 없음.* — 세 번 시도했습니다/)).toBeInTheDocument()
+  })
+
+  it('shows new results and running work with server counts', async () => {
+    setup(homeHandlers())
+    renderPage(<HomePage />)
+
+    const results = await screen.findByRole('list', { name: '새 결과 목록' })
+    expect(within(results).getByRole('link')).toHaveAttribute('href', '/reports?open=r-1')
+    expect(within(results).getByText('후보 3곳이 무료입니다')).toBeInTheDocument()
+    expect(within(results).getByText(/피클 · .* · 검증됨/)).toBeInTheDocument()
+
+    expect(screen.getByRole('link', { name: '진행 중 1' })).toHaveAttribute('href', '/tasks?status=claimed')
+    expect(screen.getByRole('link', { name: '대기 4' })).toHaveAttribute('href', '/tasks?status=open')
+    expect(screen.getByRole('link', { name: '오늘 결과 2' })).toBeInTheDocument()
+    expect(within(screen.getByRole('list', { name: '진행 중 업무 목록' })).getByText('5건 중 2건 확인')).toBeInTheDocument()
+  })
+
+  it('confirms a problem from the home without opening another screen', async () => {
+    let answered = false
+    const client = setup({
+      ...homeHandlers(),
+      v1_home_overview: () =>
+        envelope(
+          answered
+            ? { ...HOME, attention: HOME.attention.slice(0, 2), counts: { ...HOME.counts, total: 2, problems: 0 } }
+            : HOME,
+        ),
+      v1_ack_notification: () => {
+        answered = true
+        return envelope({ action: 'ack' })
+      },
     })
     const user = userEvent.setup()
     renderPage(<HomePage />)
-    const urgent = await screen.findByRole('region', { name: '지금 처리할 4건' })
-    expect(within(urgent).getByRole('link', { name: '승인 대기 1' })).toHaveAttribute('href', '/approvals')
-    expect(screen.getByRole('link', { name: '새 업무 요청' })).toHaveAttribute('href', '/chat?compose=new')
-    expect(screen.getByText('어제 실패')).not.toBeVisible()
-    await user.click(screen.getByText('실패·차단', { selector: 'summary strong' }))
-    await user.click(screen.getByRole('button', { name: /어제 실패/ }))
-    expect(screen.getByRole('dialog', { name: /어제 실패/ })).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: '확인했음: 공고 조사' }))
+    expect(client.rpc).toHaveBeenCalledWith(
+      'v1_ack_notification',
+      expect.objectContaining({ p_notification_id: 'alert-1', p_action: 'ack' }),
+    )
+    expect(await screen.findByRole('heading', { level: 1, name: '할 일 2건' })).toBeInTheDocument()
   })
 
-  it('keeps failed mobile aggregates distinct from measured zeroes', async () => {
+  it('says a failed read is a failure, never an empty to-do list', async () => {
     phoneViewport()
     setup({
+      v1_home_overview: () => envelope(null, { ok: false, code: 'INTERNAL', message: '집계 오류' }),
       v1_briefing: () => envelope(null, { ok: false, code: 'FORBIDDEN', message: '집계 오류' }),
       v1_get_ops_summary: () => envelope(null, { ok: false, code: 'FORBIDDEN', message: '집계 오류' }),
-      v1_list_agents: () => envelope({ agents: [], count: 0 }),
-      v1_list_bindings: () => envelope({ bindings: [], count: 0 }),
-    })
-    renderPage(<HomePage />)
-    const urgent = await screen.findByRole('region', { name: '긴급 항목 집계 불가' })
-    expect(within(urgent).getAllByText('—')).toHaveLength(3)
-    const queue = screen.getByRole('region', { name: '업무 상태 요약' })
-    expect(within(queue).getAllByText('—')).toHaveLength(4)
-  })
-
-  it('keeps the urgent banner when the failure and approval widgets are hidden', async () => {
-    setup({
-      v1_briefing: () => envelope(BRIEFING),
-      v1_get_ops_summary: () => envelope(OPS),
-      v1_list_agents: () => envelope({ agents: [], count: 0 }),
-      v1_list_bindings: () => envelope({ bindings: [], count: 0 }),
     })
     const user = userEvent.setup()
     renderPage(<HomePage />)
 
-    expect(await screen.findByText('SQL 집계 · AI 요약 아님')).toBeInTheDocument()
+    expect(await screen.findByText(/집계 오류/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '오늘' })).toBeInTheDocument()
+    expect(screen.queryByText(/할 일이 없습니다/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByText('어제 요약과 숫자'))
+    const week = await screen.findByRole('region', { name: '최근 7일' })
+    expect(within(week).getAllByText('—')).toHaveLength(4)
+  })
+
+  it('still fills the home when the site is ahead of the database', async () => {
+    const task = { id: 'task-old', title: '예전 방식 업무', status: 'claimed', kind: 'EXECUTE', claimedAgentName: 'Agent One', lastHeartbeatAt: null }
+    const client = setup({
+      v1_list_approvals: () =>
+        envelope({
+          approvals: [{ id: 'task-pay', title: '블로그 글 게시', latestSummary: '초안', risk: 'HIGH', approvalRequestedAt: null, approvalExpiresAt: null }],
+          count: 1,
+        }),
+      v1_list_notifications: () => envelope({ notifications: [], total: 0, counts: { unread: 0 } }),
+      v1_list_reports: () => envelope({ reports: [], total: 0 }),
+      v1_list_tasks: ({ p_status }) =>
+        envelope(p_status === 'claimed' ? { tasks: [task], total: 1 } : { tasks: [], total: 7 }),
+      v1_list_agents: () => envelope({ agents: [], count: 0 }),
+    })
+    const answer = client.rpc.getMockImplementation()!
+    client.rpc.mockImplementation(async (fn, args) =>
+      fn === 'v1_home_overview'
+        ? { data: null, error: { message: 'Could not find the function public.v1_home_overview in the schema cache' } }
+        : answer(fn, args),
+    )
+    renderPage(<HomePage />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: '할 일 1건' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /블로그 글 게시/ })).toHaveAttribute('href', '/approvals?open=task-pay')
+    expect(screen.getByText('예전 방식 업무')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '대기 7' })).toBeInTheDocument()
+  })
+
+  it('keeps the to-do list when the failure and approval numbers are hidden', async () => {
+    setup(homeHandlers())
+    const user = userEvent.setup()
+    renderPage(<HomePage />)
+
+    await user.click(await screen.findByText('어제 요약과 숫자'))
+    expect(await screen.findByText('어제 실패')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '순서·숨김 바꾸기' }))
-    await user.click(screen.getByRole('button', { name: '실패·차단 숨기기' }))
+    await user.click(screen.getByRole('button', { name: '어제 실패·멈춤 숨기기' }))
     await user.click(screen.getByRole('button', { name: '승인 대기 숨기기' }))
 
     await waitFor(() => expect(screen.queryByText('어제 실패')).not.toBeInTheDocument())
-    const banner = screen.getByRole('region', { name: '지금 처리할 4건' })
-    expect(within(banner).getByText(/전일 실패·차단 1건/)).toBeInTheDocument()
-    expect(within(banner).getByText(/승인 대기 1건/)).toBeInTheDocument()
-    expect(within(banner).getByText(/미확인 긴급 알림 2건/)).toBeInTheDocument()
+    expect(within(screen.getByRole('list', { name: '내가 할 일 목록' })).getAllByRole('listitem')).toHaveLength(3)
   })
 
-  it('shows queue status as server counts and never leaves a gap looking like zero', async () => {
-    setup({
-      v1_briefing: () => envelope(BRIEFING),
-      v1_get_ops_summary: () => envelope(OPS),
-      v1_list_agents: () =>
-        envelope({
-          agents: [{ id: 'agent-1', name: 'Agent One', handle: 'agent1', kind: 'agent', status: 'active' }],
-          count: 1,
-        }),
-      v1_list_bindings: () =>
-        envelope({
-          bindings: [
-            {
-              id: 'b-1',
-              name: '앱 A',
-              lifecycle: 'active',
-              availability: 'unknown',
-              availabilityObservedAt: null,
-              lastContactAt: '2026-12-11T11:00:00Z',
-              agentId: 'agent-1',
-              agentName: 'Agent One',
-              appId: 'app-1',
-              appName: '앱 A',
-              appAccountId: null,
-              accountLabel: 'main',
-              mode: 'web_pull',
-              priority: 1,
-              scheduleEvidence: 'unknown',
-              capabilities: [],
-              quotaGroup: null,
-              userDisabled: false,
-              entityStatus: 'active',
-              version: 1,
-              createdAt: '2026-12-01T00:00:00Z',
-              updatedAt: '2026-12-11T00:00:00Z',
-            },
-          ],
-          count: 1,
-        }),
-    })
+  it('shows the week as server counts', async () => {
+    setup(homeHandlers())
+    const user = userEvent.setup()
     renderPage(<HomePage />)
 
-    const summary = await screen.findByRole('region', { name: '업무 상태 요약' })
-    expect(within(summary).getByText('진행 중')).toBeInTheDocument()
-    expect(within(summary).getByText('실행 중 2 · 제출됨 0')).toBeInTheDocument()
-    expect(within(summary).getByText('대기')).toBeInTheDocument()
-    expect(within(summary).getByText(/준비 3 · 선행 0 · 승인 1/)).toBeInTheDocument()
-    expect(within(summary).getByText('완료 (7일)')).toBeInTheDocument()
-    expect(within(summary).getByText('실패 (7일)')).toBeInTheDocument()
-
-    expect(await screen.findByText('Agent One')).toBeInTheDocument()
-    expect(screen.getByText(/마지막 접속 관측/)).toBeInTheDocument()
+    await user.click(await screen.findByText('어제 요약과 숫자'))
+    const week = await screen.findByRole('region', { name: '최근 7일' })
+    await waitFor(() => expect(week).toHaveTextContent(/진행 중2대기3완료4실패3/))
+    expect(screen.getByText(/서버가 센 숫자입니다. AI가 쓴 요약이 아닙니다/)).toBeInTheDocument()
   })
 
   it('keeps phase codes and PR numbers out of the home screen', async () => {
-    setup({
-      v1_briefing: () => envelope(BRIEFING),
-      v1_get_ops_summary: () => envelope(OPS),
-      v1_list_agents: () => envelope({ agents: [], count: 0 }),
-      v1_list_bindings: () => envelope({ bindings: [], count: 0 }),
-    })
+    setup(homeHandlers())
     renderPage(<HomePage />)
-    await screen.findByText('SQL 집계 · AI 요약 아님')
-    expect(screen.queryByText(/P8 관리자 운영센터/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/이번 PR/)).not.toBeInTheDocument()
-    // The honesty list stays on the screen (§3).
-    expect(screen.getByText('아직 안 되는 것')).toBeInTheDocument()
+    await screen.findByRole('heading', { level: 1, name: '할 일 3건' })
+    expect(document.body.textContent).not.toMatch(/P\d 관리자|이번 PR|SQL|claimed|submitted/)
   })
 })
 
@@ -444,7 +499,7 @@ describe('UI-Pages /chat', () => {
     renderPage(<ChatPage />, '/chat?compose=new')
     expect(await screen.findByLabelText(/^요청/)).toBeVisible()
     expect(screen.getByText('협업 타임라인')).not.toBeVisible()
-    await user.click(screen.getByRole('button', { name: '화면 안내' }))
+    await user.click(screen.getByRole('button', { name: '도움말' }))
     expect(screen.getByRole('link', { name: '협업 타임라인' })).toHaveAttribute('href', '/collaboration')
   })
 
@@ -464,7 +519,7 @@ describe('UI-Pages /chat', () => {
     await user.click(await screen.findByRole('button', { name: /B 대화/ }))
     expect(container.querySelector('.chat-layout')?.getAttribute('data-mobile-view')).toBe('detail')
 
-    await user.click(screen.getByRole('button', { name: '스레드 목록으로' }))
+    await user.click(screen.getByRole('button', { name: '대화 목록으로' }))
     expect(container.querySelector('.chat-layout')?.getAttribute('data-mobile-view')).toBe('list')
   })
 
@@ -476,7 +531,7 @@ describe('UI-Pages /chat', () => {
     await user.click(await screen.findByRole('button', { name: /A 대화/ }))
     const detail = screen.getByRole('region', { name: 'A 대화' })
     expect(within(detail).getByText('연결 업무 · A 업무')).toBeVisible()
-    const toggle = within(detail).getByText('답장 · 새 업무 요청', { selector: 'summary' })
+    const toggle = within(detail).getByText('답장 · 일 시키기', { selector: 'summary' })
     const input = within(detail).getByLabelText(/답장/)
     expect(input).not.toBeVisible()
     await user.click(toggle)
@@ -489,16 +544,16 @@ describe('UI-Pages /chat', () => {
     expect(input).toHaveValue('작성 중')
   })
 
-  it('offers a reply and a new-request mode without faking progress', async () => {
+  it('offers a reply and a job mode without faking progress', async () => {
     setup(chatHandlers())
     const user = userEvent.setup()
     renderPage(<ChatPage />)
 
     const modeGroup = await screen.findByRole('group', { name: '보내기 방식' })
     expect(within(modeGroup).getByRole('button', { name: '답장' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(within(modeGroup).getByRole('button', { name: '새 업무 요청' }))
-    expect(within(modeGroup).getByRole('button', { name: '새 업무 요청' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: '업무 요청 보내기' })).toBeInTheDocument()
+    await user.click(within(modeGroup).getByRole('button', { name: '일 시키기' }))
+    expect(within(modeGroup).getByRole('button', { name: '일 시키기' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '업무로 보내기' })).toBeInTheDocument()
     expect(screen.queryByText(/입력 중|타이핑 중|streaming/i)).not.toBeInTheDocument()
   })
 })
@@ -512,7 +567,9 @@ describe('UI-Pages /tasks', () => {
     renderPage(<TasksPage />)
 
     expect(await screen.findByText(/조건에 맞는 업무가 없습니다/)).toBeInTheDocument()
-    expect(screen.queryByLabelText('검색')).not.toBeInTheDocument()
+    // Searching is one tap; the rest stays folded.
+    expect(screen.getByRole('searchbox', { name: '검색' })).toBeVisible()
+    expect(screen.getByLabelText('종류')).not.toBeVisible()
 
     const chips = screen.getByRole('group', { name: '업무 상태 필터' })
     await user.click(within(chips).getByRole('button', { name: '실패' }))
@@ -520,9 +577,12 @@ describe('UI-Pages /tasks', () => {
       expect(client.rpc).toHaveBeenCalledWith('v1_list_tasks', expect.objectContaining({ p_status: 'failed' })),
     )
 
-    await user.click(screen.getByRole('button', { name: /고급 필터/ }))
-    expect(screen.getByLabelText('검색')).toBeInTheDocument()
-    expect(screen.getByLabelText('종류')).toBeInTheDocument()
+    await user.click(screen.getByText('자세히 거르기'))
+    expect(screen.getByLabelText('종류')).toBeVisible()
+    await user.type(screen.getByRole('searchbox', { name: '검색' }), '공고{Enter}')
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith('v1_list_tasks', expect.objectContaining({ p_status: 'failed', p_query: '공고' })),
+    )
   })
 })
 
@@ -589,20 +649,30 @@ describe('UI-Pages /approvals', () => {
     expect(client.rpc).toHaveBeenCalledWith('v1_list_approvals', expect.anything())
   })
 
-  it('disables both decisions once the approval has expired', async () => {
-    setup({
-      v1_list_approvals: () =>
-        envelope({ approvals: [{ ...APPROVAL, approvalExpiresAt: '2000-01-01T00:00:00Z' }], count: 1 }),
-      v1_list_events: () => envelope({ events: [], count: 0, limit: 60, note: 'append-only' }),
+  it('cannot approve once expired, but can restart the period and approve then', async () => {
+    let expiresAt = '2000-01-01T00:00:00Z'
+    const client = setup({
+      v1_list_approvals: () => envelope({ approvals: [{ ...APPROVAL, approvalExpiresAt: expiresAt }], count: 1 }),
+      v1_list_agent_requests: () => envelope({ requests: [], count: 0 }),
+      v1_decide_approval: () => {
+        expiresAt = '2099-12-31T00:00:00Z'
+        return envelope({ task: APPROVAL, decision: 'renew' }, { message: '승인 기한을 다시 시작했습니다.' })
+      },
     })
+    const user = userEvent.setup()
     renderPage(<ApprovalsPage />)
 
-    expect(await screen.findByText('만료됨')).toBeInTheDocument()
-    const user = userEvent.setup()
+    expect(await screen.findByText('기한 지남')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /결제 없는 게시/ }))
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '승인' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '반려' })).toBeDisabled()
+    const sheet = within(await screen.findByRole('dialog'))
+    expect(sheet.queryByRole('button', { name: '승인' })).toBeNull()
+    expect(sheet.getByRole('button', { name: '반려' })).toBeEnabled()
+
+    // An expired approval used to be a dead end. Restarting it is not an approval.
+    await user.click(sheet.getByRole('button', { name: '기한 다시 시작' }))
+    expect(client.rpc).toHaveBeenCalledWith('v1_decide_approval', expect.objectContaining({ p_decision: 'renew' }))
+    expect(await sheet.findByText('승인 기한을 다시 시작했습니다.')).toBeInTheDocument()
+    expect(await sheet.findByRole('button', { name: '승인' })).toBeEnabled()
   })
 })
 
@@ -651,8 +721,8 @@ describe('UI-Pages /ops verification board', () => {
     })
     renderPage(<OpsPage />)
 
-    expect(await screen.findByText('연결 검증 상태')).toBeInTheDocument()
-    expect(screen.getByText('가용 관측 · 접속 시각 기록')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'AI 연결 4개' })).toBeInTheDocument()
+    expect(screen.getByText('최근 접속 있음')).toBeInTheDocument()
     expect(screen.getAllByText('확인 필요').length).toBeGreaterThan(0)
     expect(screen.getByText('초기 설정 필요')).toBeInTheDocument()
     expect(screen.getByText('설정 완료 · 검증 대기')).toBeInTheDocument()

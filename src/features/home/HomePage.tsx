@@ -4,7 +4,7 @@ import { auroraApi, type AttentionItem, type HomeOverviewData } from '../../lib/
 import { useHomeOverview } from '../../lib/homeOverviewContext'
 import { loadSeenResultsAt, saveSeenResultsAt } from '../../lib/preferences'
 import { useOperator } from '../../lib/useOperator'
-import { failureLabel, formatAgo, requestActionLabel, taskStatusLabel } from '../admin/labels'
+import { failureLabel, formatAgo, requestActionLabel, taskStatusLabel, withoutTitle } from '../admin/labels'
 import { AdminGate, ApiFailure, Avatar, Badge, Empty, Loading } from '../admin/ui'
 import { HomeInsights } from './HomeInsights'
 
@@ -90,12 +90,6 @@ function attentionLink(item: AttentionItem): string {
 
 function taskLink(taskId: string): string {
   return `/tasks?query=${taskId}&open=${taskId}`
-}
-
-/** Agents often start a summary with the task title; reading it twice helps nobody. */
-function withoutTitle(summary: string, title: string): string {
-  const rest = summary.startsWith(title) ? summary.slice(title.length) : summary
-  return rest.replace(/^[\s:·—-]*(결과[\s:·—-]+)?/, '')
 }
 
 function AttentionSection({ data, onChanged }: { data: HomeOverviewData; onChanged: () => void }) {

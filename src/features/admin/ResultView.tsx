@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { failureLabel, readableSummary } from './labels'
 import { RichText } from './RichText'
 
 /** Where an agent puts the main text; the first one present is shown without a heading. */
@@ -6,6 +7,9 @@ const TEXT_KEYS = ['body', 'text', 'markdown', 'answer', 'content']
 
 /** Bookkeeping, not content. It stays in the raw copy below the result. */
 const HIDDEN_KEYS = new Set(['schema', 'restrictedToAdmin', 'summary', ...TEXT_KEYS])
+
+/** What the server adds to a failure report. The reason is content; these are not. */
+const FAILURE_KEYS = new Set(['fromStatus', 'toStatus', 'reportedAt', 'disposition', 'failureCode', 'attemptCount', 'exclusionRecorded'])
 
 const KEY_LABELS: Record<string, string> = {
   completed: '끝낸 일',
@@ -15,6 +19,8 @@ const KEY_LABELS: Record<string, string> = {
   items: '항목',
   sources: '출처',
   sourceUrl: '출처',
+  targetUrl: '대상 주소',
+  unknowns: '확인하지 못한 것',
   links: '링크',
   url: '링크',
   limitations: '한계',
@@ -37,6 +43,7 @@ const KEY_LABELS: Record<string, string> = {
   round: '회차',
   independent: '다른 AI가 확인',
   partialOutcome: '여기까지 한 것',
+  partialKept: '일부 결과를 남겼는지',
 }
 
 const VALUE_LABELS: Record<string, string> = {
@@ -45,6 +52,9 @@ const VALUE_LABELS: Record<string, string> = {
   needs_revision: '수정 필요',
   disputed: '의견이 엇갈림',
   unverifiable: '확인 불가',
+  partial: '일부만 했습니다',
+  failed: '하지 못했습니다',
+  no_change: '바뀐 것이 없습니다',
   true: '예',
   false: '아니요',
 }
@@ -71,11 +81,19 @@ export function ResultView({ body, summary }: { body: Record<string, unknown> | 
     (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
   ) as Record<string, unknown> | undefined
   const text = textKey ? (record[textKey] as string) : null
-  const fields = Object.entries({ ...record, ...nested }).filter(([key, value]) => !isInternal(key) && !isEmpty(value))
+  const failure = typeof record.failureCode === 'string' ? record.failureCode : null
+  const heading = summary ? readableSummary(summary) : ''
+  const fields = Object.entries({ ...record, ...nested }).filter(
+    ([key, value]) =>
+      !isInternal(key) &&
+      !isEmpty(value) &&
+      // The summary of a failure report already is "code — reason".
+      !(failure && (FAILURE_KEYS.has(key) || (key === 'reason' && heading === `${failureLabel(failure)} — ${String(value)}`))),
+  )
 
   return (
     <div className="result-block">
-      {summary && summary.trim() !== text?.trim() ? <p className="result-summary">{summary}</p> : null}
+      {heading && heading.trim() !== text?.trim() ? <p className="result-summary">{heading}</p> : null}
       {text ? <RichText text={text} /> : null}
       {fields.map(([key, value]) => (
         <section key={key}>

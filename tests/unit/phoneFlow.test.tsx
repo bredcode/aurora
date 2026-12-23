@@ -1,0 +1,460 @@
+/**
+ * UNIT / MOCK — the flows the A45 change opened up (D-106).
+ *
+ * A link has to land on the thing it is about: one approval, one conversation, one
+ * view of the operations screen. An agent's question has to be answerable where it is
+ * read, and signing in has to end on the screen the account works in.
+ */
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Session } from '@supabase/supabase-js'
+
+const supabaseMock = vi.hoisted(() => ({ getSupabaseClient: vi.fn() }))
+
+vi.mock('../../src/lib/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/env')>()
+  return {
+    ...actual,
+    resolvePublicEnv: () => ({
+      supabaseUrl: 'https://qhfkxytjtckkhchelwjl.supabase.co',
+      publishableKey: 'sb_publishable_fixture_for_tests_only',
+      configured: true,
+      issue: null,
+    }),
+  }
+})
+
+vi.mock('../../src/lib/supabase', () => ({ getSupabaseClient: supabaseMock.getSupabaseClient }))
+
+import { ResultView } from '../../src/features/admin/ResultView'
+import { withoutTitle } from '../../src/features/admin/labels'
+import { ApprovalsPage } from '../../src/features/approvals/ApprovalsPage'
+import { LoginPage } from '../../src/features/auth/LoginPage'
+import { ChatPage } from '../../src/features/chat/ChatPage'
+import { NotificationsPage } from '../../src/features/notifications/NotificationsPage'
+import { OpsPage } from '../../src/features/ops/OpsPage'
+import { applyTheme } from '../../src/lib/preferences'
+
+const SESSION = {
+  access_token: 'fixture-access-token',
+  refresh_token: 'fixture-refresh-token',
+  expires_in: 3600,
+  token_type: 'bearer',
+  expires_at: 1_900_000_000,
+  user: { id: 'user-1', email: 'admin@example.com' },
+} as unknown as Session
+
+function envelope<T>(data: T, overrides: Record<string, unknown> = {}) {
+  return { ok: true, code: 'OK', message: 'OK', data, requestId: 'req-1', ...overrides }
+}
+
+type Handler = (args: Record<string, unknown>) => Record<string, unknown>
+
+function setup(handlers: Record<string, Handler>, options: { role?: 'admin' | 'agent'; session?: Session | null } = {}) {
+  const role = options.role ?? 'admin'
+  const session = options.session === undefined ? SESSION : options.session
+  const client = {
+    auth: {
+      getSession: vi.fn().mockResolvedValue({ data: { session }, error: null }),
+      onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+      signInWithPassword: vi.fn().mockResolvedValue({ data: { session: SESSION }, error: null }),
+    },
+    rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => {
+      if (fn === 'v1_whoami') {
+        const entity = { id: `entity-${role}`, role, kind: role === 'admin' ? 'human' : 'agent', name: '이름', handle: role, status: 'active' }
+        return { data: envelope({ entity }), error: null }
+      }
+      const handler = handlers[fn]
+      if (!handler) return { data: null, error: { message: `unexpected rpc ${fn}` } }
+      return { data: handler(args), error: null }
+    }),
+  }
+  supabaseMock.getSupabaseClient.mockReturnValue(client)
+  return client
+}
+
+const called = (client: ReturnType<typeof setup>) => client.rpc.mock.calls.map(([fn]) => fn)
+
+function Address() {
+  const { pathname, search } = useLocation()
+  return <output aria-label="주소">{pathname + search}</output>
+}
+
+function renderAt(ui: React.ReactElement, path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      {ui}
+      <Address />
+    </MemoryRouter>,
+  )
+}
+
+const address = () => screen.getByLabelText('주소').textContent
+
+function phoneViewport() {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 900px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+}
+
+beforeEach(() => {
+  window.localStorage.clear()
+  supabaseMock.getSupabaseClient.mockReset()
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const QUESTION = {
+  id: 'req-1',
+  status: 'pending',
+  title: '어느 계정으로 올릴까요?',
+  summary: '개인 계정과 업무 계정이 있습니다.',
+  actionType: 'question',
+  taskId: 'task-9',
+  taskTitle: '블로그 글 게시',
+  payload: {},
+  requester: { id: 'agent-1', handle: 'ms', name: '머스크' },
+  decision: { by: { name: '' }, note: null, at: null },
+  createdAt: '2026-12-11T08:00:00Z',
+  expiresAt: '2099-12-31T00:00:00Z',
+}
+const PERMISSION = {
+  ...QUESTION,
+  id: 'req-2',
+  title: '무료 체험단에 신청할까요?',
+  summary: '신청서에 이름만 적습니다.',
+  actionType: 'external_post',
+}
+
+const requestHandlers = (rows: (typeof QUESTION)[], extra: Record<string, Handler> = {}) => ({
+  v1_list_approvals: () => envelope({ approvals: [], count: 0 }),
+  v1_list_agent_requests: () => envelope({ requests: rows, count: rows.length }),
+  ...extra,
+})
+
+describe('/approvals — what an agent asked in the middle of its work', () => {
+  it('opens the question a link points to and sends the answer back', async () => {
+    const rows = [QUESTION, PERMISSION]
+    const client = setup(
+      requestHandlers(rows, {
+        v1_resolve_agent_request: () => {
+          rows.shift()
+          return envelope({ ...QUESTION, status: 'approved' }, { message: '승인했습니다.' })
+        },
+      }),
+    )
+    const user = userEvent.setup()
+    renderAt(<ApprovalsPage />, '/approvals?open=req-1')
+
+    const sheet = within(await screen.findByRole('dialog', { name: /어느 계정으로 올릴까요/ }))
+    expect(sheet.getByText('개인 계정과 업무 계정이 있습니다.')).toBeInTheDocument()
+    // The agent decides its next step from the words, so an empty answer cannot be sent.
+    expect(sheet.getByRole('button', { name: '답 보내기' })).toBeDisabled()
+
+    await user.type(sheet.getByLabelText('답'), '업무 계정으로 올려 주세요')
+    await user.click(sheet.getByRole('button', { name: '답 보내기' }))
+
+    expect(client.rpc).toHaveBeenCalledWith('v1_resolve_agent_request', {
+      p_approval_id: 'req-1',
+      p_decision: 'approve',
+      p_note: '업무 계정으로 올려 주세요',
+    })
+    expect(await screen.findByText('답을 보냈습니다.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '기다리는 것 1건' })).toBeInTheDocument()
+  })
+
+  it('needs a reason to turn a request down, but not to allow it', async () => {
+    setup(requestHandlers([PERMISSION]))
+    const user = userEvent.setup()
+    renderAt(<ApprovalsPage />, '/approvals?open=req-2')
+
+    const sheet = within(await screen.findByRole('dialog', { name: /무료 체험단에 신청할까요/ }))
+    expect(sheet.getByRole('button', { name: '승인' })).toBeEnabled()
+    expect(sheet.getByRole('button', { name: '반려' })).toBeDisabled()
+    await user.type(sheet.getByLabelText('메모'), '개인정보를 요구합니다')
+    expect(sheet.getByRole('button', { name: '반려' })).toBeEnabled()
+  })
+
+  it('keeps an answer that was being written when the sheet is closed and opened again', async () => {
+    setup(requestHandlers([QUESTION, PERMISSION]))
+    const user = userEvent.setup()
+    renderAt(<ApprovalsPage />, '/approvals')
+
+    await user.click(await screen.findByRole('button', { name: /어느 계정으로/ }))
+    await user.type(await screen.findByLabelText('답'), '업무 계정')
+    await user.click(screen.getByRole('button', { name: /닫기/ }))
+    await user.click(screen.getByRole('button', { name: /어느 계정으로/ }))
+    expect(await screen.findByLabelText('답')).toHaveValue('업무 계정')
+  })
+
+  it('says so when the link is about something already decided', async () => {
+    setup(requestHandlers([]))
+    renderAt(<ApprovalsPage />, '/approvals?open=req-gone')
+    expect(await screen.findByText(/이미 결정했거나 기한이 지난 항목입니다/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+const THREAD = {
+  id: 'thread-1',
+  title: '무료 혜택 조사',
+  status: 'active',
+  workspaceId: null,
+  createdBy: null,
+  createdAt: '2026-12-11T09:00:00Z',
+}
+const threadRow = (id: string, title: string) => ({
+  ...THREAD,
+  id,
+  title,
+  messageCount: 1,
+  lastMessageAt: '2026-12-11T09:00:00Z',
+  lastMessage: `${title} 마지막 말`,
+  openTasks: 0,
+  rootTask: null,
+})
+const RESULT = {
+  id: 'm-1',
+  threadId: 'thread-1',
+  taskId: 'task-1',
+  taskTitle: '무료 혜택 조사',
+  taskStatus: 'submitted',
+  kind: 'result',
+  status: 'submitted',
+  summary: '후보 3곳',
+  text: '후보 3곳을 찾았습니다.',
+  revisionOf: null,
+  authorEntityId: 'agent-1',
+  authorName: '피클',
+  createdAt: '2026-12-11T09:00:00Z',
+}
+const chatHandlers = (extra: Record<string, Handler> = {}): Record<string, Handler> => ({
+  v1_list_threads: () =>
+    envelope({
+      threads: [threadRow('thread-2', '최근 대화'), threadRow('thread-1', '무료 혜택 조사')],
+      count: 2,
+      total: 2,
+      offset: 0,
+      limit: 20,
+      nextOffset: null,
+    }),
+  v1_list_thread_messages: ({ p_thread_id }) =>
+    envelope({ thread: { ...THREAD, id: p_thread_id }, messages: p_thread_id === 'thread-1' ? [RESULT] : [], count: 1 }),
+  ...extra,
+})
+
+describe('/chat — the open conversation is in the address', () => {
+  it('opens the conversation a link names, not the newest one, and goes back to the list', async () => {
+    phoneViewport()
+    const client = setup(chatHandlers())
+    const user = userEvent.setup()
+    renderAt(<ChatPage />, '/chat?thread=thread-1')
+
+    expect(await screen.findByRole('heading', { name: '무료 혜택 조사' })).toBeInTheDocument()
+    expect(await screen.findByText('후보 3곳을 찾았습니다.')).toBeInTheDocument()
+    expect(client.rpc).not.toHaveBeenCalledWith('v1_list_thread_messages', expect.objectContaining({ p_thread_id: 'thread-2' }))
+
+    await user.click(screen.getByRole('button', { name: '대화 목록으로' }))
+    expect(address()).toBe('/chat')
+    await user.click(screen.getByRole('button', { name: /최근 대화/ }))
+    expect(address()).toBe('/chat?thread=thread-2')
+  })
+
+  it('fills a new job from the address and lands in the conversation it created', async () => {
+    const client = setup(
+      chatHandlers({ v1_submit_user_input: () => envelope({ thread: { id: 'thread-1' }, task: { id: 'task-1' } }, { message: '요청을 접수했습니다.' }) }),
+    )
+    const user = userEvent.setup()
+    renderAt(<ChatPage />, `/chat?compose=new&text=${encodeURIComponent('실패한 조사를 다시 해 줘')}`)
+
+    expect(await screen.findByLabelText('요청 내용')).toHaveValue('실패한 조사를 다시 해 줘')
+    // Opening the form sends nothing by itself.
+    expect(called(client)).not.toContain('v1_submit_user_input')
+    await user.click(screen.getByRole('button', { name: '요청 보내기' }))
+
+    expect(client.rpc).toHaveBeenCalledWith('v1_submit_user_input', expect.objectContaining({ p_text: '실패한 조사를 다시 해 줘' }))
+    expect(await screen.findByText('요청을 접수했습니다.')).toBeInTheDocument()
+    expect(address()).toBe('/chat?thread=thread-1')
+  })
+
+  it('asks another AI to check a delivered result through a real verification task', async () => {
+    const client = setup(
+      chatHandlers({
+        v1_request_verification: () =>
+          envelope({ verifyTaskId: 'verify-1', status: 'open', created: true }, { message: '검증을 맡겼습니다.' }),
+      }),
+    )
+    const user = userEvent.setup()
+    renderAt(<ChatPage />, '/chat?thread=thread-1')
+
+    await user.click(await screen.findByRole('button', { name: '다른 AI에게 검증 맡기기' }))
+    expect(client.rpc).toHaveBeenCalledWith('v1_request_verification', expect.objectContaining({ p_task_id: 'task-1', p_request_id: expect.any(String) }))
+    expect(called(client)).not.toContain('v1_send_message')
+    expect(await screen.findByText('검증을 맡겼습니다.')).toBeInTheDocument()
+  })
+})
+
+describe('/notifications — a cause that went away', () => {
+  it('starts with unread ones and shows resolved ones without asking for anything', async () => {
+    const item = {
+      id: 'n-1',
+      fingerprint: 'stale:task-1',
+      severity: 'critical',
+      category: 'failure',
+      title: '업무가 멈췄습니다',
+      summary: '응답이 끊겼습니다.',
+      state: 'unread',
+      requiresAck: true,
+      taskId: 'task-1',
+      taskTitle: '업무',
+      reportId: null,
+      occurrenceCount: 1,
+      firstSeenAt: '2026-12-11T08:00:00Z',
+      lastSeenAt: '2026-12-11T08:00:00Z',
+      ackedAt: null,
+      snoozedUntil: null,
+      snoozed: false,
+      reopened: false,
+      stillActive: false,
+      resolvedAt: '2026-12-11T09:00:00Z',
+      meta: {},
+    }
+    const client = setup({
+      v1_list_notifications: ({ p_state }) => {
+        const notifications = p_state === 'resolved' ? [item] : []
+        return envelope({
+          notifications,
+          count: notifications.length,
+          total: notifications.length,
+          offset: 0,
+          limit: 25,
+          nextOffset: null,
+          counts: { total: 1, unread: 0, acknowledged: 0, dismissed: 0, bySeverity: {} },
+          groups: [],
+          quiet: { start: '22:00', end: '07:00' },
+          syncedAt: '2026-12-11T12:00:00Z',
+        })
+      },
+    })
+    const user = userEvent.setup()
+    renderAt(<NotificationsPage />, '/notifications')
+
+    expect(await screen.findByText('새로 볼 알림이 없습니다.')).toBeInTheDocument()
+    expect(client.rpc).toHaveBeenCalledWith('v1_list_notifications', expect.objectContaining({ p_state: 'unread' }))
+
+    await user.click(within(screen.getByRole('group', { name: '알림 상태' })).getByRole('button', { name: '해결됨' }))
+    await user.click(await screen.findByRole('button', { name: /업무가 멈췄습니다/ }))
+    const sheet = within(await screen.findByRole('dialog'))
+    expect(sheet.getByText(/해결됐습니다. 따로 할 일은 없습니다/)).toBeInTheDocument()
+    expect(sheet.queryByRole('button', { name: '1시간 뒤에 다시' })).not.toBeInTheDocument()
+  })
+})
+
+describe('a failure report is something to read', () => {
+  const reason = '카페에 로그인되어 있지 않아 공지를 볼 수 없습니다.'
+  const summary = `[실패 BLOCKED_EXTERNAL_AUTH] ${reason}`
+
+  it('names the code, says the reason once and leaves the server bookkeeping to the raw copy', () => {
+    render(
+      <ResultView
+        summary={summary}
+        body={{
+          reason,
+          failureCode: 'BLOCKED_EXTERNAL_AUTH',
+          disposition: 'blocked',
+          completion: 'partial',
+          fromStatus: 'claimed',
+          toStatus: 'blocked',
+          reportedAt: '2026-12-23T02:36:04Z',
+          partialOutcome: { completed: '공지 목록까지 확인' },
+        }}
+      />,
+    )
+    expect(screen.getByText(`외부 서비스 인증 필요 — ${reason}`)).toBeInTheDocument()
+    expect(screen.queryByText(reason)).not.toBeInTheDocument()
+    expect(screen.getByText('일부만 했습니다')).toBeInTheDocument()
+    expect(screen.getByText('공지 목록까지 확인')).toBeInTheDocument()
+    expect(screen.queryByText(/claimed|blocked|BLOCKED|fromStatus|reportedAt/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the same fields when an ordinary result uses them, and reads the same in a list', () => {
+    render(<ResultView body={{ reason: '가격이 바뀜', disposition: '보관' }} />)
+    expect(screen.getByText('가격이 바뀜')).toBeInTheDocument()
+    expect(screen.getByText('보관')).toBeInTheDocument()
+    expect(withoutTitle(summary, '네이버 카페 공지 확인')).toBe(`외부 서비스 인증 필요 — ${reason}`)
+  })
+})
+
+describe('/ops — one view at a time', () => {
+  it('opens the view in the address and loads only that one', async () => {
+    const client = setup({
+      v1_list_read_schedules: () => envelope({ schedules: [] }),
+      v1_get_ops_summary: () => envelope(null, { ok: false, code: 'INTERNAL', message: '집계 오류' }),
+      v1_list_bindings: () => envelope({ bindings: [], count: 0 }),
+    })
+    const user = userEvent.setup()
+    renderAt(<OpsPage />, '/ops?view=schedule')
+
+    const views = within(await screen.findByRole('group', { name: '관제 보기' }))
+    expect(views.getByRole('button', { name: '예약' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(called(client)).toContain('v1_list_read_schedules'))
+    expect(called(client)).not.toContain('v1_get_ops_summary')
+
+    await user.click(views.getByRole('button', { name: '상태' }))
+    expect(address()).toBe('/ops')
+    // A failed read is not a quiet board.
+    expect(await screen.findByText(/집계 오류/)).toBeInTheDocument()
+    expect(screen.queryByText('지금 문제가 없습니다')).not.toBeInTheDocument()
+  })
+})
+
+describe('/login — where signing in ends', () => {
+  it.each([
+    ['admin', '/'],
+    ['agent', '/agent'],
+  ] as const)('takes an %s to %s', async (role, target) => {
+    setup({}, { role, session: null })
+    const user = userEvent.setup()
+    renderAt(<LoginPage />, '/login')
+
+    await user.type(await screen.findByLabelText(/이메일/), 'admin@example.com')
+    await user.type(screen.getByLabelText(/비밀번호/), 'fixture-password')
+    await user.click(screen.getByRole('button', { name: '로그인' }))
+    await waitFor(() => expect(address()).toBe(target))
+  })
+
+  it('stays on the account card when it was opened while signed in', async () => {
+    setup({}, { role: 'agent' })
+    renderAt(<LoginPage />, '/login')
+    expect(await screen.findByRole('heading', { name: '로그인됨' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: '내 업무로' })).toHaveAttribute('href', '/agent')
+    expect(address()).toBe('/login')
+  })
+})
+
+describe('theme-color follows the chosen theme', () => {
+  it('uses one colour for an explicit theme and one per scheme for the system', () => {
+    document.head.insertAdjacentHTML(
+      'beforeend',
+      '<meta name="theme-color" content="" media="(prefers-color-scheme: light)"><meta name="theme-color" content="" media="(prefers-color-scheme: dark)">',
+    )
+    const metas = [...document.querySelectorAll('meta[name="theme-color"]')]
+    const colours = () => metas.map((meta) => meta.getAttribute('content'))
+    try {
+      applyTheme('system')
+      const [light, dark] = colours()
+      expect(light).not.toBe(dark)
+      applyTheme('dark')
+      expect(colours()).toEqual([dark, dark])
+      applyTheme('light')
+      expect(colours()).toEqual([light, light])
+    } finally {
+      applyTheme('system')
+      metas.forEach((meta) => meta.remove())
+    }
+  })
+})

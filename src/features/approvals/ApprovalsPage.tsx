@@ -96,7 +96,7 @@ export function ApprovalsPage() {
               기다리는 것 {total}건
             </h2>
             {total === 0 ? (
-              <Empty>승인할 결과도, 답할 질문도 없습니다. 생기면 아래 승인 탭에 숫자가 표시됩니다.</Empty>
+              <Empty>승인할 결과도, 답할 질문도 없습니다. 생기면 승인 메뉴에 숫자가 표시됩니다.</Empty>
             ) : (
               <CompactList label="승인할 것 목록">
                 {requestRows.map((item) => (

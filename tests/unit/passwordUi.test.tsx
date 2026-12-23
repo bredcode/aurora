@@ -86,7 +86,7 @@ describe('내 비밀번호 변경 (agent 세션)', () => {
 
     render(<MyPasswordCard operator={operatorWith({ client })} />)
 
-    expect(screen.getByText('본인 계정만')).toBeInTheDocument()
+    expect(screen.getByText('머스크 (@msk) 계정의 비밀번호만 바꿉니다.')).toBeInTheDocument()
     expect(screen.queryByRole('combobox')).toBeNull()
     expect(screen.queryByText(/에이전트 계정 선택/)).toBeNull()
 
@@ -295,7 +295,7 @@ describe('/agents 권한 경계', () => {
     setup('agent')
     renderPage(<AgentsPage />)
 
-    expect(await screen.findByText(/관리자\(owner\)만 조회합니다/)).toBeInTheDocument()
+    expect(await screen.findByText(/이 화면은 관리자만 볼 수 있습니다/)).toBeInTheDocument()
     expect(screen.queryByLabelText(/새 비밀번호 /)).toBeNull()
     expect(screen.queryByRole('button', { name: '이 계정의 비밀번호 지정' })).toBeNull()
   })

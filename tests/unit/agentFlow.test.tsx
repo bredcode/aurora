@@ -4,7 +4,7 @@
  * tests/integration/migrations.test.ts; this file proves the page calls the
  * right RPCs, shows server refusals, and never fakes a success.
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,7 +32,7 @@ import type { BindingSummary, TaskSummary } from '../../src/lib/auroraApi'
 
 function renderPage() {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <AgentPage />
     </MemoryRouter>,
   )
@@ -292,6 +292,9 @@ function setupClient(
   return { client, listeners, unsubscribe, state }
 }
 
+/** The card an external AI reads to know what it holds. */
+const myState = () => within(screen.getByRole('region', { name: '내 상태' }))
+
 describe('/agent against the mocked v1 RPCs', () => {
   beforeEach(() => {
     window.localStorage.clear()
@@ -303,7 +306,7 @@ describe('/agent against the mocked v1 RPCs', () => {
     renderPage()
 
     expect(await screen.findByText('P0 smoke 1')).toBeInTheDocument()
-    expect(screen.getByText(/Supabase Auth 세션 확인 · 엔티티 Agent One/)).toBeInTheDocument()
+    expect(screen.getByText('Agent One')).toBeInTheDocument()
     const client = supabaseMock.getSupabaseClient.mock.results[0].value
     expect(client.rpc.mock.calls.map((call: unknown[]) => call[0])).toEqual([
       'v1_whoami',
@@ -330,7 +333,7 @@ describe('/agent against the mocked v1 RPCs', () => {
       expect.objectContaining({ p_task_id: 'task-1' }),
     )
 
-    await screen.findAllByText(/가져감 \(claimed\)/)
+    await myState().findByText('P0 smoke 1 · 진행 중')
 
     await user.type(screen.getByLabelText(/결과 제목/), '확인 완료')
     await user.type(screen.getByLabelText(/결과 내용/), '공식 페이지에서 확인함')
@@ -380,7 +383,7 @@ describe('/agent against the mocked v1 RPCs', () => {
     supabaseMock.getSupabaseClient.mockReturnValue(client)
     renderPage()
 
-    expect((await screen.findAllByText(/마이그레이션을 먼저 적용해야 합니다/)).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText(/서버 DB에 이 기능이 아직 없습니다/)).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: '작업 가져오기' })).toBeDisabled()
   })
 
@@ -388,7 +391,7 @@ describe('/agent against the mocked v1 RPCs', () => {
     setupClient({ state: { task: TASK_OPEN, entityRole: 'admin' } })
     renderPage()
 
-    expect(await screen.findByRole('heading', { name: 'P0 smoke 테스트 업무' })).toBeInTheDocument()
+    expect(await screen.findByText('관리자: 테스트 업무 만들기')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '테스트 업무 만들기' })).toBeInTheDocument()
   })
 
@@ -396,7 +399,8 @@ describe('/agent against the mocked v1 RPCs', () => {
     setupClient()
     renderPage()
     await screen.findByText('P0 smoke 1')
-    expect(screen.queryByRole('heading', { name: 'P0 smoke 테스트 업무' })).not.toBeInTheDocument()
+    expect(screen.queryByText('관리자: 테스트 업무 만들기')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '테스트 업무 만들기' })).not.toBeInTheDocument()
   })
 
   it('renders a claimed task’s lease as its own draft scope', async () => {
@@ -407,7 +411,7 @@ describe('/agent against the mocked v1 RPCs', () => {
     const radio = await screen.findByRole('radio', { name: /P0 smoke 1/ })
     await user.click(radio)
 
-    expect(screen.getAllByText(/가져감 \(claimed\)/).length).toBeGreaterThan(0)
+    expect(myState().getByText('P0 smoke 1 · 진행 중')).toBeInTheDocument()
     expect(screen.getAllByText(/임대/).length).toBeGreaterThan(0)
   })
 })
@@ -486,7 +490,7 @@ describe('/agent P2 lease and admin controls', () => {
 
     await user.click(submit)
     expect(await screen.findByText(/임대가 만료되었습니다/)).toBeInTheDocument()
-    expect(screen.getByText(/같은 request_id/)).toBeInTheDocument()
+    expect(screen.getByText(/같은 내용으로 다시 제출해도 보고서는 하나만 남습니다/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '결과 제출' }))
     expect(await screen.findByText(/report-1/)).toBeInTheDocument()
@@ -512,7 +516,7 @@ describe('/agent P2 lease and admin controls', () => {
     await user.type(screen.getByLabelText(/결과 제목/), '확인 완료')
     await user.type(screen.getByLabelText(/결과 내용/), '공식 페이지 확인')
 
-    expect((await screen.findAllByText(/임대가 만료되었습니다/)).length).toBeGreaterThan(0)
+    expect(await screen.findByText(/맡은 시간이 지나 제출할 수 없습니다/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '결과 제출' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '임대 연장 (하트비트)' })).toBeDisabled()
   })
@@ -527,10 +531,10 @@ describe('/agent P2 lease and admin controls', () => {
 
     const done = screen.getByRole('button', { name: '완료 처리' })
     await waitFor(() => expect(done).toBeEnabled())
-    await user.type(screen.getByLabelText(/검수 메모/), '출처 확인됨')
+    await user.type(screen.getByLabelText(/메모·사유/), '출처 확인됨')
     await user.click(done)
 
-    expect(await screen.findByText(/submitted → done/)).toBeInTheDocument()
+    expect(await screen.findByText(/결과 도착 → 완료/)).toBeInTheDocument()
     expect(client.rpc).toHaveBeenCalledWith(
       'v1_review_task',
       expect.objectContaining({
@@ -546,7 +550,8 @@ describe('/agent P2 lease and admin controls', () => {
     setupClient({ state: { task: TASK_CLAIMED, entityRole: 'agent' } })
     renderPage()
     await screen.findByText('P0 smoke 1')
-    expect(screen.queryByRole('heading', { name: '검수·종료' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/^관리자:/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '완료 처리' })).not.toBeInTheDocument()
   })
 })
 
@@ -586,7 +591,7 @@ describe('/agent A26 pick-next current work', () => {
 
     expect(await screen.findByText(/업무를 가져왔습니다/)).toBeInTheDocument()
     // '내 상태'가 claim 응답의 일감과 임대 토큰을 계속 가리킨다.
-    expect(screen.getByText(/다음 업무로 잡은 일감 · 가져감 \(claimed\)/)).toBeInTheDocument()
+    expect(myState().getByText('다음 업무로 잡은 일감 · 진행 중')).toBeInTheDocument()
     expect(screen.getByText(/있음 \(화면·복사문에 표시하지 않음\)/)).toBeInTheDocument()
     expect(screen.queryByText('lease-token-fixture')).not.toBeInTheDocument()
 
@@ -641,7 +646,7 @@ describe('/agent A26 pick-next current work', () => {
 
     await screen.findByText('이력 업무')
     await user.click(screen.getByRole('button', { name: '다음 업무' }))
-    expect(await screen.findByText(/이전 계정 일감 · 가져감 \(claimed\)/)).toBeInTheDocument()
+    expect(await myState().findByText('이전 계정 일감 · 진행 중')).toBeInTheDocument()
 
     // null을 거치지 않는 계정 전환.
     const { act } = await import('@testing-library/react')

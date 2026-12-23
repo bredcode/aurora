@@ -203,14 +203,14 @@ function setup(handlers: Record<string, Handler>, role: 'admin' | 'agent' = 'adm
 
 function renderPage() {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <MigrationPage />
     </MemoryRouter>,
   )
 }
 
 function unit(title: string): HTMLElement {
-  return screen.getByRole('listitem', { name: `이관 단위 ${title}` })
+  return screen.getByRole('listitem', { name: `옮길 업무 ${title}` })
 }
 
 /** A unit is a summary row now; its form and decisions are one tap in. */
@@ -230,11 +230,11 @@ describe('P8 /migration — what the screen says', () => {
     renderPage()
 
     expect(await screen.findByText('event-entries 1차 수집')).toBeInTheDocument()
-    expect(screen.getByText(/단위 4 · 읽기 전용 1/)).toBeInTheDocument()
+    expect(screen.getByText('업무 4건 · 옮길 수 있음 1 · 옮김 1 · 다른 점 있음 1')).toBeInTheDocument()
 
-    expect(within(unit('무료 체험단 신청 (예시)')).getByText('읽기 전용 수집')).toBeInTheDocument()
-    expect(within(unit('인비아 스레드 게시 (예시)')).getByText('비교 운전')).toBeInTheDocument()
-    expect(within(unit('이미 활성인 업무 (예시)')).getByText('오로라 활성')).toBeInTheDocument()
+    expect(within(unit('무료 체험단 신청 (예시)')).getByText('가져옴')).toBeInTheDocument()
+    expect(within(unit('인비아 스레드 게시 (예시)')).getByText('비교함')).toBeInTheDocument()
+    expect(within(unit('이미 활성인 업무 (예시)')).getByText('AURORA에서 운영')).toBeInTheDocument()
   })
 
   it('shows a mismatch as a mismatch with the differing field and blocks the cutover', async () => {
@@ -242,23 +242,24 @@ describe('P8 /migration — what the screen says', () => {
     renderPage()
 
     const user = userEvent.setup()
-    await screen.findByRole('listitem', { name: '이관 단위 기한이 바뀐 업무 (예시)' })
+    await screen.findByRole('listitem', { name: '옮길 업무 기한이 바뀐 업무 (예시)' })
     const row = await openUnit(user, '기한이 바뀐 업무 (예시)')
-    expect(within(row).getByText(/불일치 · 필드 6\/7/)).toBeInTheDocument()
+    expect(within(row).getByText(/다름 \(항목 7개 중 6개 같음\)/)).toBeInTheDocument()
     expect(within(row).getByText(/deadline/)).toBeInTheDocument()
-    expect(within(row).getByText(/최신 비교에 불일치가 있어 전환할 수 없습니다/)).toBeInTheDocument()
-    expect(within(row).getByRole('button', { name: '단위 전환 승인' })).toBeDisabled()
+    expect(within(row).getByText(/아직 옮길 수 없는 이유: 마지막 비교에서 다른 점이 있었습니다/)).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'AURORA로 옮기기' })).toBeDisabled()
   })
 
   it('says it cannot stop the legacy schedule and does not offer a second cutover for an active unit', async () => {
     setup({ 'v1_list_migration_batches': () => envelope(LIST) })
     renderPage()
 
-    expect(await screen.findByText(/레거시 예약 중지와 외부 실행은 사람의 몫입니다/)).toBeInTheDocument()
+    expect(await screen.findByText(/예전 시스템의 예약은 직접 멈춰야 합니다/)).toBeInTheDocument()
     const user = userEvent.setup()
+    await screen.findByRole('listitem', { name: '옮길 업무 이미 활성인 업무 (예시)' })
     const active = await openUnit(user, '이미 활성인 업무 (예시)')
-    expect(within(active).getByRole('button', { name: '전환 상태 다시 확인' })).toBeInTheDocument()
-    expect(within(active).getByText(/새 업무나 새 외부 행동 키를 만들지 않습니다/)).toBeInTheDocument()
+    expect(within(active).getByRole('button', { name: '상태 다시 확인' })).toBeInTheDocument()
+    expect(within(active).getByText(/다시 눌러도 업무가 두 번 만들어지지 않습니다/)).toBeInTheDocument()
   })
 })
 
@@ -268,15 +269,15 @@ describe('P8 /migration — cutover needs a reason and a human confirmation', ()
     const client = setup({ 'v1_list_migration_batches': () => envelope(LIST) })
     renderPage()
 
-    await screen.findByRole('listitem', { name: '이관 단위 인비아 스레드 게시 (예시)' })
+    await screen.findByRole('listitem', { name: '옮길 업무 인비아 스레드 게시 (예시)' })
     const row = await openUnit(user, '인비아 스레드 게시 (예시)')
-    const approve = within(row).getByRole('button', { name: '단위 전환 승인' })
+    const approve = within(row).getByRole('button', { name: 'AURORA로 옮기기' })
     expect(approve).toBeDisabled()
 
-    await user.type(within(row).getByLabelText('전환·원복 사유'), '레거시 예약 21:00 중지 확인')
+    await user.type(within(row).getByLabelText('사유'), '레거시 예약 21:00 중지 확인')
     expect(approve).toBeDisabled()
 
-    await user.click(within(row).getByLabelText(/레거시 예약을 실제로 멈춘 것을 확인했습니다/))
+    await user.click(within(row).getByLabelText('예전 시스템에서 이 업무의 예약을 멈춘 것을 확인했습니다.'))
     expect(approve).toBeEnabled()
 
     await user.click(approve)
@@ -307,13 +308,13 @@ describe('P8 /migration — cutover needs a reason and a human confirmation', ()
     })
     renderPage()
 
-    await screen.findByRole('listitem', { name: '이관 단위 인비아 스레드 게시 (예시)' })
+    await screen.findByRole('listitem', { name: '옮길 업무 인비아 스레드 게시 (예시)' })
     const row = await openUnit(user, '인비아 스레드 게시 (예시)')
-    await user.type(within(row).getByLabelText('전환·원복 사유'), '확인했다고 생각함')
-    await user.click(within(row).getByLabelText(/레거시 예약을 실제로 멈춘 것을 확인했습니다/))
-    await user.click(within(row).getByRole('button', { name: '단위 전환 승인' }))
+    await user.type(within(row).getByLabelText('사유'), '확인했다고 생각함')
+    await user.click(within(row).getByLabelText('예전 시스템에서 이 업무의 예약을 멈춘 것을 확인했습니다.'))
+    await user.click(within(row).getByRole('button', { name: 'AURORA로 옮기기' }))
 
-    expect(await within(row).findByText('LEGACY_STOP_UNCONFIRMED')).toBeInTheDocument()
+    expect(await within(row).findByText('레거시 예약 중지 확인이 없어 전환하지 않았습니다.')).toBeInTheDocument()
   })
 
   it('rolls a unit back with its reason and only needs the reason', async () => {
@@ -337,12 +338,12 @@ describe('P8 /migration — cutover needs a reason and a human confirmation', ()
     })
     renderPage()
 
-    await screen.findByRole('listitem', { name: '이관 단위 이미 활성인 업무 (예시)' })
+    await screen.findByRole('listitem', { name: '옮길 업무 이미 활성인 업무 (예시)' })
     const row = await openUnit(user, '이미 활성인 업무 (예시)')
-    const rollback = within(row).getByRole('button', { name: '원복' })
+    const rollback = within(row).getByRole('button', { name: '되돌리기' })
     expect(rollback).toBeDisabled()
 
-    await user.type(within(row).getByLabelText('전환·원복 사유'), '게시 문구가 잘못되어 원복')
+    await user.type(within(row).getByLabelText('사유'), '게시 문구가 잘못되어 원복')
     expect(rollback).toBeEnabled()
     await user.click(rollback)
 
@@ -377,11 +378,11 @@ describe('P8 /migration — cutover needs a reason and a human confirmation', ()
     })
     renderPage()
 
-    await screen.findByRole('listitem', { name: '이관 단위 무료 체험단 신청 (예시)' })
+    await screen.findByRole('listitem', { name: '옮길 업무 무료 체험단 신청 (예시)' })
     const row = await openUnit(user, '무료 체험단 신청 (예시)')
-    expect(within(row).getByText(/출처\(레거시 원본\) 확인이 기록되지 않았습니다/)).toBeInTheDocument()
+    expect(within(row).getByText(/원래 자료를 확인했다는 기록이 없습니다/)).toBeInTheDocument()
 
-    await user.click(within(row).getByRole('button', { name: '출처 확인 기록' }))
+    await user.click(within(row).getByRole('button', { name: '원래 자료 확인함' }))
     await waitFor(() => {
       expect(client.rpc).toHaveBeenCalledWith(
         'v1_set_legacy_source_verified',
@@ -396,9 +397,9 @@ describe('P8 /migration — the identity gate', () => {
     const client = setup({}, 'agent')
     renderPage()
 
-    expect(await screen.findByText(/이 화면은 관리자\(owner\)만 조회합니다/)).toBeInTheDocument()
+    expect(await screen.findByText(/이 화면은 관리자만 볼 수 있습니다/)).toBeInTheDocument()
     expect(screen.getByText('agent')).toBeInTheDocument()
     expect(client.rpc).not.toHaveBeenCalledWith('v1_list_migration_batches', expect.anything())
-    expect(screen.queryByRole('button', { name: '단위 전환 승인' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'AURORA로 옮기기' })).not.toBeInTheDocument()
   })
 })

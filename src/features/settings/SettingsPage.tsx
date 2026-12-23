@@ -213,6 +213,9 @@ export function SettingsPage() {
               </p>
               <div className="btn-row">
                 <LogoutButton />
+                <Link className="btn btn--ghost" to="/login">
+                  로그인 화면
+                </Link>
               </div>
             </section>
             {passwordCard}

@@ -66,7 +66,7 @@ describe('payload.reviews 전문 표시 (D-077)', () => {
     expect(json).toContain(tail)
     expect(json.length).toBeGreaterThan(4500)
 
-    await user.click(screen.getByRole('button', { name: 'payload 전체 복사' }))
+    await user.click(screen.getByRole('button', { name: '자료 전체 복사' }))
     await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(json))
   })
 
@@ -86,7 +86,7 @@ describe('payload.reviews 전문 표시 (D-077)', () => {
     expect(payloadReviewEntries({})).toEqual([])
 
     render(<TaskPayloadCard payload={{}} />)
-    expect(screen.getByText(/payload JSON 전체 보기/)).toBeInTheDocument()
+    expect(screen.getByText(/원본 전체 보기 · 항목 0개/)).toBeInTheDocument()
     expect(screen.queryByText(/리뷰 \d+건/)).not.toBeInTheDocument()
   })
 

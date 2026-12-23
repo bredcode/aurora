@@ -16,7 +16,7 @@ import {
   PageHeader,
   TechnicalDetails,
 } from '../admin/ui'
-import { entityStatusLabel, formatPercent, roleLabel, taskStatusLabel, taskStatusBadge } from '../admin/labels'
+import { entityStatusLabel, formatAgo, formatPercent, roleLabel, taskStatusLabel, taskStatusBadge } from '../admin/labels'
 import { RichText } from '../admin/RichText'
 import { AgentPasswordForm } from './AgentPasswordForm'
 
@@ -44,7 +44,7 @@ function lastSeenLine(
   if (restricted) return '접속 기록 볼 권한 없음'
   if (!lastSeenAt) return '접속 기록 없음'
   const source = lastSeenSource ? LAST_SEEN_SOURCE_LABELS[lastSeenSource] : null
-  return `최근 접속 ${formatTime(lastSeenAt)}${source ? ` (${source})` : ''}`
+  return `최근 접속 ${formatAgo(lastSeenAt)}${source ? ` (${source})` : ''}`
 }
 
 /**

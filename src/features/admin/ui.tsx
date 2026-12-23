@@ -310,6 +310,7 @@ export function CompactList({ label, children }: { label?: string; children: Rea
  */
 export function CompactRow({
   title,
+  note,
   status,
   meta,
   open = false,
@@ -318,6 +319,8 @@ export function CompactRow({
   bare = false,
 }: {
   title: ReactNode
+  /** One line of the content itself, cut to the row. */
+  note?: string
   /** The server's status word, kept verbatim; the tone is its badge class. */
   status?: { label: string; tone: string } | null
   meta?: ReactNode[]
@@ -345,6 +348,7 @@ export function CompactRow({
         )}
         <span className="compact-main">
           <span className="compact-title">{title}</span>
+          {note ? <span className="compact-note">{note}</span> : null}
           {facts.length > 0 ? (
             <span className="compact-meta">
               {facts.map((fact, index) => (

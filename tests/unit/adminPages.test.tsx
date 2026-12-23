@@ -93,10 +93,8 @@ function setup(handlers: Record<string, Handler>, role: 'admin' | 'agent' = 'adm
   return client
 }
 
-function renderPage(ui: React.ReactElement) {
-  return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{ui}</MemoryRouter>,
-  )
+function renderPage(ui: React.ReactElement, path = '/') {
+  return render(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>)
 }
 
 const BRIEFING = {
@@ -174,6 +172,17 @@ const OPS = {
   unobservable: ['AI 앱 내부에서 일어나는 행동은 서버에서 관측할 수 없습니다.'],
 }
 
+
+/** Nothing waits and nothing runs: the smallest true answer of `v1_home_overview`. */
+const HOME = {
+  attention: [],
+  counts: { total: 0, approvals: 0, agent_requests: 0, checks: 0, problems: 0, active: 0, waiting: 0, resultsToday: 0, unreadNotifications: 0 },
+  results: [],
+  active: [],
+  agents: [],
+  emergencyStop: null,
+  generatedAt: '2026-12-11T12:00:00Z',
+}
 
 const BUDGET = {
   observedAt: '2026-12-11T12:00:00Z',
@@ -297,21 +306,28 @@ beforeEach(() => {
 })
 
 describe('P6 /home briefing', () => {
-  it('labels the briefing as SQL facts and hides a widget on request', async () => {
-    setup({ v1_briefing: () => envelope(BRIEFING), v1_get_ops_summary: () => envelope(OPS) })
+  it('reads the numbers only when opened, says no AI wrote them, and hides a widget on request', async () => {
+    const client = setup({
+      v1_home_overview: () => envelope(HOME),
+      v1_briefing: () => envelope(BRIEFING),
+      v1_get_ops_summary: () => envelope(OPS),
+    })
     const user = userEvent.setup()
     renderPage(<HomePage />)
 
-    expect(screen.getByRole('heading', { level: 1, name: '오늘의 운영 상태' })).toBeInTheDocument()
-    expect(await screen.findByText('SQL 집계 · AI 요약 아님')).toBeInTheDocument()
-    expect(screen.getByText(/AI가 작성한 요약이 아닙니다/)).toBeInTheDocument()
-    expect(screen.getByText('어제 실패')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '할 일이 없습니다' })).toBeInTheDocument()
+    expect(client.rpc.mock.calls.map((call) => call[0])).not.toContain('v1_briefing')
+
+    await user.click(screen.getByText('어제 요약과 숫자'))
+    expect(await screen.findByText('어제 실패')).toBeInTheDocument()
+    expect(screen.getByText(/AI가 쓴 요약이 아닙니다/)).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '어제 요약' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '순서·숨김 바꾸기' }))
-    await user.click(screen.getByRole('button', { name: '브리핑 숨기기' }))
+    await user.click(screen.getByRole('button', { name: '어제 요약 숨기기' }))
 
     await waitFor(() => {
-      expect(screen.queryByText('SQL 집계 · AI 요약 아님')).not.toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: '어제 요약' })).not.toBeInTheDocument()
     })
     const stored = JSON.parse(window.localStorage.getItem('aurora.preferences.v1') ?? '{}')
     expect(stored.widgets.find((widget: { id: string }) => widget.id === 'briefing').hidden).toBe(true)
@@ -387,15 +403,17 @@ describe('P6 /chat', () => {
 
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith('v1_send_message', expect.objectContaining({ p_text: '검증 담당을 지정해 주세요.' })))
     expect(await screen.findByText('메시지를 보냈습니다.')).toBeInTheDocument()
-    await user.type(screen.getByLabelText(/답장/), '새로운 조사 요청')
-    await user.click(screen.getByRole('button', { name: '이 대화에서 새 기획 업무 요청' }))
+    // A job is a different way to send, chosen before writing; one send button each.
+    await user.click(screen.getByRole('button', { name: '일 시키기' }))
+    await user.type(screen.getByLabelText('시킬 일'), '새로운 조사 요청')
+    await user.click(screen.getByRole('button', { name: '업무로 보내기' }))
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith('v1_submit_user_input', expect.objectContaining({ p_thread_id: 'thread-1', p_text: '새로운 조사 요청' })))
     expect(await screen.findByText('새 기획 접수')).toBeInTheDocument()
   })
 })
 
 describe('P6 /tasks', () => {
-  it('shows a waiting predecessor and sends a review decision', async () => {
+  it('names the waiting predecessor and completes a delivered result', async () => {
     const task = {
       id: 'task-1',
       title: '의존 업무',
@@ -434,23 +452,29 @@ describe('P6 /tasks', () => {
       createdAt: '2026-12-11T09:00:00Z',
       updatedAt: '2026-12-11T09:00:00Z',
     }
+    const delivered = { ...task, id: 'task-2', title: '도착한 업무', status: 'submitted', dependsOn: [], waitingOn: 0 }
     const client = setup({
-      v1_list_tasks: () => envelope({ tasks: [task], count: 1, total: 1, offset: 0, limit: 25, nextOffset: null }),
-      v1_review_task: () => envelope({ task: { ...task, status: 'done' }, decision: 'done', fromStatus: 'open', toStatus: 'done' }, { message: '검수를 반영했습니다.' }),
+      v1_list_tasks: () => envelope({ tasks: [task, delivered], count: 2, total: 2, offset: 0, limit: 25, nextOffset: null }),
+      v1_review_task: () => envelope({ task: { ...delivered, status: 'done' }, decision: 'done', fromStatus: 'submitted', toStatus: 'done' }, { message: '검수를 반영했습니다.' }),
     })
     const user = userEvent.setup()
     renderPage(<TasksPage />)
 
     expect(await screen.findByText('의존 업무')).toBeInTheDocument()
-    expect(screen.getByText('선행 1건 대기')).toBeInTheDocument()
-    // The list is a summary row; the whole task, including review, is one tap in.
+    expect(screen.getByText('앞 업무 1건 기다림')).toBeInTheDocument()
+    // The list is a summary row; the whole task is one tap in. A task that has not
+    // started offers no completion: the server would refuse it.
     await user.click(screen.getByRole('button', { name: /의존 업무/ }))
     const sheet = await screen.findByRole('dialog')
-    expect(within(sheet).getByText('선행 작업')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '검수 적용' }))
+    expect(within(sheet).getByText('먼저 끝나야 할 업무')).toBeInTheDocument()
+    expect(within(sheet).getByRole('link', { name: '첫 업무' })).toHaveAttribute('href', '/tasks?query=task-0&open=task-0')
+    expect(within(sheet).queryByRole('button', { name: '확인했음 · 완료' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: /도착한 업무/ }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '확인했음 · 완료' }))
 
     await waitFor(() =>
-      expect(client.rpc).toHaveBeenCalledWith('v1_review_task', expect.objectContaining({ p_task_id: 'task-1', p_decision: 'done' })),
+      expect(client.rpc).toHaveBeenCalledWith('v1_review_task', expect.objectContaining({ p_task_id: 'task-2', p_decision: 'done' })),
     )
   })
 })
@@ -507,9 +531,8 @@ describe('P6 /goals', () => {
     await user.click(screen.getByRole('button', { name: /주간 보고 자동화/ }))
     expect(await screen.findByText(/측정값이 없어 진행률을 표시하지 않습니다/)).toBeInTheDocument()
     expect(screen.getByRole('img', { name: '진행률 미측정' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '상세 닫기' }))
 
-    await user.selectOptions(screen.getByLabelText(/목표 \*/), 'goal-1')
+    // Recording happens in the goal that is open, so there is no goal to pick again.
     await user.type(screen.getByLabelText(/측정값/), '5')
     await user.click(screen.getByRole('button', { name: '측정 기록' }))
 
@@ -593,8 +616,7 @@ describe('P6 /notifications', () => {
     renderPage(<NotificationsPage />)
 
     expect(await screen.findByText('승인 대기 · 업무')).toBeInTheDocument()
-    expect(screen.getAllByText('not_connected').length).toBeGreaterThan(0)
-    expect(screen.getByText(/외부 전송은 연결되어 있지 않습니다/)).toBeInTheDocument()
+    expect(screen.getByText(/이메일과 휴대폰 푸시는 아직 연결되지 않았습니다/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /승인 대기 · 업무/ }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
@@ -610,9 +632,9 @@ describe('P6 /ops', () => {
     setup({ v1_get_ops_summary: () => envelope(OPS) })
     renderPage(<OpsPage />)
 
-    expect(await screen.findByText('통합 관제')).toBeInTheDocument()
+    expect(await screen.findByText('지금 문제가 없습니다')).toBeInTheDocument()
     expect(screen.getAllByText('측정값 없음').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('정상 (50% 미만)').length).toBeGreaterThan(0)
+    expect(screen.queryByText('0%')).not.toBeInTheDocument()
     expect(screen.getByText(/AI 앱 내부에서 일어나는 행동은 서버에서 관측할 수 없습니다/)).toBeInTheDocument()
   })
 })
@@ -722,13 +744,14 @@ describe('P6 /reports', () => {
     const user = userEvent.setup()
     renderPage(<ReportsPage />)
 
-    // Export exists in the page header and again inside the sheet, so a phone
-    // user can download the report they are reading.
-    expect(screen.getAllByRole('button', { name: 'JSON 내보내기' })[0]).toBeDisabled()
-    await user.click(await screen.findByRole('button', { name: /공식 공고 확인/ }))
-    await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: 'JSON 내보내기' }).every((b) => !b.hasAttribute('disabled'))).toBe(true),
-    )
+    // The row says which task it answers and what came out of it.
+    const row = await screen.findByRole('button', { name: /공고 확인/ })
+    expect(within(row).getByText('공식 공고 확인')).toBeInTheDocument()
+    // There is nothing to export until one report with its full body is open.
+    expect(screen.queryByRole('button', { name: 'JSON 내보내기' })).toBeNull()
+    await user.click(row)
+    expect(await screen.findByRole('button', { name: 'JSON 내보내기' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Markdown 내보내기' })).toBeEnabled()
     expect(screen.getAllByText(/본문 전체/).length).toBeGreaterThan(0)
     expect(screen.getByText('공식 공고')).toBeInTheDocument()
   })
@@ -763,6 +786,7 @@ describe('P6 /settings', () => {
     const user = userEvent.setup()
     renderPage(<SettingsPage />)
 
+    await user.click(await screen.findByText('운영 규칙 1개'))
     expect(await screen.findByText('limit.task_retry_attempts')).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: /다크/ }))
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
@@ -833,9 +857,9 @@ describe('P6 /settings', () => {
     renderPage(<AgentsPage />)
 
     // A record is shown with its source, never as a bare "active".
-    expect(await screen.findByText(/^최근 접속 .+ · 하트비트$/)).toBeInTheDocument()
+    expect(await screen.findByText(/^최근 접속 .+ \(작업 중 신호\)$/)).toBeInTheDocument()
     // No record is "없음", not an invented time.
-    expect(screen.getByText('최근 접속 없음')).toBeInTheDocument()
+    expect(screen.getByText('접속 기록 없음')).toBeInTheDocument()
 
     await userEvent.setup().click(screen.getByRole('button', { name: /Agent One/ }))
     // The detail view explains which record the time came from.
@@ -927,10 +951,11 @@ describe('P7 /ops budget and protect mode', () => {
       v1_set_protect_mode: () => envelope({ protectMode: { ...BUDGET.protectMode, active: true, source: 'manual' } }),
     })
     const user = userEvent.setup()
-    renderPage(<OpsPage />)
+    renderPage(<OpsPage />, '/ops?view=capacity')
 
-    expect(await screen.findByText('무료 한도·보호 모드')).toBeInTheDocument()
-    const on = screen.getByRole('button', { name: '보호 모드 켜기' })
+    expect(await screen.findByText('무료 용량·보호 모드')).toBeInTheDocument()
+    // The card title is on screen before the budget arrives; the button is not.
+    const on = await screen.findByRole('button', { name: '보호 모드 켜기' })
     expect(on).toBeDisabled()
     expect(screen.getByText(/이유를 적기 전에는 서버가 거절하므로/)).toBeInTheDocument()
 
@@ -953,13 +978,15 @@ describe('P7 /ops budget and protect mode', () => {
       v1_list_backup_manifests: () => envelope(BACKUPS),
     })
     const user = userEvent.setup()
-    renderPage(<OpsPage />)
+    renderPage(<OpsPage />, '/ops?view=capacity')
 
-    expect(await screen.findByText('신규 업무 생성')).toBeInTheDocument()
-    expect(screen.getByText('자율 PLAN 전개')).toBeInTheDocument()
-    expect(screen.getByText(/외부 백업 실행 주체가 없으면|수동 기록입니다/)).toBeInTheDocument()
+    expect(await screen.findByText('보호 모드가 막는 일')).toBeInTheDocument()
+    expect(screen.getByText('신규 업무 생성', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByText('자율 PLAN 전개', { selector: 'strong' })).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '검증 기록' }))
+    // Backups are their own view; the address keeps it, so the phone's back works.
+    await user.click(screen.getByRole('button', { name: '백업' }))
+    await user.click(await screen.findByRole('button', { name: '검증 기록' }))
     const confirm = screen.getByRole('button', { name: '체크섬 일치 · 검증됨으로 기록' })
     expect(confirm).toBeDisabled()
     await user.type(screen.getByLabelText(/파일에서 다시 계산한 SHA-256/), 'a'.repeat(64))
@@ -984,7 +1011,7 @@ describe('P7 /ops budget and protect mode', () => {
         }),
     })
     const user = userEvent.setup()
-    renderPage(<OpsPage />)
+    renderPage(<OpsPage />, '/ops?view=backup')
 
     const apply = await screen.findByRole('button', { name: '정리 적용' })
     expect(apply).toBeDisabled()
@@ -1011,19 +1038,24 @@ describe('P7 /development release gates', () => {
     const user = userEvent.setup()
     renderPage(<DevelopmentPage />)
 
-    expect(await screen.findByText('배포·원복 게이트 기록')).toBeInTheDocument()
-    expect(screen.getByText('lint·typecheck·test·build 통과')).toBeInTheDocument()
-    expect(screen.getByText(/배포 기록이 없어 원복 여부를 말하지 않습니다/)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '배포 기록' })).toBeInTheDocument()
+    expect(await screen.findByText('lint·typecheck·test·build 통과')).toBeInTheDocument()
+    expect(screen.getByText('아직 배포 기록이 없습니다.')).toBeInTheDocument()
 
+    // Nothing is filled in: a stale PR number would be recorded as a fact.
+    expect(screen.getByLabelText(/^PR 번호/)).toHaveValue(null)
+    const save = screen.getByRole('button', { name: '기록 저장' })
     await user.selectOptions(screen.getByLabelText(/^종류$/), 'pr')
     await user.type(screen.getByLabelText(/^요약/), 'P7 PR 생성')
     await user.type(screen.getByLabelText(/^커밋/), 'abc1234')
-    await user.click(screen.getByRole('button', { name: '게이트 기록 저장' }))
+    expect(save).toBeDisabled()
+    await user.type(screen.getByLabelText(/^PR 번호/), '80')
+    await user.click(save)
 
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith(
         'v1_record_release_gate',
-        expect.objectContaining({ p_gate_type: 'pr', p_pr_number: 8, p_commit_sha: 'abc1234' }),
+        expect.objectContaining({ p_gate_type: 'pr', p_pr_number: 80, p_commit_sha: 'abc1234' }),
       ),
     )
   })
@@ -1087,9 +1119,9 @@ describe('A15 agent read-only screens', () => {
     expect(await screen.findByText('인계 업무')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /인계 업무/ }))
     const sheet = await screen.findByRole('dialog')
-    expect(within(sheet).queryByRole('button', { name: '검수 적용' })).toBeNull()
-    expect(within(sheet).queryByRole('button', { name: '취소' })).toBeNull()
-    expect(within(sheet).getByText(/읽기 전용으로 보고 있습니다/)).toBeInTheDocument()
+    // An administrator gets 업무 취소 for the same open task.
+    expect(within(sheet).queryByRole('button', { name: /완료|취소|다시 시키기|다시 열기/ })).toBeNull()
+    expect(within(sheet).getByText(/읽기 전용입니다/)).toBeInTheDocument()
   })
 
   it('lets an agent read /reports', async () => {
@@ -1233,7 +1265,7 @@ describe('A15 agent read-only screens', () => {
     setup({}, 'agent')
     renderPage(<ApprovalsPage />)
 
-    expect(await screen.findByText(/이 화면은 관리자\(owner\)만 조회합니다/)).toBeInTheDocument()
+    expect(await screen.findByText(/이 화면은 관리자만 볼 수 있습니다/)).toBeInTheDocument()
   })
 })
 
