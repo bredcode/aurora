@@ -2773,7 +2773,9 @@ describe('P4 independent verification', () => {
     const verifyTask = await query<{ status: string; claimed_by: string | null }>(
       `select status, claimed_by from app_private.tasks where id = '${verifyId}'`,
     )
-    expect(verifyTask[0].status).toBe('submitted')
+    // A45(D-106): a pass finishes the verify task together with its target. It used
+    // to stay `submitted`, so a SYNTHESIZE task that depends on it never opened.
+    expect(verifyTask[0].status).toBe('done')
 
     // The verdict is visible in the collaboration thread as well, so an agent
     // does not need the admin graph to see why a task moved.
