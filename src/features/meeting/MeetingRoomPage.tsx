@@ -5,17 +5,25 @@ import { AuroraMark } from '../../components/AuroraMark'
 import { Avatar, AdminGate, ApiFailure, Empty, Loading, PageHeader } from '../admin/ui'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { useMediaQuery } from '../../lib/useMediaQuery'
-import { readRoom, type Seat } from './room'
+import { readRoom, type Activity, type Seat } from './room'
+import { taskKindLabel } from '../admin/labels'
 import { appLabels } from './appIcons'
 import './meeting.css'
 
 const kst = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Seoul' })
 function timestamp(value?: number | string | null) {
   const date = typeof value === 'string' ? Date.parse(value) : value
-  return date != null && Number.isFinite(date) ? `${kst.format(date)} KST` : '미관측'
+  return date != null && Number.isFinite(date) ? kst.format(date) : '기록 없음'
 }
 
-const sourceLabels: Record<string, string> = { heartbeat: '하트비트', event: '감사 이벤트', login: '바인딩 관측' }
+/** The words used on every other screen; `room.ts` keeps its own codes. */
+const activityLabels: Record<Activity, string> = {
+  '선점 중': '진행 중',
+  '임대 만료': '시간 지남',
+  '임대 미확인': '확인 필요',
+  '배정 대기': '대기',
+}
+const sourceLabels: Record<string, string> = { heartbeat: '작업 중 신호', event: '활동 기록', login: '로그인' }
 
 function SeatAvatar({ seat, small = false }: { seat: Seat; small?: boolean }) {
   const app = seat.apps[0]
@@ -31,7 +39,7 @@ function SeatDetail({ seat, panelRef, returnToSeats }: {
 }) {
   const { agent, tasks } = seat
   return (
-    <section className="card room-detail" aria-label="선택한 에이전트" tabIndex={-1} ref={panelRef}>
+    <section className="card room-detail" aria-label="선택한 AI" tabIndex={-1} ref={panelRef}>
       <div className="room-person">
         <SeatAvatar seat={seat} />
         <div>
@@ -49,24 +57,24 @@ function SeatDetail({ seat, panelRef, returnToSeats }: {
         </dd>
       </dl>
       <h3 className="card-title">담당 업무 <span>{tasks.length}</span></h3>
-      {tasks.length === 0 ? <p className="card-text">조회한 선점·배정 업무가 없습니다.</p> : (
+      {tasks.length === 0 ? <p className="card-text">지금 맡은 업무가 없습니다.</p> : (
         <ul className="room-tasks">
           {tasks.map(({ task, activity }) => (
             <li key={task.id}>
-              <span className="room-tag" data-activity={activity}>{activity}</span>
-              <strong>{task.title}</strong>
+              <span className="room-tag" data-activity={activity}>{activityLabels[activity]}</span>
+              <strong><Link to={`/tasks?query=${task.id}&open=${task.id}`}>{task.title}</Link></strong>
               {task.objective && task.objective !== task.title && (
                 <details className="room-objective">
                   <summary>업무 목표</summary>
                   <p>{task.objective}</p>
                 </details>
               )}
-              <small>{task.kind}{task.status === 'claimed' ? ` · 임대 만료 시각 ${timestamp(task.lockedUntil)}` : ''}</small>
+              <small>{taskKindLabel(task.kind)}{task.status === 'claimed' ? ` · ${timestamp(task.lockedUntil)}까지 맡음` : ''}</small>
             </li>
           ))}
         </ul>
       )}
-      <Link to="/tasks" className="queue-link">업무 대기열 열기 ›</Link>
+      <Link to="/tasks" className="queue-link">업무 화면 열기 ›</Link>
     </section>
   )
 }
@@ -119,7 +127,7 @@ function RoomBoard({ client }: { client: SupabaseClient }) {
               onClick={() => selectSeat(agent.id)}
             >
               <span className="seat-person"><SeatAvatar seat={seat} small /><strong>{agent.name}</strong></span>
-              <span className="room-tag" data-activity={first?.activity}>{first?.activity ?? '조회 업무 없음'}</span>
+              <span className="room-tag" data-activity={first?.activity}>{first ? activityLabels[first.activity] : '업무 없음'}</span>
               {first && <span className="seat-task">{first.task.title}</span>}
             </button>
           )
@@ -131,7 +139,7 @@ function RoomBoard({ client }: { client: SupabaseClient }) {
   return (
     <>
       <div className="room-toolbar">
-        <span>{room.data && !room.error ? `조회 ${timestamp(room.data.readAt)}` : '등록 인력과 업무 현황'}</span>
+        <span>{room.data && !room.error ? `조회 ${timestamp(room.data.readAt)}` : '등록된 AI와 맡은 업무'}</span>
         <div className="btn-row">
           <label className="checkbox">
             <input type="checkbox" checked={automatic} onChange={(event) => setAutomatic(event.target.checked)} />
@@ -149,21 +157,21 @@ function RoomBoard({ client }: { client: SupabaseClient }) {
         <>
           {(room.data.partial || room.data.appsTruncated || seats.length === 100) && (
             <p className="notice notice--warn">
-              {room.data.partial && '조회 도중 대기열이 바뀌었습니다. 최신 목록을 다시 불러올 수 있습니다. '}
+              {room.data.partial && '불러오는 동안 업무가 바뀌었습니다. 새로고침하면 최신 상태가 보입니다. '}
               {room.data.appsTruncated && '앱 연결 목록을 끝까지 읽지 못해 일부 좌석의 아이콘이 빠질 수 있습니다. '}
-              {seats.length === 100 && '인력 목록은 최대 100명까지 표시합니다.'}
+              {seats.length === 100 && 'AI는 최대 100명까지 표시합니다.'}
             </p>
           )}
           <div className="room-layout">
             <section className="room-floor" aria-label="회의실 좌석" ref={floor}>
               <div className="room-floor-head">
-                <h2>좌석 배치</h2><span>등록 인력 {seats.length}명</span>
+                <h2>좌석 배치</h2><span>AI {seats.length}명</span>
               </div>
               {renderSeats(pageSeats.slice(0, upperSeats))}
               <div className="meeting-table">
                 <AuroraMark size={32} />
                 <span>회의 테이블</span>
-                <small>선점 중 {seats.filter((seat) => seat.tasks.some(({ activity }) => activity === '선점 중')).length}명</small>
+                <small>일하는 중 {seats.filter((seat) => seat.tasks.some(({ activity }) => activity === '선점 중')).length}명</small>
               </div>
               {renderSeats(pageSeats.slice(upperSeats))}
               {seats.length > capacity && (
@@ -180,7 +188,7 @@ function RoomBoard({ client }: { client: SupabaseClient }) {
             } : undefined} />
           </div>
         </>
-      ) : <Empty>회의실에 표시할 등록 에이전트가 없습니다.</Empty>)}
+      ) : <Empty>등록된 AI가 없습니다.</Empty>)}
     </>
   )
 }
@@ -190,7 +198,7 @@ export function MeetingRoomPage() {
   return (
     <>
       <PageHeader title="에이전트 회의실"
-        lead="좌석에서 선점한 업무와 다음 배정 업무를 확인하세요. 좌석을 누르면 업무 목표와 마지막 활동 기록이 열립니다. 선점 중은 조회 시각에 유효한 업무 임대가 있다는 뜻입니다." />
+        lead="AI마다 지금 맡은 일과 다음 일을 봅니다. 좌석을 누르면 업무 목표와 마지막 활동이 보입니다." />
       <AdminGate operator={operator}>
         {operator.client && <RoomBoard key={operator.session?.user.id} client={operator.client} />}
       </AdminGate>

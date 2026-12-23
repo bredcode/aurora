@@ -42,7 +42,8 @@ import {
   type FailureDraft,
 } from './failureDraft'
 import { formatTime } from './agentLabels'
-import { payloadReviewEntries } from './taskPayload'
+import { riskLabel, roleLabel, taskKindLabel, taskStatusBadge, taskStatusLabel, verificationLevelLabel } from '../admin/labels'
+import { FormDisclosure, TechnicalDetails } from '../admin/ui'
 
 export interface AgentPageProps {
   /**
@@ -92,9 +93,9 @@ type ReviewDecision = 'done' | 'rework' | 'blocked' | 'reopen'
 function messageForStatus(status: DraftLoadStatus): string {
   switch (status) {
     case 'loaded':
-      return '이 계정·업무 범위에 저장된 임시 결과를 불러왔습니다(서버 제출 아님).'
+      return '이 업무에 저장해 둔 초안을 불러왔습니다. 아직 제출한 것은 아닙니다.'
     case 'corrupted':
-      return '저장된 임시 결과가 손상되어 비웠습니다. 내용을 다시 입력해 주세요.'
+      return '저장된 초안이 손상되어 비웠습니다. 내용을 다시 입력해 주세요.'
     case 'unavailable':
       return '브라우저 저장소를 쓸 수 없습니다. 내용을 복사해 두세요.'
     default:
@@ -109,42 +110,6 @@ function formatRemaining(ms: number): string {
   if (totalMinutes < 60) return `${totalMinutes}분 남음`
   const hours = Math.floor(totalMinutes / 60)
   return `${hours}시간 ${totalMinutes % 60}분 남음`
-}
-
-function badgeClass(status: string): string {
-  switch (status) {
-    case 'open':
-      return 'badge--ok'
-    case 'claimed':
-      return 'badge--wait'
-    case 'submitted':
-    case 'done':
-      return 'badge--muted'
-    case 'blocked':
-    case 'cancelled':
-      return 'badge--warn'
-    default:
-      return 'badge--muted'
-  }
-}
-
-function statusLabel(status: string): string {
-  switch (status) {
-    case 'open':
-      return '대기 (open)'
-    case 'claimed':
-      return '가져감 (claimed)'
-    case 'submitted':
-      return '제출됨 (submitted)'
-    case 'done':
-      return '완료 (done)'
-    case 'blocked':
-      return '차단 (blocked)'
-    case 'cancelled':
-      return '취소 (cancelled)'
-    default:
-      return status
-  }
 }
 
 /**
@@ -471,7 +436,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
   function handleSaveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saveDraft(identity, draft) === 'saved') {
-      setDraftMessage('이 계정·업무 범위에 브라우저 임시 저장했습니다. 서버 제출은 아닙니다.')
+      setDraftMessage('이 브라우저에 임시 저장했습니다. 아직 제출한 것은 아닙니다.')
     } else {
       setDraftMessage('브라우저 저장소를 쓸 수 없습니다. 내용을 복사해 두세요.')
     }
@@ -482,7 +447,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     clearPlanDraft(identity)
     setDraft(EMPTY_RESULT_DRAFT)
     setSmokeTitle('')
-    setDraftMessage('이 계정·업무의 로컬 임시 결과를 지웠습니다(로컬). 서버 임대는 그대로 남아 있습니다.')
+    setDraftMessage('이 업무의 초안을 이 브라우저에서 지웠습니다. 서버에 있는 업무는 그대로입니다.')
   }
 
   async function claimTask(target: TaskSummary | null) {
@@ -578,8 +543,8 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       setDraftMessage('서버에 제출했습니다. 같은 업무는 다시 제출되지 않습니다.')
       setActionMessage(
         result.replayed
-          ? `이미 처리된 제출입니다. 같은 request_id로 다시 보내 보고서 ${result.data.reportId}를 그대로 받았습니다.`
-          : `결과를 제출했습니다. 보고서 ${result.data.reportId} · 업무 상태 ${result.data.taskStatus}.`,
+          ? `이미 제출된 결과입니다. 보고서는 하나만 남습니다(보고서 ${result.data.reportId}).`
+          : `결과를 제출했습니다. 업무 상태 ${taskStatusLabel(result.data.taskStatus)} · 보고서 ${result.data.reportId}`,
       )
       await refreshTasks()
       return
@@ -602,7 +567,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     if (result.ok && result.data?.task) {
       setSmokeTitle('')
       setSelectedId(result.data.task.id)
-      setActionMessage(`테스트 업무를 만들었습니다. ${result.data.task.title} (${result.data.task.id}).`)
+      setActionMessage(`테스트 업무를 만들었습니다. ${result.data.task.title}`)
       await refreshTasks()
       return
     }
@@ -694,7 +659,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       setHeldTask(null)
       setReviewNote('')
       setActionMessage(
-        `${result.message} ${result.data.fromStatus} → ${result.data.toStatus}.`,
+        `${result.message} ${taskStatusLabel(result.data.fromStatus)} → ${taskStatusLabel(result.data.toStatus)}`,
       )
       await refreshTasks()
       return
@@ -756,8 +721,8 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       clearRequest(key)
       setActionMessage(
         result.data.reclaimed === 0
-          ? '회수할 만료 임대가 없습니다.'
-          : `만료 임대 ${result.data.reclaimed}건을 open으로 회수했습니다.`,
+          ? '시간이 지난 업무가 없습니다.'
+          : `시간이 지난 업무 ${result.data.reclaimed}건을 다시 대기로 돌렸습니다.`,
       )
       await refreshTasks()
       return
@@ -827,8 +792,8 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       setFailure(EMPTY_FAILURE_DRAFT)
       setFailureMessage(
         result.replayed
-          ? `이미 보고된 실패입니다. 같은 request_id로 보고서 ${result.data.reportId}를 그대로 받았습니다.`
-          : `${result.message} ${result.data.fromStatus} → ${result.data.toStatus} · 보고서 ${result.data.reportId} · 시도 ${result.data.attemptCount}/${result.data.retryLimit + 1}.`,
+          ? `이미 보고된 실패입니다. 보고서는 하나만 남습니다(보고서 ${result.data.reportId}).`
+          : `${result.message} ${taskStatusLabel(result.data.fromStatus)} → ${taskStatusLabel(result.data.toStatus)} · 시도 ${result.data.attemptCount}/${result.data.retryLimit + 1} · 보고서 ${result.data.reportId}`,
       )
       await refreshTasks()
       await refreshBindings()
@@ -876,7 +841,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       return
     }
 
-    setActionMessage(`로그아웃했습니다. 이 계정의 브라우저 임시 결과 ${removed}건을 지웠습니다.`)
+    setActionMessage(`로그아웃했습니다. 이 브라우저의 초안 ${removed}건을 지웠습니다.`)
   }
 
   const role = entity?.role ?? null
@@ -913,15 +878,15 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
   let serverReason: string | null = null
   if (!env.configured) {
-    serverReason = `Supabase 공개 설정이 없어 서버 작업이 비활성입니다. ${envNote}`
+    serverReason = `서버 연결 설정이 없어 사용할 수 없습니다. ${envNote}`
   } else if (!session) {
-    serverReason = '로그인이 필요합니다. /login 에서 관리자·에이전트 계정으로 로그인하세요.'
+    serverReason = '로그인이 필요합니다.'
   } else if (identityNote) {
     serverReason = identityNote
   } else if (!entity) {
-    serverReason = '연결된 엔티티를 확인하는 중입니다.'
+    serverReason = '계정을 확인하는 중입니다.'
   } else if (!canWork) {
-    serverReason = `역할 ${role} 은(는) 업무를 가져오거나 제출할 수 없습니다.`
+    serverReason = `${roleLabel(role)} 계정은 업무를 가져오거나 제출할 수 없습니다.`
   }
 
   const failureReady = failureDraftReady(failure)
@@ -942,22 +907,22 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     (!selectedTask
       ? '실패를 보고할 업무를 목록에서 고르세요.'
       : selectedTask.status !== 'claimed'
-        ? '가져온(claimed) 상태의 업무만 실패를 보고할 수 있습니다.'
+        ? '진행 중인 업무만 실패를 보고할 수 있습니다.'
         : !(role === 'admin' || selectedTask.claimedBy === entity?.id)
           ? '본인이 가져간 업무만 실패를 보고할 수 있습니다.'
           : !failure.failureCode
             ? '실패 코드를 고르세요.'
             : failure.reason.trim() === ''
               ? '실패 사유를 적으세요.'
-              : '보고하면 서버가 코드에 따라 상태를 정하고 보고서 1건과 감사 event를 남깁니다.')
+              : '보고하면 실패 종류에 따라 다시 시도하거나 멈춤으로 바뀝니다.')
 
   const claimReason =
     serverReason ??
     (selectedTask
       ? selectedTask.status === 'open'
-        ? '선택한 업무를 원자적으로 가져옵니다(이미 가져간 업무면 거절됩니다).'
-        : 'open 상태의 업무만 가져올 수 있습니다. 아래에서 다른 업무를 고르세요.'
-      : '가져올 업무를 아래 목록에서 고르세요.')
+        ? '고른 업무를 맡습니다. 다른 AI가 먼저 가져갔으면 거절됩니다.'
+        : '대기 상태의 업무만 가져올 수 있습니다. 다른 업무를 고르세요.'
+      : '업무 목록에서 고르거나 ‘다음 업무’를 누르세요.')
 
   const submitReason =
     serverReason ??
@@ -966,10 +931,10 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       : selectedTask.status === 'claimed'
         ? role === 'admin' || selectedTask.claimedBy === entity?.id
           ? leaseExpired
-            ? '임대가 만료되었습니다. 관리자가 회수하거나 다시 가져온 뒤 제출하세요.'
-            : '제출하면 보고서 1건이 생성되고 업무는 submitted로 바뀝니다.'
+            ? '맡은 시간이 지났습니다. 업무를 다시 가져온 뒤 제출하세요.'
+            : '여러 번 눌러도 보고서는 하나만 남습니다.'
           : '본인이 가져간 업무만 제출할 수 있습니다.'
-        : 'claimed 상태의 업무만 제출할 수 있습니다.')
+        : '진행 중인 업무만 제출할 수 있습니다.')
 
   const canSubmit =
     !serverReason &&
@@ -994,54 +959,48 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
     (!selectedTask
       ? '검수할 업무를 목록에서 고르세요.'
       : selectedTask.status === 'submitted'
-        ? 'submitted 업무를 완료·재작업·차단 중 하나로 정합니다. 재작업으로 되돌리면 다음 실행자가 다시 가져갑니다.'
+        ? '도착한 결과를 완료·다시 하기·멈춤 중 하나로 정합니다.'
         : selectedTask.status === 'blocked'
-          ? '차단된 업무는 다시 열 수 있습니다.'
+          ? '멈춘 업무는 다시 열 수 있습니다.'
           : selectedTask.status === 'done' || selectedTask.status === 'cancelled'
             ? '끝난 업무는 상태를 바꿀 수 없습니다.'
-            : 'submitted 업무만 완료·재작업·차단할 수 있고, 끝나지 않은 업무는 취소할 수 있습니다.')
+            : '결과가 도착한 업무만 결정할 수 있고, 끝나지 않은 업무는 취소할 수 있습니다.')
 
   const leaseReason =
     serverReason ??
     (!selectedTask
       ? '먼저 업무를 가져오세요.'
       : selectedTask.status !== 'claimed'
-        ? 'claimed 상태의 업무만 임대를 연장할 수 있습니다.'
+        ? '진행 중인 업무만 시간을 연장할 수 있습니다.'
         : !(role === 'admin' || selectedTask.claimedBy === entity?.id)
-          ? '본인이 가져간 업무만 임대를 연장할 수 있습니다.'
+          ? '본인이 가져간 업무만 시간을 연장할 수 있습니다.'
           : leaseExpired
-            ? '임대가 만료되었습니다. 관리자 회수나 다시 가져오기 후 이어서 하세요.'
-            : '하트비트는 서버 시각으로 임대를 연장하고 진행 요약을 events에 남깁니다. 임대 최대 시간은 서버 정책을 따릅니다.')
+            ? '맡은 시간이 지났습니다. 업무를 다시 가져온 뒤 이어서 하세요.'
+            : '연장할 수 있는 최대 시간은 서버가 정합니다.')
+
+  // An AI needs these two while it holds a task; for the administrator they stay folded.
+  const workerOpen = role === 'agent' && !!selectedIsMineToSubmit
 
   const listBadge = tasksNote ? '목록 오류' : tasks.length > 0 ? `${tasks.length}건` : '없음'
 
   return (
     <>
       <section className="page-head" aria-labelledby="agent-title">
-        <p className="page-eyebrow">AI 워커 · /agent</p>
         <h1 id="agent-title" className="page-title">
           작업 가져오기와 결과 제출
         </h1>
         <p className="page-lead">
-          외부 AI 앱이 자체 예약으로 접속해 쓰는 최소 페이지입니다. 텍스트 입력과 버튼만으로 동작하며,
-          JSON을 다루지 못하는 앱도 같은 흐름을 쓸 수 있습니다. 화면의 모든 상태는 서버 RPC 응답을
-          그대로 옮긴 것입니다.
+          AI가 들어와서 일을 가져가고 결과를 내는 화면입니다. 업무를 고르고 ‘작업 가져오기’를 누른 뒤, 끝나면 ‘결과
+          제출’을 누르세요.
         </p>
 
         {!env.configured ? (
           <p className="notice notice--warn">{envNote}</p>
-        ) : session ? (
-          <p className={identityNote ? 'notice notice--warn' : 'notice notice--ok'}>
-            {identityNote
-              ? identityNote
-              : entity
-                ? `Supabase Auth 세션 확인 · 엔티티 ${entity.name} (${entity.role})`
-                : 'Supabase Auth 세션 확인 · 엔티티 조회 중'}
-          </p>
-        ) : (
+        ) : identityNote ? (
+          <p className="notice notice--warn">{identityNote}</p>
+        ) : session ? null : (
           <p className="notice notice--warn">
-            로그인 전입니다. <Link to="/login">/login</Link>에서 로그인하면 업무 목록·가져오기·결과
-            제출이 열립니다.
+            로그인하면 업무를 가져오고 결과를 낼 수 있습니다. <Link to="/login">로그인</Link>
           </p>
         )}
       </section>
@@ -1053,45 +1012,47 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
               내 상태
             </h2>
             <span className={`badge ${entity ? 'badge--ok' : 'badge--wait'}`}>
-              {entity ? `역할 ${entity.role}` : '세션 미연결'}
+              {entity ? roleLabel(entity.role) : '로그인 전'}
             </span>
           </div>
           <dl className="dl">
-            <dt>실행 신원</dt>
-            <dd>{entity ? `${entity.name} (${entity.role})` : '미확인'}</dd>
-            <dt>로그인 계정</dt>
-            <dd>{session?.user.email ?? session?.user.id ?? '미인증'}</dd>
-            <dt>현재 업무</dt>
-            <dd>{selectedTask ? `${selectedTask.title} · ${statusLabel(selectedTask.status)}` : '없음'}</dd>
-            <dt>업무 ID</dt>
-            <dd>
-              {selectedTask ? <span className="code-inline">{selectedTask.id}</span> : '없음'}
-            </dd>
-            <dt>임대 토큰</dt>
-            <dd>
-              {selectedTask
-                ? leaseToken
-                  ? '있음 (화면·복사문에 표시하지 않음)'
-                  : '없음 — 작업 가져오기로 발급받습니다'
-                : '없음'}
-            </dd>
+            <dt>이름</dt>
+            <dd>{entity?.name ?? '미확인'}</dd>
+            <dt>고른 업무</dt>
+            <dd>{selectedTask ? `${selectedTask.title} · ${taskStatusLabel(selectedTask.status)}` : '없음'}</dd>
             <dt>임대 만료</dt>
             <dd>
               {selectedTask?.lockedUntil
-                ? `${formatTime(selectedTask.lockedUntil)} (KST) · ${leaseRemaining ?? '—'}`
+                ? `${formatTime(selectedTask.lockedUntil)} · ${leaseRemaining ?? '—'}`
                 : '없음'}
             </dd>
-            <dt>하트비트</dt>
-            <dd>
-              {selectedTask?.lastHeartbeatAt
-                ? `${formatTime(selectedTask.lastHeartbeatAt)} (KST) · ${selectedTask.heartbeatCount ?? 0}회`
-                : '없음'}
-            </dd>
-            <dt>체크포인트</dt>
-            <dd>{selectedTask?.hasCheckpoint ? '저장됨 (이어서 작업 가능)' : '없음'}</dd>
-            <dt>다음 예약</dt>
-            <dd>미확인 — 외부 AI 앱의 자체 예약은 이 화면에서 알 수 없습니다</dd>
           </dl>
+          <TechnicalDetails>
+            <dl className="dl">
+              <dt>로그인 계정</dt>
+              <dd>{session?.user.email ?? session?.user.id ?? '로그인 전'}</dd>
+              <dt>업무 ID</dt>
+              <dd>
+                {selectedTask ? <span className="code-inline">{selectedTask.id}</span> : '없음'}
+              </dd>
+              <dt>임대 토큰</dt>
+              <dd>
+                {selectedTask
+                  ? leaseToken
+                    ? '있음 (화면·복사문에 표시하지 않음)'
+                    : '없음 — 작업 가져오기로 발급받습니다'
+                  : '없음'}
+              </dd>
+              <dt>하트비트</dt>
+              <dd>
+                {selectedTask?.lastHeartbeatAt
+                  ? `${formatTime(selectedTask.lastHeartbeatAt)} (KST) · ${selectedTask.heartbeatCount ?? 0}회`
+                  : '없음'}
+              </dd>
+              <dt>체크포인트</dt>
+              <dd>{selectedTask?.hasCheckpoint ? '저장됨 (이어서 작업 가능)' : '없음'}</dd>
+            </dl>
+          </TechnicalDetails>
           <div className="btn-row">
             <button
               type="button"
@@ -1133,7 +1094,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
 
           {!tasksNote && session && tasks.length === 0 ? (
             <p className="card-text">
-              지금 볼 수 있는 업무가 없습니다. 관리자가 테스트 업무를 만들면 여기에 나타납니다.
+              지금 볼 수 있는 업무가 없습니다.
             </p>
           ) : null}
 
@@ -1157,11 +1118,11 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                       onChange={() => setSelectedId(task.id)}
                     />
                     <span className="task-title">{task.title}</span>
-                    <span className={`badge ${badgeClass(task.status)}`}>{statusLabel(task.status)}</span>
+                    <span className={`badge ${taskStatusBadge(task.status)}`}>{taskStatusLabel(task.status)}</span>
                   </label>
                   <p className="task-meta">
-                    {task.kind} · 우선순위 {task.priority} · ID <span className="code-inline">{task.id}</span>
-                    {task.lockedUntil ? ` · 임대 ${formatTime(task.lockedUntil)}` : ''}
+                    {taskKindLabel(task.kind)} · 우선순위 {task.priority}
+                    {task.lockedUntil ? ` · ${formatTime(task.lockedUntil)}까지 맡음` : ''}
                   </p>
                 </li>
               ))}
@@ -1176,32 +1137,23 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                 <dd>{selectedTask.title}</dd>
                 <dt>종류·상태</dt>
                 <dd>
-                  {selectedTask.kind} · {statusLabel(selectedTask.status)}
+                  {taskKindLabel(selectedTask.kind)} · {taskStatusLabel(selectedTask.status)}
                 </dd>
                 <dt>목표</dt>
                 <dd>{taskFields.objective ?? '미확인 — 실행 전 목표를 확인하세요'}</dd>
                 <dt>필수 능력</dt>
                 <dd>{selectedTask.requiredCapabilities?.join(' · ') || '별도 요구 없음'}</dd>
                 <dt>위험도·검증 수준</dt>
-                <dd>{selectedTask.risk ?? '미확인'} · {selectedTask.verificationLevel ?? '미확인'}</dd>
+                <dd>
+                  {selectedTask.risk ? riskLabel(selectedTask.risk) : '미확인'} ·{' '}
+                  {verificationLevelLabel(selectedTask.verificationLevel)}
+                </dd>
                 <dt>제약</dt>
                 <dd>{taskFields.constraints.length > 0 ? taskFields.constraints.join(' · ') : '없음'}</dd>
                 <dt>제출 조건</dt>
                 <dd>{taskFields.acceptance.length > 0 ? taskFields.acceptance.join(' · ') : '없음'}</dd>
-                <dt>허용 행동 제안 (서버 승인 정책 우선)</dt>
+                <dt>해도 되는 일</dt>
                 <dd>{taskFields.allowedActions.join(' · ') || '없음'}</dd>
-                <dt>payload</dt>
-                <dd>
-                  {Object.keys(selectedTask.payload ?? {}).length === 0 ? (
-                    '{}'
-                  ) : (
-                    <span>
-                      키 {Object.keys(selectedTask.payload ?? {}).length}개 · 리뷰{' '}
-                      {payloadReviewEntries(selectedTask.payload).length}건 — 아래 ‘업무 payload 원본’에서 전문을
-                      확인·복사할 수 있습니다.
-                    </span>
-                  )}
-                </dd>
               </dl>
               <TaskPayloadCard payload={selectedTask.payload} />
               <div className="btn-row">
@@ -1210,16 +1162,11 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                   className="btn btn--ghost"
                   onClick={() => void handleCopy('task', buildTaskBriefMarkdown(selectedTask))}
                 >
-                  {copiedKey === 'task' ? '업무 Markdown 복사됨' : '업무 Markdown 복사'}
+                  {copiedKey === 'task' ? '업무 내용 복사됨' : '업무 내용 복사'}
                 </button>
               </div>
             </>
           ) : null}
-
-          <p className="help">
-            업무 패킷의 원본 필드는 MASTER_SPEC.md §6.2를 따릅니다. 임대 토큰은 화면·복사용 텍스트에
-            넣지 않습니다.
-          </p>
         </section>
       </div>
 
@@ -1243,30 +1190,227 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
         </p>
       ) : null}
 
-      <RepeatInstructionCard
-        onCopy={(key, text) => void handleCopy(key, text)}
-        copiedKey={copiedKey === 'instructions' || copiedKey === 'short' ? copiedKey : null}
-      />
-
-      <BindingStatusCard bindings={bindings} note={bindingsNote} />
-
-      <section className="card" aria-labelledby="lease-title">
+      {selectedTask?.kind === 'PLAN' ? (
+        <PlanSubmitCard key={identity.userId + ':' + identity.taskId} client={client} task={selectedTask} identity={identity}
+          enabled={!serverReason && !!selectedIsMineToSubmit && !leaseExpired && busy === null}
+          onSubmitted={async () => { setLease(null); await refreshTasks() }} />
+      ) : selectedTask?.kind === 'VERIFY' ? (
+        <section className="card"><h2 className="card-title">검증 업무</h2><p className="help">아래 ‘요청·검증’에서 검증 결과를 제출하세요.</p></section>
+      ) : (
+      <section className="card" aria-labelledby="result-title">
         <div className="card-head">
-          <h2 className="card-title" id="lease-title">
-            임대·체크포인트
+          <h2 className="card-title" id="result-title">
+            결과 제출
           </h2>
-          <span
-            className={`badge ${
-              leaseExpired ? 'badge--warn' : selectedIsMineToSubmit ? 'badge--ok' : 'badge--muted'
-            }`}
-          >
-            {leaseExpired ? '임대 만료' : selectedIsMineToSubmit ? '연장 가능' : '임대 없음'}
+          <span className={`badge ${selectedIsMineToSubmit ? 'badge--ok' : 'badge--muted'}`}>
+            {selectedIsMineToSubmit ? '제출 가능' : '초안'}
           </span>
         </div>
+
+        <div className="btn-row" role="group" aria-label="결과 입력 방식">
+          <button
+            type="button"
+            className={viewMode === 'fields' ? 'btn btn--primary' : 'btn'}
+            aria-pressed={viewMode === 'fields'}
+            onClick={() => setViewMode('fields')}
+          >
+            칸에 입력
+          </button>
+          <button
+            type="button"
+            className={viewMode === 'json' ? 'btn btn--primary' : 'btn'}
+            aria-pressed={viewMode === 'json'}
+            onClick={() => setViewMode('json')}
+          >
+            JSON 미리보기
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={() => void handleCopy('result', buildResultMarkdown(draft))}
+          >
+            {copiedKey === 'result' ? '결과 복사됨' : '결과 복사'}
+          </button>
+        </div>
+        {leaseExpired ? (
+          <p className="notice notice--warn" role="alert">
+            맡은 시간이 지나 제출할 수 없습니다. 업무를 다시 가져온 뒤 제출하세요. 적어 둔 내용은 그대로 있습니다.
+          </p>
+        ) : null}
+
+        <form className="form" onSubmit={handleSaveDraft} noValidate>
+          {viewMode === 'fields' ? (
+            <>
+              <div className="field">
+                <label className="label" htmlFor="result-title-input">
+                  결과 제목<span className="req" aria-hidden="true">*</span>
+                </label>
+                <input
+                  id="result-title-input"
+                  name="resultTitle"
+                  className="input"
+                  type="text"
+                  value={draft.title}
+                  onChange={(e) => update('title', e.target.value)}
+                  maxLength={200}
+                  required
+                  aria-describedby="result-title-help"
+                />
+                <p className="help" id="result-title-help">
+                  한 줄로 요약해 주세요. 출처가 없으면 “미확인”이라고 함께 적습니다.
+                </p>
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="result-body">
+                  결과 내용<span className="req" aria-hidden="true">*</span>
+                </label>
+                <textarea
+                  id="result-body"
+                  name="resultBody"
+                  className="textarea"
+                  value={draft.body}
+                  onChange={(e) => update('body', e.target.value)}
+                  required
+                  aria-describedby="result-body-help"
+                />
+                <p className="help" id="result-body-help">
+                  확인한 사실과 추론을 구분해 적습니다. 확실하지 않은 값은 지어내지 않습니다.
+                </p>
+              </div>
+
+              <div className="grid grid-2">
+                <div className="field">
+                  <label className="label" htmlFor="result-url">
+                    원문 URL
+                  </label>
+                  <input
+                    id="result-url"
+                    name="sourceUrl"
+                    className="input"
+                    type="url"
+                    inputMode="url"
+                    placeholder="https://"
+                    value={draft.sourceUrl}
+                    onChange={(e) => update('sourceUrl', e.target.value)}
+                    aria-describedby="result-url-help"
+                  />
+                  <p className="help" id="result-url-help">
+                    실제로 열어 본 주소를 적습니다.
+                  </p>
+                </div>
+
+                <div className="field">
+                  <label className="label" htmlFor="result-observed-at">
+                    확인 시각
+                  </label>
+                  <ObservedAtField
+                    id="result-observed-at"
+                    name="observedAt"
+                    value={draft.observedAt}
+                    onChange={(next) => update('observedAt', next)}
+                    describedBy="result-observed-at-help"
+                  />
+                  <p className="help" id="result-observed-at-help">
+                    원문을 확인한 때입니다. ‘지금’을 누르거나 YYYY-MM-DD HH:MM으로 적으세요.
+                  </p>
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="result-unknowns">
+                  미확인 항목
+                </label>
+                <textarea
+                  id="result-unknowns"
+                  name="unknowns"
+                  className="textarea"
+                  value={draft.unknowns}
+                  onChange={(e) => update('unknowns', e.target.value)}
+                  aria-describedby="result-unknowns-help"
+                />
+                <p className="help" id="result-unknowns-help">
+                  확인하지 못한 것은 비워 두지 말고 이곳에 남깁니다.
+                </p>
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="result-completion">
+                  완료 상태
+                </label>
+                <select
+                  id="result-completion"
+                  name="completion"
+                  className="select"
+                  value={draft.completion}
+                  onChange={(e) => update('completion', e.target.value as Completion)}
+                >
+                  {COMPLETION_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+            </>
+          ) : (
+            <div className="field">
+              <label className="label" htmlFor="result-json-preview">
+                결과 JSON/요약 (읽기 전용)
+              </label>
+              <pre className="pre-block" id="result-json-preview" aria-label="결과 JSON 미리보기">
+                {jsonPreview}
+              </pre>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => void handleCopy('json', jsonPreview)}
+                >
+                  {copiedKey === 'json' ? 'JSON 복사됨' : 'JSON 복사'}
+                </button>
+              </div>
+              <p className="help">
+                이 내용이 그대로 제출됩니다. 고치려면 ‘칸에 입력’으로 돌아가세요.
+              </p>
+            </div>
+          )}
+
+          <div className="btn-row">
+            <button type="submit" className="btn" disabled={draft.title.trim() === '' || draft.body.trim() === ''}>
+              브라우저에 임시 저장
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={handleSubmit}
+              disabled={!canSubmit}
+              aria-describedby="submit-reason"
+            >
+              {busy === 'submit' ? '제출 중…' : '결과 제출'}
+            </button>
+          </div>
+          <p className="help" id="submit-reason">
+            {submitReason}
+          </p>
+          {pendingSubmitId ? (
+            <p className="help">
+              답을 받지 못한 제출이 있습니다. 같은 내용으로 다시 제출해도 보고서는 하나만 남습니다.
+            </p>
+          ) : null}
+
+          <p className="help" role="status" aria-live="polite">
+            {draftMessage}
+          </p>
+        </form>
+      </section>
+      )}
+
+      <FormDisclosure title={leaseExpired ? '시간 연장·중간 저장 (맡은 시간 지남)' : '시간 연장·중간 저장'} open={workerOpen}>
         <p className="card-text">
-          긴 작업은 하트비트로 임대를 연장합니다. 체크포인트는 중간 결과와 다음 단계를 저장해, 임대가
-          회수되어도 다음 실행자가 이어서 할 수 있게 합니다. 임대 연장·회수 판정은 서버 시각과 서버
-          정책이 최종 결정합니다.
+          오래 걸리는 일은 맡은 시간(임대)을 연장하세요. 체크포인트는 중간 결과와 다음 할 일을 저장해, 다른 AI가 이어서
+          할 수 있게 합니다.
         </p>
         <dl className="dl">
           <dt>임대 만료</dt>
@@ -1306,8 +1450,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
             aria-describedby="progress-note-help"
           />
           <p className="help" id="progress-note-help">
-            실제로 확인한 것만 적습니다(예: “5건 중 2건 공식 사이트 확인”). 확인 없는 임의 진행률은 쓰지
-            않습니다.
+            실제로 확인한 것만 적습니다(예: “5건 중 2건 공식 사이트 확인”).
           </p>
         </div>
 
@@ -1351,244 +1494,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
         <p className="help" id="lease-reason">
           {leaseReason}
         </p>
-      </section>
-
-      {selectedTask?.kind === 'PLAN' ? (
-        <PlanSubmitCard key={identity.userId + ':' + identity.taskId} client={client} task={selectedTask} identity={identity}
-          enabled={!serverReason && !!selectedIsMineToSubmit && !leaseExpired && busy === null}
-          onSubmitted={async () => { setLease(null); await refreshTasks() }} />
-      ) : selectedTask?.kind === 'VERIFY' ? (
-        <section className="card"><h2 className="card-title">독립 검증 업무</h2><p className="help">아래 협업 카드의 검증 결과 제출을 사용하세요.</p></section>
-      ) : (
-      <section className="card" aria-labelledby="result-title">
-        <div className="card-head">
-          <h2 className="card-title" id="result-title">
-            결과 제출
-          </h2>
-          <span className={`badge ${selectedIsMineToSubmit ? 'badge--ok' : 'badge--muted'}`}>
-            {selectedIsMineToSubmit ? '서버 제출 가능' : '로컬 임시 저장'}
-          </span>
-        </div>
-        <p className="card-meta">
-          임시 저장 범위: 계정 <span className="code-inline">{identity.userId || ANONYMOUS_USER_ID}</span> · 업무{' '}
-          <span className="code-inline">{identity.taskId || UNASSIGNED_TASK_ID}</span> (키{' '}
-          <span className="code-inline">aurora:draft:*</span>). 다른 계정·업무의 임시 결과와 섞이지 않으며
-          로그아웃 시 지웁니다.
-        </p>
-
-        <div className="btn-row" role="group" aria-label="결과 입력 방식">
-          <button
-            type="button"
-            className={viewMode === 'fields' ? 'btn btn--primary' : 'btn'}
-            aria-pressed={viewMode === 'fields'}
-            onClick={() => setViewMode('fields')}
-          >
-            일반 필드 입력
-          </button>
-          <button
-            type="button"
-            className={viewMode === 'json' ? 'btn btn--primary' : 'btn'}
-            aria-pressed={viewMode === 'json'}
-            onClick={() => setViewMode('json')}
-          >
-            JSON/요약 미리보기
-          </button>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            onClick={() => void handleCopy('result', buildResultMarkdown(draft))}
-          >
-            {copiedKey === 'result' ? '결과 Markdown 복사됨' : '결과 Markdown 복사'}
-          </button>
-        </div>
-        <p className="help">
-          JSON을 다루지 못하는 외부 앱은 일반 필드 모드로 제출하면 됩니다. 두 모드는 같은 본문을 가리키며,
-          Markdown 사본에는 임대 토큰이 들어가지 않습니다.
-        </p>
-        {leaseExpired ? (
-          <p className="notice notice--warn" role="alert">
-            임대가 만료되었습니다(서버 판정이 최종). 제출 버튼이 잠겨 있습니다. 관리자가 만료 임대를
-            회수하거나, 다시 가져오기로 새 임대를 받은 뒤 제출하세요.
-          </p>
-        ) : null}
-
-        <form className="form" onSubmit={handleSaveDraft} noValidate>
-          {viewMode === 'fields' ? (
-            <>
-              <div className="field">
-                <label className="label" htmlFor="result-title-input">
-                  결과 제목<span className="req" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="result-title-input"
-                  name="resultTitle"
-                  className="input"
-                  type="text"
-                  value={draft.title}
-                  onChange={(e) => update('title', e.target.value)}
-                  maxLength={200}
-                  required
-                  aria-describedby="result-title-help"
-                />
-                <p className="help" id="result-title-help">
-                  한 줄 요약입니다. 이 값이 제출 요약(p_summary)이 됩니다. 출처가 없으면 “미확인”을 함께
-                  적습니다.
-                </p>
-              </div>
-
-              <div className="field">
-                <label className="label" htmlFor="result-body">
-                  결과 내용<span className="req" aria-hidden="true">*</span>
-                </label>
-                <textarea
-                  id="result-body"
-                  name="resultBody"
-                  className="textarea"
-                  value={draft.body}
-                  onChange={(e) => update('body', e.target.value)}
-                  required
-                  aria-describedby="result-body-help"
-                />
-                <p className="help" id="result-body-help">
-                  확인한 사실과 추론을 구분해 적습니다. 확실하지 않은 값은 지어내지 않습니다.
-                </p>
-              </div>
-
-              <div className="grid grid-2">
-                <div className="field">
-                  <label className="label" htmlFor="result-url">
-                    원문 URL
-                  </label>
-                  <input
-                    id="result-url"
-                    name="sourceUrl"
-                    className="input"
-                    type="url"
-                    inputMode="url"
-                    placeholder="https://"
-                    value={draft.sourceUrl}
-                    onChange={(e) => update('sourceUrl', e.target.value)}
-                    aria-describedby="result-url-help"
-                  />
-                  <p className="help" id="result-url-help">
-                    형식 확인과 실제 내용 확인은 다릅니다. 열람 성공 여부를 따로 적습니다.
-                  </p>
-                </div>
-
-                <div className="field">
-                  <label className="label" htmlFor="result-observed-at">
-                    확인 시각
-                  </label>
-                  <ObservedAtField
-                    id="result-observed-at"
-                    name="observedAt"
-                    value={draft.observedAt}
-                    onChange={(next) => update('observedAt', next)}
-                    describedBy="result-observed-at-help"
-                  />
-                  <p className="help" id="result-observed-at-help">
-                    실제로 확인한 시각입니다. 원문 게시일과 다를 수 있습니다. 24시간 형식(YYYY-MM-DD HH:MM)으로
-                    적거나 ‘지금’을 누르세요.
-                  </p>
-                </div>
-              </div>
-
-              <div className="field">
-                <label className="label" htmlFor="result-unknowns">
-                  미확인 항목
-                </label>
-                <textarea
-                  id="result-unknowns"
-                  name="unknowns"
-                  className="textarea"
-                  value={draft.unknowns}
-                  onChange={(e) => update('unknowns', e.target.value)}
-                  aria-describedby="result-unknowns-help"
-                />
-                <p className="help" id="result-unknowns-help">
-                  확인하지 못한 것은 비워 두지 말고 이곳에 남깁니다.
-                </p>
-              </div>
-
-              <div className="field">
-                <label className="label" htmlFor="result-completion">
-                  완료 상태
-                </label>
-                <select
-                  id="result-completion"
-                  name="completion"
-                  className="select"
-                  value={draft.completion}
-                  onChange={(e) => update('completion', e.target.value as Completion)}
-                >
-                  {COMPLETION_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <p className="help">
-                  최종 성공 여부는 제출값이 아니라 서버·검증 정책이 결정합니다.
-                </p>
-              </div>
-
-            </>
-          ) : (
-            <div className="field">
-              <label className="label" htmlFor="result-json-preview">
-                결과 JSON/요약 (읽기 전용)
-              </label>
-              <pre className="pre-block" id="result-json-preview" aria-label="결과 JSON 미리보기">
-                {jsonPreview}
-              </pre>
-              <div className="btn-row">
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  onClick={() => void handleCopy('json', jsonPreview)}
-                >
-                  {copiedKey === 'json' ? 'JSON 복사됨' : 'JSON 복사'}
-                </button>
-              </div>
-              <p className="help">
-                제출 버튼은 이 미리보기와 같은 본문을 서버로 보냅니다. 필드를 고치려면 ‘일반 필드 입력’으로
-                돌아가세요.
-              </p>
-            </div>
-          )}
-
-          <div className="btn-row">
-            <button type="submit" className="btn" disabled={draft.title.trim() === '' || draft.body.trim() === ''}>
-              브라우저에 임시 저장
-            </button>
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={handleSubmit}
-              disabled={!canSubmit}
-              aria-describedby="submit-reason"
-            >
-              {busy === 'submit' ? '제출 중…' : '결과 제출'}
-            </button>
-          </div>
-          <p className="help" id="submit-reason">
-            {submitReason} 제출 버튼을 여러 번 눌러도 결과는 1건이어야 하며, 그 보장은 서버 상태
-            전이(v1_submit_task_result)와 request_id 멱등이 담당합니다.
-          </p>
-          {pendingSubmitId ? (
-            <p className="help">
-              같은 내용으로 다시 제출하면 같은 request_id{' '}
-              <span className="code-inline">{pendingSubmitId}</span> 로 재전송되어 중복 보고서가 생기지
-              않습니다. 내용을 고치면 새 request_id가 발급됩니다.
-            </p>
-          ) : null}
-
-          <p className="help" role="status" aria-live="polite">
-            {draftMessage}
-          </p>
-        </form>
-      </section>
-      )}
+      </FormDisclosure>
 
       <FailureReportCard
         task={selectedTask}
@@ -1598,6 +1504,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
         canSubmit={canReportFailure}
         disabledReason={failureReasonText}
         busy={busy === 'failure'}
+        open={workerOpen}
         bindings={bindings}
         needsToken={role !== 'admin'}
         hasToken={!!leaseToken}
@@ -1606,21 +1513,14 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
       />
 
       {role === 'admin' ? (
-        <section className="card" aria-labelledby="review-title">
-          <div className="card-head">
-            <h2 className="card-title" id="review-title">
-              검수·종료
-            </h2>
-            <span className="badge badge--ok">admin 전용</span>
-          </div>
+        <FormDisclosure title="관리자: 고른 업무 결정">
           <p className="card-text">
-            제출된 업무를 완료로 닫거나, 근거가 부족하면 재작업·차단으로 남깁니다. 만료 임대 회수는
-            관리자 호출이며, 실제 회수는 서버 시각 기준 <span className="code-inline">locked_until</span>이
-            지난 업무만 대상입니다. 모든 결정은 감사 events에 남습니다.
+            도착한 결과를 완료로 닫거나, 부족하면 다시 하게 합니다. 평소에는 <Link to="/tasks">업무</Link> 화면이 더
+            편합니다.
           </p>
           <div className="field">
             <label className="label" htmlFor="review-note">
-              검수 메모·사유
+              메모·사유
             </label>
             <textarea
               id="review-note"
@@ -1649,7 +1549,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
               disabled={!canReview || busy !== null}
               aria-describedby="review-reason"
             >
-              재작업으로 되돌리기
+              다시 하기
             </button>
             <button
               type="button"
@@ -1658,7 +1558,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
               disabled={!canReview || busy !== null}
               aria-describedby="review-reason"
             >
-              차단으로 남기기
+              멈춤으로 두기
             </button>
             <button
               type="button"
@@ -1667,7 +1567,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
               disabled={!canReopen || busy !== null}
               aria-describedby="review-reason"
             >
-              차단 해제
+              멈춘 업무 다시 열기
             </button>
             <button
               type="button"
@@ -1685,26 +1585,19 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
               disabled={!canReclaim || busy !== null}
               aria-describedby="review-reason"
             >
-              {busy === 'reclaim' ? '회수 중…' : '만료 임대 회수'}
+              {busy === 'reclaim' ? '돌리는 중…' : '시간 지난 업무 되돌리기'}
             </button>
           </div>
           <p className="help" id="review-reason">
             {reviewReason}
           </p>
-        </section>
+        </FormDisclosure>
       ) : null}
 
       {role === 'admin' ? (
-        <section className="card" aria-labelledby="smoke-title">
-          <div className="card-head">
-            <h2 className="card-title" id="smoke-title">
-              P0 smoke 테스트 업무
-            </h2>
-            <span className="badge badge--ok">admin 전용</span>
-          </div>
+        <FormDisclosure title="관리자: 테스트 업무 만들기">
           <p className="card-text">
-            v1_create_smoke_task로 open 업무를 만들고, 위에서 가져오기·제출까지 한 화면에서 확인합니다.
-            열려 있는 테스트 업무가 50건을 넘으면 서버가 거절합니다.
+            가져오기부터 제출까지 잘 되는지 확인할 때 씁니다. 열린 테스트 업무는 50건까지 만들 수 있습니다.
           </p>
           <form className="form" onSubmit={handleCreateSmoke} noValidate>
             <div className="field">
@@ -1722,7 +1615,7 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
                 aria-describedby="smoke-task-help"
               />
               <p className="help" id="smoke-task-help">
-                예: “P0 smoke 2026-12-11”. kind는 SMOKE로 저장됩니다.
+                예: “연결 확인 12월 23일”
               </p>
             </div>
             <div className="btn-row">
@@ -1735,35 +1628,34 @@ export function AgentPage({ userId, taskId }: AgentPageProps = {}) {
               </button>
             </div>
           </form>
-        </section>
+        </FormDisclosure>
       ) : null}
 
-      <div className="grid grid-2">
-        <CollaborationCard client={client} session={session} task={selectedTask} />
+      <CollaborationCard client={client} session={session} task={selectedTask} />
 
-        <section className="card" aria-labelledby="end-title">
-          <h2 className="card-title" id="end-title">
-            로컬 정리
-          </h2>
-          <p className="card-text">
-            이 계정·업무의 브라우저 임시 결과만 지웁니다. 서버에 남은 임대·보고서는 그대로이며, 임대
-            해제·종료 event는 이후 단계에서 추가됩니다.
-          </p>
-          <div className="btn-row">
-            <button type="button" className="btn" onClick={handleEndSession}>
-              로컬 임시 결과 삭제
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void handleSignOut()}
-              disabled={!client || !session || busy !== null}
-            >
-              {busy === 'logout' ? '로그아웃 중…' : '세션 종료 (로그아웃)'}
-            </button>
-          </div>
-        </section>
-      </div>
+      <RepeatInstructionCard
+        onCopy={(key, text) => void handleCopy(key, text)}
+        copiedKey={copiedKey === 'instructions' || copiedKey === 'short' ? copiedKey : null}
+      />
+
+      <BindingStatusCard bindings={bindings} note={bindingsNote} />
+
+      <FormDisclosure title="초안 지우기·로그아웃">
+        <p className="card-text">이 브라우저에 저장한 초안만 지웁니다. 서버에 있는 업무와 보고서는 그대로입니다.</p>
+        <div className="btn-row">
+          <button type="button" className="btn" onClick={handleEndSession}>
+            이 업무 초안 지우기
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void handleSignOut()}
+            disabled={!client || !session || busy !== null}
+          >
+            {busy === 'logout' ? '로그아웃 중…' : '로그아웃'}
+          </button>
+        </div>
+      </FormDisclosure>
     </>
   )
 }

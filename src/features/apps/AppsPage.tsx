@@ -18,9 +18,20 @@ import {
   formatTime,
   lifecycleBadge,
   lifecycleLabel,
+  modeLabel,
 } from '../agent/agentLabels'
-import { CAPABILITY_CHECKS, BINDING_REGISTRATION_NOTE } from './capabilityMatrix'
-import { CompactList, CompactRow, DetailList, DetailSheet } from '../admin/ui'
+import { CAPABILITY_CHECKS } from './capabilityMatrix'
+import { formatAgo } from '../admin/labels'
+import {
+  CompactList,
+  CompactRow,
+  DetailList,
+  DetailSheet,
+  FoldCard,
+  FormDisclosure,
+  PageHeader,
+  TechnicalDetails,
+} from '../admin/ui'
 import { useDetailSelection } from '../admin/useDetailSelection'
 
 const FALLBACK_VOCABULARY: BindingVocabulary = {
@@ -41,7 +52,6 @@ const FALLBACK_VOCABULARY: BindingVocabulary = {
 type Busy = null | 'load' | 'update' | 'register'
 
 interface UpdateForm {
-  bindingId: string
   lifecycle: string
   availability: string
   reason: string
@@ -49,7 +59,6 @@ interface UpdateForm {
 }
 
 const EMPTY_FORM: UpdateForm = {
-  bindingId: '',
   lifecycle: '',
   availability: '',
   reason: '',
@@ -95,10 +104,10 @@ const EMPTY_REGISTER: RegisterForm = {
 /**
  * `/apps` — registered apps, accounts and binding state (§9.2, §9.3, §12.1).
  *
- * The page reads and updates state through the RPCs only: registration is a SQL
- * seed, not a UI insert. Availability is displayed as the last observation, and
- * the capability matrix is shown as what still has to be measured — never as a
- * claim that an app is connected.
+ * The page reads, registers and updates through the RPCs only. The state of one
+ * connection is changed inside its own sheet, so the change cannot land on another
+ * one picked from a list (A45). Availability is the last observation, and the
+ * checklist is what still has to be measured — never a claim that an app is connected.
  */
 export function AppsPage() {
   const [env] = useState(() => resolvePublicEnv())
@@ -233,15 +242,11 @@ export function AppsPage() {
     }
   }, [client, session])
 
-  // Preselect the first binding so the admin form is usable without a click.
-  useEffect(() => {
-    if (allBindings.length === 0) return
-    setForm((prev) =>
-      prev.bindingId && allBindings.some((binding) => binding.id === prev.bindingId)
-        ? prev
-        : { ...prev, bindingId: allBindings[0].id },
-    )
-  }, [allBindings])
+  const detail = useDetailSelection()
+  const selected = allBindings.find((binding) => binding.id === detail.selectedId) ?? null
+
+  // A half-filled change belongs to the connection it was typed for.
+  useEffect(() => setForm(EMPTY_FORM), [detail.selectedId])
 
   function update<K extends keyof UpdateForm>(key: K, value: UpdateForm[K]) {
     setForm((prev) => ({ ...prev, [key]: value }))
@@ -290,8 +295,7 @@ export function AppsPage() {
 
     if (result.ok && result.data) {
       setMessage(
-        `${result.message} ${result.data.app.name} / ${result.data.account.name} → ${result.data.binding.name} ` +
-          `(${result.data.lifecycle})`,
+        `${result.message} ${result.data.app.name} / ${result.data.account.name} (${lifecycleLabel(result.data.lifecycle)})`,
       )
       setRegisterForm((prev) => ({
         ...prev,
@@ -331,19 +335,18 @@ export function AppsPage() {
   }
 
   async function handleUpdate() {
-    if (!client || !form.bindingId) return
+    if (!client || !selected) return
 
-    const selected = allBindings.find((binding) => binding.id === form.bindingId)
     setBusy('update')
     setMessage(null)
     setError(null)
 
     const result = await auroraApi.updateBindingState(client, {
-      bindingId: form.bindingId,
+      bindingId: selected.id,
       lifecycle: form.lifecycle || null,
       availability: form.availability || null,
       reason: form.reason.trim() || null,
-      expectedVersion: selected?.version ?? null,
+      expectedVersion: selected.version,
       confirmUserReenable: form.confirmUserReenable,
       requestId: newRequestId(),
     })
@@ -352,10 +355,10 @@ export function AppsPage() {
 
     if (result.ok && result.data) {
       setMessage(
-        `${result.message} ${result.data.fromLifecycle ?? '—'} → ${result.data.toLifecycle ?? '—'} · ` +
-          `${result.data.fromAvailability} → ${result.data.toAvailability} (version ${result.data.binding.version}).`,
+        `${result.message} 단계 ${lifecycleLabel(result.data.fromLifecycle)} → ${lifecycleLabel(result.data.toLifecycle)} · ` +
+          `상태 ${availabilityLabel(result.data.fromAvailability)} → ${availabilityLabel(result.data.toAvailability)}`,
       )
-      setForm((prev) => ({ ...prev, lifecycle: '', availability: '', reason: '', confirmUserReenable: false }))
+      detail.close()
       await reload()
       return
     }
@@ -365,39 +368,23 @@ export function AppsPage() {
   }
 
   const envNote = env.issue ? ENV_ISSUE_MESSAGE[env.issue] : ENV_ISSUE_MESSAGE.missing
-  const detail = useDetailSelection()
-  const selectedAllBinding = allBindings.find((binding) => binding.id === detail.selectedId) ?? null
-  const selectedBinding = allBindings.find((binding) => binding.id === form.bindingId) ?? null
-  const needsConfirm = selectedBinding?.userDisabled === true && selectedBinding.lifecycle === 'disabled'
+  const needsConfirm = selected?.userDisabled === true && selected.lifecycle === 'disabled'
 
   return (
     <>
-      <section className="page-head" aria-labelledby="apps-title">
-        <p className="page-eyebrow">연결 · 앱·바인딩</p>
-        <h1 id="apps-title" className="page-title">
-          어떤 앱이 어떤 계정으로 연결되어 있나
-        </h1>
-        <p className="page-lead">
-          앱·계정·바인딩과 가용 상태를 조회합니다. lifecycle은 연결 허용 여부, availability는 최근 관측값이며
-          둘은 별개로 저장됩니다. 이 화면은 표를 직접 쓰지 않고 v1 RPC만 호출합니다.
+      <PageHeader
+        title="앱 연결"
+        lead="어떤 AI 앱이 어떤 계정으로 연결되어 있는지 보고, 새로 등록하거나 끕니다. ‘단계’는 일을 맡겨도 되는지, ‘상태’는 마지막으로 확인한 모습입니다."
+      />
+      {!env.configured ? (
+        <p className="notice notice--warn">{envNote}</p>
+      ) : identityNote ? (
+        <p className="notice notice--warn">{identityNote}</p>
+      ) : session ? null : (
+        <p className="notice notice--warn">
+          로그인이 필요합니다. <Link to="/login">로그인</Link>
         </p>
-
-        {!env.configured ? (
-          <p className="notice notice--warn">{envNote}</p>
-        ) : session ? (
-          <p className={identityNote ? 'notice notice--warn' : 'notice notice--ok'}>
-            {identityNote
-              ? identityNote
-              : entity
-                ? `Supabase Auth 세션 확인 · 엔티티 ${entity.name} (${entity.role})`
-                : 'Supabase Auth 세션 확인 · 엔티티 조회 중'}
-          </p>
-        ) : (
-          <p className="notice notice--warn">
-            로그인 전입니다. <Link to="/login">/login</Link>에서 로그인하면 연결 상태를 볼 수 있습니다.
-          </p>
-        )}
-      </section>
+      )}
 
       {error ? (
         <p className="notice notice--warn" role="alert">
@@ -410,18 +397,17 @@ export function AppsPage() {
         </p>
       ) : null}
 
-      <BindingStatusCard
-        bindings={myBindings}
-        note={myNote}
-        emptyText="이 계정에 연결된 바인딩이 없습니다. 관리자 SQL 시드로 앱·계정·바인딩을 등록하면 여기에 나타납니다."
-      />
+      {/* An administrator does not run tasks: the card is for the AI's own account. */}
+      {entity?.role === 'admin' && myBindings.length === 0 && !myNote ? null : (
+        <BindingStatusCard bindings={myBindings} note={myNote} />
+      )}
 
       {entity?.role === 'admin' ? (
         <>
           <section className="card" aria-labelledby="all-bindings-title">
             <div className="card-head">
               <h2 className="card-title" id="all-bindings-title">
-                전체 바인딩 관제
+                연결된 AI 앱
               </h2>
               <span className={`badge ${allNote ? 'badge--warn' : 'badge--ok'}`}>
                 {allNote ? '조회 오류' : `${allBindings.length}건`}
@@ -430,26 +416,28 @@ export function AppsPage() {
 
             {allNote ? (
               <p className="error-text" role="alert">
-                전체 바인딩을 읽지 못했습니다. {allNote}
+                연결 목록을 읽지 못했습니다. {allNote}
               </p>
             ) : null}
 
             {!allNote && allBindings.length === 0 ? (
-              <p className="card-text">
-                등록된 바인딩이 없습니다. {BINDING_REGISTRATION_NOTE}
-              </p>
+              <p className="card-text">아직 연결된 앱이 없습니다. 아래 ‘새 앱 연결 등록’에서 추가하세요.</p>
             ) : null}
 
             {allBindings.length > 0 ? (
-              <CompactList label="전체 바인딩 목록">
+              <CompactList label="연결된 AI 앱 목록">
                 {allBindings.map((binding) => (
                   <CompactRow
                     key={binding.id}
-                    title={binding.name}
-                    status={{ label: lifecycleLabel(binding.lifecycle), tone: lifecycleBadge(binding.lifecycle) }}
+                    title={binding.agentName ?? binding.name}
+                    status={{
+                      label: lifecycleLabel(binding.lifecycle),
+                      tone: lifecycleBadge(binding.lifecycle),
+                    }}
                     meta={[
-                      `${binding.agentName ?? '에이전트 미지정'} → ${binding.appName ?? '앱 미지정'} / ${binding.accountLabel ?? '계정 미지정'}`,
-                      `가용성 ${availabilityLabel(binding.availability)} · 접속 ${formatTime(binding.lastContactAt)}`,
+                      [binding.appName ?? '앱 미지정', binding.accountLabel].filter(Boolean).join(' · '),
+                      availabilityLabel(binding.availability),
+                      `접속 ${formatAgo(binding.lastContactAt)}`,
                     ]}
                     open={detail.selectedId === binding.id}
                     onOpen={detail.openFrom(binding.id)}
@@ -457,62 +445,137 @@ export function AppsPage() {
                 ))}
               </CompactList>
             ) : null}
-
-            {selectedAllBinding ? (
-              <DetailSheet
-                eyebrow="앱 바인딩"
-                title={selectedAllBinding.name}
-                meta={`${selectedAllBinding.agentName ?? '에이전트 미지정'} → ${selectedAllBinding.appName ?? '앱 미지정'} / ${selectedAllBinding.accountLabel ?? '계정 미지정'}`}
-                badge={
-                  <span className={`badge ${availabilityBadge(selectedAllBinding.availability)}`}>
-                    {availabilityLabel(selectedAllBinding.availability)}
-                  </span>
-                }
-                onClose={detail.close}
-                returnFocusRef={detail.triggerRef}
-              >
-                <DetailList
-                  items={[
-                    { label: '생애주기', value: lifecycleLabel(selectedAllBinding.lifecycle) },
-                    { label: '가용성', value: availabilityLabel(selectedAllBinding.availability) },
-                    { label: '실행 방식', value: selectedAllBinding.mode ?? '미확인' },
-                    { label: '바인딩 ID', value: <span className="code-inline">{selectedAllBinding.id}</span> },
-                    { label: '버전', value: `v${selectedAllBinding.version}` },
-                    { label: '마지막 관측', value: formatTime(selectedAllBinding.availabilityObservedAt) },
-                    { label: '마지막 접속', value: formatTime(selectedAllBinding.lastContactAt) },
-                    {
-                      label: '예약 증거',
-                      value: selectedAllBinding.scheduleEvidence ?? '기록 없음 — 앱 자체 예약은 이 화면이 알 수 없습니다',
-                    },
-                    { label: '사용자 상태', value: selectedAllBinding.userDisabled ? '사용자가 끈 상태' : '사용자가 끄지 않음' },
-                  ]}
-                />
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      setForm((prev) => ({ ...prev, bindingId: selectedAllBinding.id }))
-                      detail.close()
-                    }}
-                  >
-                    상태 변경에 선택
-                  </button>
-                </div>
-              </DetailSheet>
-            ) : null}
           </section>
 
-          <section className="card" aria-labelledby="register-binding-title">
-            <div className="card-head">
-              <h2 className="card-title" id="register-binding-title">
-                새 앱·계정·바인딩 등록
-              </h2>
-              <span className="badge badge--ok">admin 전용</span>
-            </div>
+          {selected ? (
+            <DetailSheet
+              eyebrow="앱 연결"
+              title={selected.agentName ?? selected.name}
+              meta={[selected.appName ?? '앱 미지정', selected.accountLabel].filter(Boolean).join(' · ')}
+              badge={
+                <span className={`badge ${availabilityBadge(selected.availability)}`}>
+                  {availabilityLabel(selected.availability)}
+                </span>
+              }
+              onClose={detail.close}
+              returnFocusRef={detail.triggerRef}
+            >
+              {error ? (
+                <p className="notice notice--warn" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              <DetailList
+                items={[
+                  { label: '단계', value: lifecycleLabel(selected.lifecycle) },
+                  { label: '상태', value: availabilityLabel(selected.availability) },
+                  { label: '마지막 접속', value: formatTime(selected.lastContactAt) },
+                  { label: '상태 확인', value: formatTime(selected.availabilityObservedAt) },
+                  { label: '일하는 방식', value: modeLabel(selected.mode) },
+                  ...(selected.userDisabled ? [{ label: '참고', value: '관리자가 직접 끈 연결입니다' }] : []),
+                ]}
+              />
+
+              <FormDisclosure title="단계·상태 바꾸기">
+                <div className="field">
+                  <label className="label" htmlFor="binding-lifecycle">
+                    단계
+                  </label>
+                  <select
+                    id="binding-lifecycle"
+                    className="select"
+                    value={form.lifecycle}
+                    onChange={(event) => update('lifecycle', event.target.value)}
+                  >
+                    <option value="">그대로 두기</option>
+                    {vocabulary.lifecycle.map((value) => (
+                      <option key={value} value={value}>
+                        {lifecycleLabel(value)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label" htmlFor="binding-availability">
+                    확인한 상태
+                  </label>
+                  <select
+                    id="binding-availability"
+                    className="select"
+                    value={form.availability}
+                    onChange={(event) => update('availability', event.target.value)}
+                  >
+                    <option value="">그대로 두기</option>
+                    {vocabulary.availability.map((value) => (
+                      <option key={value} value={value}>
+                        {availabilityLabel(value)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label" htmlFor="binding-reason">
+                    사유
+                  </label>
+                  <textarea
+                    id="binding-reason"
+                    className="textarea"
+                    rows={2}
+                    maxLength={1000}
+                    value={form.reason}
+                    onChange={(event) => update('reason', event.target.value)}
+                    aria-describedby="binding-reason-help"
+                  />
+                  <p className="help" id="binding-reason-help">
+                    확인한 근거를 적어 주세요. 바꾼 기록은 모두 남습니다. ‘종료’한 연결은 다시 살릴 수
+                    없습니다.
+                  </p>
+                </div>
+                {needsConfirm ? (
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={form.confirmUserReenable}
+                      onChange={(event) => update('confirmUserReenable', event.target.checked)}
+                    />
+                    직접 껐던 연결을 다시 켜는 것이 맞습니다
+                  </label>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => void handleUpdate()}
+                  disabled={
+                    busy !== null ||
+                    (!form.lifecycle && !form.availability) ||
+                    (needsConfirm &&
+                      form.lifecycle !== '' &&
+                      form.lifecycle !== 'disabled' &&
+                      !form.confirmUserReenable)
+                  }
+                >
+                  {busy === 'update' ? '적용하는 중…' : '적용'}
+                </button>
+              </FormDisclosure>
+
+              <TechnicalDetails>
+                <DetailList
+                  items={[
+                    { label: '연결 이름', value: selected.name },
+                    { label: '연결 ID', value: <span className="code-inline">{selected.id}</span> },
+                    { label: '버전', value: selected.version },
+                    { label: '예약 증거', value: selected.scheduleEvidence ?? '기록 없음' },
+                    { label: '한도 묶음', value: selected.quotaGroup ?? '없음' },
+                  ]}
+                />
+              </TechnicalDetails>
+            </DetailSheet>
+          ) : null}
+
+          <FormDisclosure title="새 앱 연결 등록">
             <p className="card-text">
-              새 앱은 후보(candidate)나 수습(probation)으로만 등록합니다. 무료 정책 확인일과 예약 증거를
-              함께 남기고, 저위험 업무로 검증한 뒤 active로 올립니다. 인증 정보 본문은 저장하지 않습니다.
+              새 앱은 ‘후보’나 ‘수습’으로 시작합니다. 위험이 낮은 업무로 확인한 뒤 ‘활성’으로 올리세요.
+              비밀번호나 키는 적지 마세요.
             </p>
 
             <div className="grid grid-2">
@@ -530,7 +593,7 @@ export function AppsPage() {
               </div>
               <div className="field">
                 <label className="label" htmlFor="register-app-handle">
-                  안정 식별자(handle)
+                  앱 ID (영문)
                 </label>
                 <input
                   id="register-app-handle"
@@ -557,7 +620,7 @@ export function AppsPage() {
               </div>
               <div className="field">
                 <label className="label" htmlFor="register-url">
-                  공식 URL
+                  앱 주소
                 </label>
                 <input
                   id="register-url"
@@ -571,7 +634,7 @@ export function AppsPage() {
             <div className="grid grid-2">
               <div className="field">
                 <label className="label" htmlFor="register-free-policy">
-                  무료 정책 출처
+                  무료 정책을 확인한 주소
                 </label>
                 <input
                   id="register-free-policy"
@@ -597,7 +660,7 @@ export function AppsPage() {
             <div className="grid grid-2">
               <div className="field">
                 <label className="label" htmlFor="register-account">
-                  계정 label
+                  계정 별명
                 </label>
                 <input
                   id="register-account"
@@ -609,7 +672,7 @@ export function AppsPage() {
               </div>
               <div className="field">
                 <label className="label" htmlFor="register-quota">
-                  quota group
+                  한도 묶음 (선택)
                 </label>
                 <input
                   id="register-quota"
@@ -635,7 +698,7 @@ export function AppsPage() {
             <div className="grid grid-2">
               <div className="field">
                 <label className="label" htmlFor="register-agent">
-                  에이전트
+                  일할 AI
                 </label>
                 <select
                   id="register-agent"
@@ -644,17 +707,17 @@ export function AppsPage() {
                   onChange={(event) => updateRegister('agentId', event.target.value)}
                   disabled={agents.length === 0}
                 >
-                  {agents.length === 0 ? <option value="">등록된 에이전트 없음</option> : null}
+                  {agents.length === 0 ? <option value="">등록된 AI 없음</option> : null}
                   {agents.map((agent) => (
                     <option key={agent.id} value={agent.id}>
-                      {agent.name} ({agent.status})
+                      {agent.name}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="field">
                 <label className="label" htmlFor="register-lifecycle">
-                  초기 lifecycle
+                  시작 단계
                 </label>
                 <select
                   id="register-lifecycle"
@@ -664,8 +727,8 @@ export function AppsPage() {
                     updateRegister('lifecycle', event.target.value as RegisterForm['lifecycle'])
                   }
                 >
-                  <option value="candidate">후보 (candidate)</option>
-                  <option value="probation">수습 (probation)</option>
+                  <option value="candidate">후보</option>
+                  <option value="probation">수습</option>
                 </select>
               </div>
             </div>
@@ -673,7 +736,7 @@ export function AppsPage() {
             <div className="grid grid-2">
               <div className="field">
                 <label className="label" htmlFor="register-mode">
-                  연결 방식
+                  일하는 방식
                 </label>
                 <select
                   id="register-mode"
@@ -681,15 +744,15 @@ export function AppsPage() {
                   value={registerForm.mode}
                   onChange={(event) => updateRegister('mode', event.target.value as RegisterForm['mode'])}
                 >
-                  <option value="web_pull">웹 가져오기 (web_pull)</option>
-                  <option value="scheduled">예약 (scheduled)</option>
-                  <option value="manual">수동 (manual)</option>
-                  <option value="api">API</option>
+                  <option value="web_pull">{modeLabel('web_pull')}</option>
+                  <option value="scheduled">{modeLabel('scheduled')}</option>
+                  <option value="manual">{modeLabel('manual')}</option>
+                  <option value="api">{modeLabel('api')}</option>
                 </select>
               </div>
               <div className="field">
                 <label className="label" htmlFor="register-priority">
-                  우선순위
+                  우선순위 (0~100)
                 </label>
                 <input
                   id="register-priority"
@@ -705,7 +768,7 @@ export function AppsPage() {
 
             <div className="field">
               <label className="label" htmlFor="register-capabilities">
-                능력 (쉼표 구분)
+                할 수 있는 일 (쉼표로 구분)
               </label>
               <input
                 id="register-capabilities"
@@ -718,7 +781,7 @@ export function AppsPage() {
 
             <div className="field">
               <label className="label" htmlFor="register-schedule">
-                예약 증거
+                예약 실행을 확인한 기록 (선택)
               </label>
               <input
                 id="register-schedule"
@@ -746,166 +809,25 @@ export function AppsPage() {
                 {busy === 'register' ? '등록 중…' : '등록'}
               </button>
             </div>
-          </section>
-
-          <section className="card" aria-labelledby="update-binding-title">
-            <div className="card-head">
-              <h2 className="card-title" id="update-binding-title">
-                바인딩 상태 변경
-              </h2>
-              <span className="badge badge--ok">admin 전용</span>
-            </div>
-            <p className="card-text">
-              사용자가 끈 바인딩은 명시적인 재활성 확인 없이 켜지지 않고, EOS로 종료된 바인딩은 되살리지
-              않습니다(새 바인딩 등록). 모든 변경은 감사 event로 남습니다.
-            </p>
-
-            <div className="field">
-              <label className="label" htmlFor="binding-select">
-                바인딩
-              </label>
-              <select
-                id="binding-select"
-                name="bindingId"
-                className="select"
-                value={form.bindingId}
-                onChange={(event) => update('bindingId', event.target.value)}
-                disabled={allBindings.length === 0}
-              >
-                {allBindings.length === 0 ? <option value="">등록된 바인딩 없음</option> : null}
-                {allBindings.map((binding) => (
-                  <option key={binding.id} value={binding.id}>
-                    {binding.name} ({binding.agentName ?? '—'} · {binding.lifecycle ?? '—'})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-2">
-              <div className="field">
-                <label className="label" htmlFor="binding-lifecycle">
-                  lifecycle
-                </label>
-                <select
-                  id="binding-lifecycle"
-                  name="lifecycle"
-                  className="select"
-                  value={form.lifecycle}
-                  onChange={(event) => update('lifecycle', event.target.value)}
-                >
-                  <option value="">변경 안 함</option>
-                  {vocabulary.lifecycle.map((value) => (
-                    <option key={value} value={value}>
-                      {lifecycleLabel(value)} ({value})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label className="label" htmlFor="binding-availability">
-                  availability
-                </label>
-                <select
-                  id="binding-availability"
-                  name="availability"
-                  className="select"
-                  value={form.availability}
-                  onChange={(event) => update('availability', event.target.value)}
-                >
-                  <option value="">변경 안 함</option>
-                  {vocabulary.availability.map((value) => (
-                    <option key={value} value={value}>
-                      {availabilityLabel(value)} ({value})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="binding-reason">
-                사유
-              </label>
-              <textarea
-                id="binding-reason"
-                name="reason"
-                className="textarea"
-                maxLength={1000}
-                value={form.reason}
-                onChange={(event) => update('reason', event.target.value)}
-                aria-describedby="binding-reason-help"
-              />
-              <p className="help" id="binding-reason-help">
-                확인한 근거를 적습니다. 한도 소진·연결 오류는 명시적 증거가 있을 때만 관측값으로 기록합니다.
-              </p>
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="binding-confirm">
-                <input
-                  id="binding-confirm"
-                  name="confirmUserReenable"
-                  type="checkbox"
-                  checked={form.confirmUserReenable}
-                  onChange={(event) => update('confirmUserReenable', event.target.checked)}
-                />{' '}
-                사용자가 끈 바인딩을 명시적으로 다시 켭니다
-              </label>
-              <p className="help">
-                {needsConfirm
-                  ? '선택한 바인딩은 사용자가 비활성화했습니다. 다시 켜려면 이 확인이 필요합니다.'
-                  : '사용자 비활성 상태가 아니면 필요 없습니다.'}
-              </p>
-            </div>
-
-            <div className="btn-row">
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => void handleUpdate()}
-                disabled={
-                  !form.bindingId ||
-                  busy !== null ||
-                  (!form.lifecycle && !form.availability) ||
-                  (needsConfirm &&
-                    form.lifecycle !== '' &&
-                    form.lifecycle !== 'disabled' &&
-                    !form.confirmUserReenable)
-                }
-              >
-                {busy === 'update' ? '적용하는 중…' : '상태 적용'}
-              </button>
-            </div>
-          </section>
+          </FormDisclosure>
         </>
       ) : null}
 
-      <section className="card" aria-labelledby="matrix-title">
-        <div className="card-head">
-          <h2 className="card-title" id="matrix-title">
-            앱 실측 체크리스트
-          </h2>
-          <span className="badge badge--muted">증거 없이는 verified 없음</span>
-        </div>
+      <FoldCard title="새 앱을 확인할 때 볼 것">
         <p className="card-text">
-          앱별 판정은 <span className="code-inline">docs/APP_CAPABILITY_MATRIX.md</span>에 증거(링크·스크린샷
-          경로·event ID·관측 시각)와 함께 기록합니다. 판정 값은 verified · failed · unsupported ·
-          not_tested 네 가지뿐이고, 이 화면은 아직 어떤 앱도 verified로 만들지 않습니다.
+          앱마다 직접 해 보고 결과를 증거와 함께{' '}
+          <span className="code-inline">docs/APP_CAPABILITY_MATRIX.md</span>에 적습니다. 증거가 없으면 확인된
+          앱으로 치지 않습니다.
         </p>
         <ul className="list">
           {CAPABILITY_CHECKS.map((check) => (
             <li key={check.code}>
-              <span className="code-inline">{check.code}</span> <strong>{check.label}</strong> — {check.meaning}
+              <span className="code-inline">{check.code}</span> <strong>{check.label}</strong> —{' '}
+              {check.meaning}
             </li>
           ))}
         </ul>
-        <p className="help">{BINDING_REGISTRATION_NOTE}</p>
-        <div className="btn-row">
-          <Link className="btn" to="/agent">
-            AI 워커 화면 열기
-          </Link>
-        </div>
-      </section>
+      </FoldCard>
     </>
   )
 }

@@ -647,15 +647,19 @@ fieldset.form {
   gap: var(--space-3);
 }
 
+/* The text is not a grid: a step with inline code would put every piece in its own
+   narrow column (A45). */
 .steps li {
-  display: grid;
-  grid-template-columns: 22px 1fr;
-  gap: var(--space-3);
+  position: relative;
+  padding-left: calc(22px + var(--space-3));
   font-size: 0.9375rem;
   color: var(--ink-soft);
 }
 
 .steps li::before {
+  position: absolute;
+  left: 0;
+  top: 0;
   counter-increment: step;
   content: counter(step);
   display: grid;
@@ -1373,6 +1377,10 @@ fieldset.form {
   border-left-color: var(--nebula-blue);
 }
 
+.timeline-item--result {
+  border-left-color: var(--aurora-violet);
+}
+
 .timeline-item--verification {
   border-left-color: var(--aurora-teal);
 }
@@ -1386,8 +1394,19 @@ fieldset.form {
 }
 
 .timeline-text {
-  white-space: pre-wrap;
   font-size: 0.9375rem;
+}
+
+.timeline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.stop-plan {
+  align-self: flex-start;
 }
 
 .timeline-head time { display: inline-block; }
@@ -2110,13 +2129,13 @@ fieldset.form {
 }
 
 .nav-fold > summary::-webkit-details-marker,
-.home-insights > summary::-webkit-details-marker,
+.fold-card > summary::-webkit-details-marker,
 .form-disclosure > summary::-webkit-details-marker {
   display: none;
 }
 
 .nav-fold > summary::after,
-.home-insights > summary::after,
+.fold-card > summary::after,
 .form-disclosure > summary::after {
   content: '';
   flex: none;
@@ -2128,7 +2147,7 @@ fieldset.form {
 }
 
 .nav-fold[open] > summary::after,
-.home-insights[open] > summary::after,
+.fold-card[open] > summary::after,
 .form-disclosure[open] > summary::after {
   transform: rotate(225deg);
 }
@@ -2299,7 +2318,7 @@ fieldset.form {
   vertical-align: 0.12em;
 }
 
-.home-insights > summary,
+.fold-card > summary,
 .form-disclosure > summary {
   display: flex;
   align-items: center;
@@ -2310,22 +2329,22 @@ fieldset.form {
   list-style: none;
 }
 
-.home-insights:not([open]) {
+.fold-card:not([open]) {
   padding-block: var(--space-2);
 }
 
-.home-insights-body,
-.home-insights-body > section {
+.fold-card-body,
+.fold-card-body > section {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
 }
 
-.home-insights-body {
+.fold-card-body {
   gap: var(--space-5);
 }
 
-.home-insights-body > .btn {
+.fold-card-body > .btn {
   justify-self: start;
 }
 
@@ -2369,6 +2388,33 @@ fieldset.form {
   line-height: 1.7;
 }
 
+.bullet-list {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: var(--space-2);
+  font-size: 0.9375rem;
+  color: var(--ink-soft);
+}
+
+.choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.history-item {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.history-item:last-child {
+  border-bottom: 0;
+}
+
 .state-line {
   padding: var(--space-3);
   border-radius: var(--radius-sm);
@@ -2402,6 +2448,103 @@ fieldset.form {
   background: var(--bg-elevated);
   color: var(--violet-ink);
   box-shadow: var(--shadow-sm);
+}
+
+/* Search box with its button, and the line that says a list is narrowed. */
+.search-row {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.search-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.active-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+}
+
+.active-filter > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The second step of a cancel or a stop: the question, then its two answers. */
+.confirm-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+}
+
+.confirm-row > span {
+  grid-column: 1 / -1;
+  font-weight: 600;
+}
+
+/* Agent text: paragraphs, lists and tables that read like a document. */
+.rich-text {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.rich-text h4 {
+  margin: var(--space-2) 0 0;
+  font-size: 1.0625rem;
+  line-height: 1.4;
+}
+
+.rich-text ul,
+.rich-text ol {
+  margin: 0;
+  padding-left: 1.35em;
+}
+
+.rich-text li + li {
+  margin-top: 4px;
+}
+
+.result-heading {
+  margin: var(--space-2) 0 4px;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  color: var(--ink-soft);
+}
+
+.result-summary {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.result-fields {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.result-fields dt {
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+
+.result-fields dd {
+  margin: 0;
+  min-width: 0;
 }
 
 /* ---------- The one phone breakpoint ---------- */
@@ -2532,13 +2675,6 @@ fieldset.form {
     cursor: pointer;
   }
   .mobile-disclosure summary { justify-content: space-between; color: var(--ink-soft); font-size: 0.875rem; }
-  .chat-intake {
-    padding-inline: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--bg-subtle);
-  }
-  .chat-intake summary { color: var(--violet-ink); font-size: 1rem; font-weight: 600; }
   .mobile-disclosure summary::-webkit-details-marker { display: none; }
   .mobile-disclosure summary::after {
     content: '';
@@ -2679,8 +2815,15 @@ fieldset.form {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .thread-list {
-    max-height: 320px;
+  /* The page scrolls; a second scroll area inside it traps the thumb. */
+  .thread-list,
+  .timeline {
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  .timeline-item {
+    scroll-margin-block-start: calc(54px + var(--safe-top) + var(--space-2));
   }
 
   /* Filter chips are thumb targets before they are decoration. */

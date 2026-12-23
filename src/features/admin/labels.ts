@@ -80,6 +80,42 @@ export function requestActionLabel(value: string | null | undefined): string {
   return REQUEST_ACTION_LABELS[value] ?? value
 }
 
+/** Audit events that record a decision of the person or a refusal of one. */
+export const DECISION_EVENT_LABELS: Record<string, string> = {
+  'approval.granted': '결과 승인',
+  'approval.approved': 'AI 요청에 답함',
+  'approval.rejected': '반려',
+  'approval.renewed': '기한 다시 시작',
+  'approval.denied': '서버가 승인을 거절',
+  'system.emergency_stop_activated': '긴급 정지',
+  'system.emergency_stop_cleared': '긴급 정지 해제',
+}
+
+export const ROLE_LABELS: Record<string, string> = { admin: '관리자', agent: 'AI 실행자', viewer: '보기 전용' }
+
+export function roleLabel(value: string | null | undefined): string {
+  if (!value) return '—'
+  return ROLE_LABELS[value] ?? value
+}
+
+const POLICY_KIND_LABELS: Record<string, string> = {
+  rule: '규칙',
+  approval: '승인 기록',
+  grant: '권한',
+  limit: '한도',
+  risk_map: '위험 기준',
+}
+
+export function policyKindLabel(value: string): string {
+  return POLICY_KIND_LABELS[value] ?? value
+}
+
+const POLICY_STATE_LABELS: Record<string, string> = { draft: '초안', active: '적용 중', expired: '만료', revoked: '취소됨' }
+
+export function policyStateLabel(value: string): string {
+  return POLICY_STATE_LABELS[value] ?? value
+}
+
 export const ENTITY_STATUS_LABELS: Record<string, string> = { active: '활동', paused: '쉬는 중', archived: '보관' }
 
 export function entityStatusLabel(value: string | null | undefined): string {

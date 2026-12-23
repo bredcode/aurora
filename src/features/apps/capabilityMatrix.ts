@@ -27,6 +27,3 @@ export const CAPABILITY_CHECKS: CapabilityCheck[] = [
 ]
 
 export const CAPABILITY_VERDICTS = ['verified', 'failed', 'unsupported', 'not_tested'] as const
-
-export const BINDING_REGISTRATION_NOTE =
-  '바인딩 등록은 관리자 SQL 시드(supabase/seed/0002_app_bindings.sql.example)로 한 번 수행합니다. 앱 UI는 상태 조회·변경만 하며 표를 직접 쓰지 않습니다.'

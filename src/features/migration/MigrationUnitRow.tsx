@@ -2,8 +2,8 @@ import { useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { auroraApi, type ApiEnvelope, type LegacyMigrationItem } from '../../lib/auroraApi'
 import { formatTime } from '../agent/agentLabels'
-import { taskStatusBadge, taskStatusLabel } from '../admin/labels'
-import { Badge, CompactRow, DetailSheet, PermissionNote } from '../admin/ui'
+import { taskStatusLabel } from '../admin/labels'
+import { Badge, CompactRow, DetailList, DetailSheet, PermissionNote, TechnicalDetails } from '../admin/ui'
 import type { DetailSelection } from '../admin/useDetailSelection'
 import {
   actionKindLabel,
@@ -70,7 +70,7 @@ export function MigrationUnitRow({
               })
 
       if (answer.ok) {
-        setMessage(answer.message || (action === 'approve' ? '전환했습니다.' : '기록했습니다.'))
+        setMessage(answer.message || (action === 'approve' ? '옮겼습니다.' : '기록했습니다.'))
         setReason('')
         setLegacyStopped(false)
         onChanged()
@@ -83,15 +83,14 @@ export function MigrationUnitRow({
   }
 
   return (
-    <li className="compact-item" aria-label={`이관 단위 ${item.title ?? item.sourceId}`}>
+    <li className="compact-item" aria-label={`옮길 업무 ${item.title ?? item.sourceId}`}>
       <CompactRow
         bare
         title={item.title ?? item.sourceId}
         status={{ label: migrationStageLabel(item.stage), tone: migrationStageBadge(item.stage) }}
         meta={[
-          item.sourceId,
           actionKindLabel(item.actionKind),
-          item.effectKey ? `효과 키 ${item.effectKey}` : '외부 행동 키 없음',
+          comparison ? (comparison.result === 'match' ? '비교 결과 같음' : '비교 결과 다름') : '비교 전',
         ]}
         open={open}
         onOpen={unitDetail.openFrom(item.id)}
@@ -99,16 +98,16 @@ export function MigrationUnitRow({
 
       {open ? (
         <DetailSheet
-          eyebrow="이관 단위"
+          eyebrow="옮길 업무"
           title={item.title ?? item.sourceId}
-          meta={`${actionKindLabel(item.actionKind)} · ${item.sourceId}`}
+          meta={actionKindLabel(item.actionKind)}
           badge={<Badge tone={migrationStageBadge(item.stage)}>{migrationStageLabel(item.stage)}</Badge>}
           onClose={unitDetail.close}
           returnFocusRef={unitDetail.triggerRef}
           footer={
             <div className="approval-actions">
               <button type="button" className="btn btn--primary btn--action" disabled={!canApprove} onClick={() => void run('approve')}>
-                {busy ? '처리 중…' : isActive ? '전환 상태 다시 확인' : '단위 전환 승인'}
+                {busy ? '처리 중…' : isActive ? '상태 다시 확인' : 'AURORA로 옮기기'}
               </button>
               <button
                 type="button"
@@ -116,46 +115,40 @@ export function MigrationUnitRow({
                 disabled={busy || reason.trim().length === 0 || isRolledBack}
                 onClick={() => void run('rollback')}
               >
-                원복
+                되돌리기
               </button>
             </div>
           }
         >
-          <p className="card-meta">
-            효과 키{' '}
-            {item.effectKey ? (
-              <code className="code-inline">{item.effectKey}</code>
-            ) : (
-              '없음 — 외부 행동 키가 기록되지 않았습니다'
-            )}
-          </p>
-
-          <p className="card-meta">
-            출처 {item.sourceVerified ? '확인됨' : '미확인'} · 중앙 업무{' '}
-            {item.taskId ? (
-              <>
-                <Badge tone={taskStatusBadge(item.taskStatus)}>{taskStatusLabel(item.taskStatus)}</Badge>
-              </>
-            ) : (
-              '없음'
-            )}
-            {item.deadline ? ` · 레거시 기한 ${item.deadline}` : ''}
-            {item.taskDueAt ? ` · 중앙 기한 ${formatTime(item.taskDueAt)}` : ''}
-          </p>
-
-          <p className="card-meta">
-            {comparison
-              ? `최근 비교 ${formatTime(comparison.comparedAt)} · ${comparison.result === 'match' ? '일치' : '불일치'} · 필드 ${comparison.fieldsMatched}/${comparison.fieldsCompared}${
-                  comparison.differences.length > 0
-                    ? ` · 다른 필드: ${comparison.differences.map((entry) => entry.field).join(', ')}`
-                    : ''
-                }`
-              : '비교 운전 기록이 없습니다.'}
-          </p>
+          <DetailList
+            items={[
+              {
+                label: '비교 결과',
+                value: comparison
+                  ? `${comparison.result === 'match' ? '같음' : '다름'} (항목 ${comparison.fieldsCompared}개 중 ${comparison.fieldsMatched}개 같음) · ${formatTime(comparison.comparedAt)}`
+                  : '아직 비교하지 않았습니다',
+              },
+              ...(comparison && comparison.differences.length > 0
+                ? [{ label: '다른 항목', value: comparison.differences.map((entry) => entry.field).join(', ') }]
+                : []),
+              { label: '원래 자료', value: item.sourceVerified ? '확인함' : '확인 전' },
+              { label: 'AURORA 업무', value: item.taskId ? taskStatusLabel(item.taskStatus) : '없음' },
+              ...(item.deadline ? [{ label: '예전 기한', value: item.deadline }] : []),
+              ...(item.taskDueAt ? [{ label: 'AURORA 기한', value: formatTime(item.taskDueAt) }] : []),
+            ]}
+          />
+          <TechnicalDetails>
+            <DetailList
+              items={[
+                { label: '원래 ID', value: item.sourceId },
+                { label: '중복 방지 키', value: item.effectKey ?? '없음' },
+              ]}
+            />
+          </TechnicalDetails>
 
           {failure ? (
             <div className="notice notice--warn" role="alert">
-              <strong>{failure.code}</strong> · {failure.message}
+              {failure.message}
             </div>
           ) : null}
           {message ? (
@@ -166,7 +159,7 @@ export function MigrationUnitRow({
 
           <div className="field">
             <label className="label" htmlFor={`reason-${item.id}`}>
-              전환·원복 사유
+              사유
             </label>
             <input
               id={`reason-${item.id}`}
@@ -174,7 +167,7 @@ export function MigrationUnitRow({
               value={reason}
               maxLength={500}
               onChange={(event) => setReason(event.target.value)}
-              placeholder="예: 레거시 예약 22:00 중지 확인, 오로라에서 동일 업무 확인"
+              placeholder="예: 예전 시스템의 22시 예약을 멈춘 것을 확인함"
             />
           </div>
 
@@ -185,7 +178,7 @@ export function MigrationUnitRow({
               checked={legacyStopped}
               onChange={(event) => setLegacyStopped(event.target.checked)}
             />
-            <span>이 단위의 레거시 예약을 실제로 멈춘 것을 확인했습니다.</span>
+            <span>예전 시스템에서 이 업무의 예약을 멈춘 것을 확인했습니다.</span>
           </label>
 
           <button
@@ -194,25 +187,25 @@ export function MigrationUnitRow({
             disabled={busy || isRolledBack}
             onClick={() => void run(item.sourceVerified ? 'unverify' : 'verify')}
           >
-            {item.sourceVerified ? '출처 미확인으로 되돌리기' : '출처 확인 기록'}
+            {item.sourceVerified ? '원래 자료 확인 취소' : '원래 자료 확인함'}
           </button>
 
           {isActive ? (
             <PermissionNote>
-              이미 활성입니다. 다시 눌러도 새 업무나 새 외부 행동 키를 만들지 않습니다(중복 실행 0).
+              이미 옮겼습니다. 다시 눌러도 업무가 두 번 만들어지지 않습니다.
             </PermissionNote>
           ) : null}
 
           {!isActive && blockers.length > 0 ? (
             <PermissionNote>
-              전환 전에 남은 조건: {blockers.map((code) => cutoverBlockerLabel(code)).join(' / ')}
+              아직 옮길 수 없는 이유: {blockers.map((code) => cutoverBlockerLabel(code)).join(' / ')}
             </PermissionNote>
           ) : null}
 
           {reason.trim().length === 0 || (!legacyStopped && !isActive) ? (
             <PermissionNote>
-              사유와 레거시 중지 확인이 모두 있어야 서버가 전환합니다. 레거시를 멈추는 일은 이 화면이 하지 않습니다.
-              {isActive ? '' : ' 원복은 사유만 있으면 됩니다.'}
+              옮기려면 사유와 예약 중지 확인이 모두 필요합니다. 예전 예약은 직접 멈춰야 합니다.
+              {isActive ? '' : ' 되돌리기는 사유만 있으면 됩니다.'}
             </PermissionNote>
           ) : null}
         </DetailSheet>

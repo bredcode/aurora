@@ -207,6 +207,20 @@ export function FormDisclosure({ title, open, children }: { title: string; open?
   )
 }
 
+/**
+ * A card whose content is only read when it is opened, so a list on mobile data does
+ * not also fetch the history or the statistics under it (A45).
+ */
+export function FoldCard({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="card fold-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="card-title">{title}</summary>
+      {open ? <div className="fold-card-body">{children}</div> : null}
+    </details>
+  )
+}
+
 /** Values an operator looks up when something is wrong, not when reading. */
 export function TechnicalDetails({ title = '기술 정보', children }: { title?: string; children: ReactNode }) {
   return (

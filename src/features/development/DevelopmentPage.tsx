@@ -58,16 +58,15 @@ export function DevelopmentPage() {
   return (
     <>
       <PageHeader
-        eyebrow="시스템 · 개발"
         title="개발·배포"
-        lead="개선 제안과 정비 업무를 모아 보고, PR·CI·배포·원복은 저장소가 원본임을 분명히 합니다. 정적 앱은 GitHub 토큰을 갖지 않습니다."
+        lead="AURORA를 고치고 배포한 기록과 개선 제안을 봅니다. PR과 자동 검사 결과의 원본은 GitHub에 있습니다."
         actions={
           <>
             <a className="btn" href={PULLS_URL} target="_blank" rel="noreferrer noopener">
               GitHub PR 목록
             </a>
             <a className="btn btn--ghost" href={ACTIONS_URL} target="_blank" rel="noreferrer noopener">
-              Actions(CI) 결과
+              자동 검사 결과
             </a>
           </>
         }
@@ -75,48 +74,18 @@ export function DevelopmentPage() {
       <AdminGate operator={operator}>
         <ApiFailure error={proposals.error ?? maintenance.error} />
 
-        <div className="grid">
-          <article className="card">
-            <div className="card-head">
-              <h2 className="card-title">저장소</h2>
-              <Badge tone="badge--ok">연결됨</Badge>
-            </div>
-            <p className="card-text">
-              <span className="code-inline">bredcode/aurora</span> (Private). 모든 변경은 <code>feat/</code>·{' '}
-              <code>fix/</code> 브랜치와 PR로 들어가고, PR마다 CI가 lint · typecheck · test · build · 실제 Chromium
-              스모크를 실행합니다. 검증 상태(PR·CI·배포·원복 기록)는 아래 게이트 표에 남으며 GitHub Actions가
-              원본입니다.
-            </p>
-            <p className="card-meta">머지·배포·운영 DB 적용은 사용자 판단입니다. 이 화면은 그 결정을 대신하지 않습니다.</p>
-          </article>
-
-          <article className="card">
-            <div className="card-head">
-              <h2 className="card-title">CI 게이트</h2>
-              <Badge tone="badge--muted">GitHub Actions 원본</Badge>
-            </div>
-            <p className="card-text">
-              lint · typecheck · test · build · 비밀 스캔 · 스펙 해시를 PR마다 실행합니다. 이 화면은 실행 ID를
-              조회하지 않으므로 성공을 주장하지 않고 링크만 제공합니다.
-            </p>
-            <a className="btn btn--ghost" href={ACTIONS_URL} target="_blank" rel="noreferrer noopener">
-              실행 기록 열기
-            </a>
-          </article>
-        </div>
-
         {operator.client ? <ReleaseGateCard client={operator.client} /> : null}
 
         <section className="card" aria-labelledby="dev-proposals-title">
           <div className="card-head">
             <h2 id="dev-proposals-title" className="card-title">
-              개선 제안 (보고서 kind=finding)
+              개선 제안
             </h2>
             <Badge tone="badge--muted">{proposals.data?.total ?? 0}건</Badge>
           </div>
           {proposals.loading && !proposals.data ? <Loading /> : null}
           {proposals.data && proposals.data.reports.length === 0 ? (
-            <Empty>기록된 개선 제안이 없습니다. 학습 제안은 /learning에서 관리합니다.</Empty>
+            <Empty>기록된 개선 제안이 없습니다.</Empty>
           ) : (
             <CompactList label="개선 제안 목록">
               {(proposals.data?.reports ?? []).map((report) => (
@@ -132,14 +101,14 @@ export function DevelopmentPage() {
             </CompactList>
           )}
           <Link className="btn btn--ghost" to="/learning">
-            학습 제안·원복
+            학습 화면 열기
           </Link>
         </section>
 
         <section className="card" aria-labelledby="dev-maintenance-title">
           <div className="card-head">
             <h2 id="dev-maintenance-title" className="card-title">
-              정비 업무 (MAINTENANCE)
+              정비 업무
             </h2>
             <Badge tone="badge--muted">{maintenance.data?.total ?? 0}건</Badge>
           </div>
@@ -153,7 +122,7 @@ export function DevelopmentPage() {
                   key={task.id}
                   title={task.title}
                   status={{ label: taskStatusLabel(task.status), tone: taskStatusBadge(task.status) }}
-                  meta={[task.kind, formatTime(task.createdAt)]}
+                  meta={[formatTime(task.createdAt)]}
                   open={detail.selectedId === `task:${task.id}`}
                   onOpen={detail.openFrom(`task:${task.id}`)}
                 />
@@ -173,26 +142,25 @@ export function DevelopmentPage() {
             <Badge tone="badge--warn">사용자 승인 필요</Badge>
           </div>
           <ol className="steps">
-            <li>PR의 CI가 모두 통과하고, 통합 테스트에 새 마이그레이션 경로가 포함되었는지 확인합니다.</li>
+            <li>PR의 자동 검사가 모두 통과했는지 확인하고 머지합니다.</li>
             <li>
-              마이그레이션은 <code>P3 → P4 → P5 → P6</code> 순서로만 적용합니다. P6는 P4의 task 컬럼과 P5의 기억
-              테이블 위에서 동작합니다.
+              새 DB 업데이트가 있으면 <code>supabase/migrations</code>에서 아직 적용하지 않은 파일을 파일 이름의 날짜
+              순서대로 적용합니다. 화면보다 DB를 먼저 올립니다.
             </li>
-            <li>적용 전후에 DB 크기·행 수·핵심 RPC 한 건을 기록하고 <code>docs/RUNBOOK.md</code>에 남깁니다.</li>
+            <li>적용 전후의 DB 크기와 화면 하나를 확인하고 <code>docs/RUNBOOK.md</code>에 남깁니다.</li>
             <li>
-              문제가 생기면 새 마이그레이션으로 앞으로 고치고(forward fix), 이미 적용한 파일을 손으로 되돌리지
-              않습니다.
+              DB에 문제가 생기면 고치는 업데이트를 새로 만듭니다. 이미 적용한 파일을 손으로 고치지 않습니다.
             </li>
             <li>
-              정적 배포는 이전 <code>dist/</code> 빌드로 되돌리고, 딥링크·로그인·핵심 RPC를 다시 확인합니다.
+              화면에 문제가 생기면 이전 배포로 되돌리고, 로그인과 홈 화면이 열리는지 다시 확인합니다.
             </li>
           </ol>
           <PermissionNote>
-            배포·원복 기록은 PR과 RUNBOOK이 원본입니다. 이 화면에서 원격 배포를 실행하지 않습니다.
+            머지·배포·DB 적용은 사용자가 직접 합니다. 이 화면에서 배포를 실행하지 않습니다.
           </PermissionNote>
           <div className="btn-row">
             <a className="btn btn--ghost" href={`${REPO_URL}/blob/main/docs/RUNBOOK.md`} target="_blank" rel="noreferrer noopener">
-              RUNBOOK 보기
+              운영 안내서
             </a>
             <a className="btn btn--ghost" href={`${REPO_URL}/blob/main/docs/RELEASE_CHECKLIST.md`} target="_blank" rel="noreferrer noopener">
               출시 체크리스트
@@ -219,7 +187,7 @@ export function DevelopmentPage() {
               ]}
             />
             <div className="btn-row">
-              <Link className="btn" to="/reports">
+              <Link className="btn" to={`/reports?open=${selectedProposal.id}`}>
                 보고서 원문
               </Link>
             </div>
@@ -230,7 +198,7 @@ export function DevelopmentPage() {
           <DetailSheet
             eyebrow="정비 업무"
             title={selectedMaintenance.title}
-            meta={`${selectedMaintenance.kind} · 생성 ${formatTime(selectedMaintenance.createdAt)}`}
+            meta={`만든 때 ${formatTime(selectedMaintenance.createdAt)}`}
             badge={
               <Badge tone={taskStatusBadge(selectedMaintenance.status)}>
                 {taskStatusLabel(selectedMaintenance.status)}
@@ -242,15 +210,14 @@ export function DevelopmentPage() {
             <DetailList
               items={[
                 { label: '상태', value: taskStatusLabel(selectedMaintenance.status) },
-                { label: '종류', value: selectedMaintenance.kind },
                 { label: '우선순위', value: String(selectedMaintenance.priority) },
                 { label: '담당', value: selectedMaintenance.assignedAgentName ?? '미지정' },
                 { label: '생성', value: formatTime(selectedMaintenance.createdAt) },
               ]}
             />
             <div className="btn-row">
-              <Link className="btn" to="/tasks?kind=MAINTENANCE">
-                업무 화면에서 보기
+              <Link className="btn" to={`/tasks?query=${selectedMaintenance.id}&open=${selectedMaintenance.id}`}>
+                업무 열기
               </Link>
             </div>
           </DetailSheet>

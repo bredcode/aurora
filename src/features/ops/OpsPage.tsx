@@ -1,17 +1,8 @@
-import { useDetailSelection } from '../admin/useDetailSelection'
-import { Link } from 'react-router-dom'
-import { auroraApi, type BindingSummary } from '../../lib/auroraApi'
-import { useEnvelope, useOperator } from '../../lib/useOperator'
+import { Link, useSearchParams } from 'react-router-dom'
+import { auroraApi, type BindingSummary, type OpsIncident, type OpsSummaryData } from '../../lib/auroraApi'
+import { useEnvelope, useOperator, type OperatorState } from '../../lib/useOperator'
 import { availabilityLabel, formatTime, lifecycleLabel } from '../agent/agentLabels'
-import {
-  bandBadge,
-  bandLabel,
-  formatAge,
-  formatBytes,
-  formatPercent,
-  formatRate,
-  taskStatusLabel,
-} from '../admin/labels'
+import { failureLabel, formatAge, formatAgo, formatRate, severityBadge, severityLabel } from '../admin/labels'
 import {
   AdminGate,
   ApiFailure,
@@ -21,337 +12,276 @@ import {
   DetailList,
   DetailSheet,
   Empty,
+  FilterChips,
   Loading,
   PageHeader,
-  PermissionNote,
   Stat,
 } from '../admin/ui'
+import { useDetailSelection } from '../admin/useDetailSelection'
 import { BackupCard } from './BackupCard'
 import { ReadScheduleCard } from './ReadScheduleCard'
 import { ResourceBudgetCard } from './ResourceBudgetCard'
 
+const VIEWS = [
+  { value: 'status', label: '상태' },
+  { value: 'capacity', label: '용량' },
+  { value: 'backup', label: '백업' },
+  { value: 'schedule', label: '예약' },
+]
+
+const INCIDENT_LABELS: Record<string, string> = {
+  failed_task: '실패한 업무',
+  blocked_task: '멈춘 업무',
+  effect_unknown: '결과 확인 필요',
+  stale_lease: '응답 없는 업무',
+  quota_confirmed: 'AI 한도 소진',
+}
+
 /**
- * `/ops` — §10.3 metrics, incidents, queue delay and free capacity.
+ * `/ops` — is everything running, and if not, what is wrong (§10.3).
  *
- * Every number carries its observation time. A rate without a denominator is
- * shown as "측정값 없음"; provider-only quotas stay unconfirmed. The screen also
- * says what the server cannot observe (inside an external AI app) so a quiet
- * board is not mistaken for a healthy one.
+ * The status answers that question first; capacity, backups and schedules are upkeep
+ * and each has its own view in the address (`?view=`), so opening the status on a
+ * phone does not load or scroll past them (A45).
+ *
+ * Every number carries its observation time. A rate without a denominator is shown as
+ * "측정값 없음". The screen also says what the server cannot observe (inside an
+ * external AI app) so a quiet board is not mistaken for a healthy one.
  */
 export function OpsPage() {
   const operator = useOperator()
+  const [params, setParams] = useSearchParams()
+  const asked = params.get('view')
+  const view = VIEWS.some((item) => item.value === asked) ? asked! : 'status'
+
+  return (
+    <>
+      <PageHeader
+        title="관제"
+        lead="AI와 서버가 잘 돌아가는지 봅니다. 문제가 있으면 상태 맨 위에 나옵니다."
+      />
+      <AdminGate operator={operator}>
+        <FilterChips
+          label="관제 보기"
+          options={VIEWS}
+          value={view}
+          onChange={(next) => setParams(next === 'status' ? {} : { view: next }, { replace: true })}
+        />
+        {view === 'status' ? <StatusView operator={operator} /> : null}
+        {operator.client && view === 'capacity' ? <ResourceBudgetCard client={operator.client} /> : null}
+        {operator.client && view === 'backup' ? <BackupCard client={operator.client} /> : null}
+        {operator.client && view === 'schedule' ? <ReadScheduleCard client={operator.client} /> : null}
+      </AdminGate>
+    </>
+  )
+}
+
+function incidentKey(incident: OpsIncident): string {
+  return `${incident.type}-${incident.taskId ?? incident.bindingId ?? incident.at}`
+}
+
+function StatusView({ operator }: { operator: OperatorState }) {
+  const detail = useDetailSelection()
   const summary = useEnvelope(operator.client, 'ops', () => auroraApi.getOpsSummary(operator.client!), {
     enabled: operator.isAdmin,
   })
-
   const bindings = useEnvelope(
     operator.client,
     'ops-bindings',
     () => auroraApi.listBindings(operator.client!, { limit: 100 }),
     { enabled: operator.isAdmin },
   )
-
   const data = summary.data
-  const detail = useDetailSelection()
-  const selectedIncident =
-    (data?.incidents ?? []).find(
-      (incident, index) => `${incident.type}-${incident.taskId ?? incident.bindingId ?? index}` === detail.selectedId,
-    ) ?? null
+  const rows = bindings.data?.bindings ?? []
+  const incident = data?.incidents.find((item) => incidentKey(item) === detail.selectedId) ?? null
+  const binding = rows.find((item) => item.id === detail.selectedId) ?? null
 
   return (
     <>
-      <PageHeader
-        eyebrow="시스템 · 관제"
-        title="통합 관제"
-        lead="대기열·임대·완료율·승인·외부 효과·연결·이벤트·DB 크기를 실제 행에서 계산합니다. 관측 시각과 계산 불가 항목을 함께 표시합니다."
-        actions={
-          <>
-            <button type="button" className="btn" onClick={() => summary.reload()} disabled={summary.loading}>
-              {summary.loading ? '새로고침 중…' : '새로고침'}
-            </button>
-            <Link className="btn btn--ghost" to="/tasks?ready=1">
-              준비 업무
-            </Link>
-            <Link className="btn btn--ghost" to="/settings">
-              긴급 정지
-            </Link>
-          </>
-        }
-      />
-      <AdminGate operator={operator}>
-        <ApiFailure error={summary.error} />
-        {summary.loading && !data ? <Loading label="관제 지표를 계산하는 중…" /> : null}
+      <ApiFailure error={summary.error} onRetry={summary.reload} />
+      {summary.loading && !data ? <Loading label="상태를 확인하는 중…" /> : null}
 
-        {data ? (
-          <>
-            <p className="card-meta">
-              관측 {formatTime(data.observedAt)} · 창 {data.window.days}일 / 최근 {data.window.hours24}시간
-            </p>
-
-            <div className="stat-row">
-              <Stat
-                label="준비 대기"
-                value={data.tasks.readyBacklog}
-                hint={`가장 오래된 준비 ${formatAge(data.tasks.oldestReadyAgeSeconds)}`}
-              />
-              <Stat
-                label="임대 타임아웃"
-                value={formatRate(data.leasing.timeoutRate)}
-                hint={`${data.leasing.leaseExpired7d} / ${data.leasing.claims7d} (7일)`}
-              />
-              <Stat
-                label="완료율"
-                value={formatRate(data.completion.rate)}
-                hint={data.completion.measured ? `완료 ${data.completion.done7d} · 실패 ${data.completion.failed7d}` : '끝난 업무 없음'}
-              />
-              <Stat label="승인 대기" value={data.approvals.waiting} hint={`가장 오래 ${formatAge(data.approvals.oldestWaitingSeconds)}`} />
-              <Stat label="효과 미확인" value={data.effects.effectUnknownTasks} hint={`준비된 효과 ${data.effects.preparedEffects}`} />
-              <Stat
-                label="검증된 연결"
-                value={`${data.connections.verified} / ${data.connections.totalBindings}`}
-                hint="최근 7일 가용 관측"
-              />
+      {data ? (
+        <>
+          <section className="card" aria-labelledby="ops-incidents-title">
+            <div className="card-head">
+              <h2 id="ops-incidents-title" className="card-title">
+                {data.incidents.length > 0 ? `확인할 문제 ${data.incidents.length}건` : '지금 문제가 없습니다'}
+              </h2>
+              <button type="button" className="btn btn--ghost btn--small" onClick={summary.reload} disabled={summary.loading}>
+                {summary.loading ? '확인 중…' : '새로고침'}
+              </button>
             </div>
-
-            <section className="card" aria-labelledby="ops-verification-title">
-              <div className="card-head">
-                <h2 id="ops-verification-title" className="card-title">
-                  연결 검증 상태
-                </h2>
-                <Badge tone="badge--muted">{bindings.data?.count ?? 0}개 바인딩</Badge>
-              </div>
-              <p className="card-text">
-                단계는 서버가 저장한 값만으로 계산합니다. 외부 앱 안에서의 로그인과 업무 수행은 서버가 볼 수
-                없으므로, 확인되지 않은 단계를 “로그인 확인”·“수행 확인”으로 올리지 않습니다.
-              </p>
-              {bindings.error ? (
-                <p className="notice notice--warn" role="alert">
-                  <strong>{bindings.error.code}</strong> · {bindings.error.message}
-                </p>
-              ) : null}
-              {bindings.data && bindings.data.bindings.length === 0 ? (
-                <Empty>등록된 실행 바인딩이 없습니다. /apps에서 앱·계정·바인딩을 등록한 뒤 이 표가 채워집니다.</Empty>
-              ) : null}
-              {bindings.data && bindings.data.bindings.length > 0 ? (
-                <div className="table-wrap">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th scope="col">인력 · 앱</th>
-                        <th scope="col">생애주기</th>
-                        <th scope="col">검증 단계</th>
-                        <th scope="col">마지막 관측</th>
-                        <th scope="col">근거</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {bindings.data.bindings.map((binding) => {
-                        const stage = verificationStage(binding)
-                        return (
-                          <tr key={binding.id}>
-                            <td>
-                              {binding.agentName ?? '인력 미지정'}
-                              <span className="muted"> · {binding.appName ?? '앱 미등록'}{binding.accountLabel ? ` (${binding.accountLabel})` : ''}</span>
-                            </td>
-                            <td>{lifecycleLabel(binding.lifecycle)}</td>
-                            <td>
-                              <Badge tone={stage.tone}>{stage.label}</Badge>
-                            </td>
-                            <td>{formatTime(binding.lastContactAt ?? binding.availabilityObservedAt)}</td>
-                            <td className="muted">{stage.note}</td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              ) : null}
-              <PermissionNote>
-                “로그인 확인”과 “업무 수행 확인”은 이 표에서 만들지 않습니다. 관리자가 부른 가용성 관측도 접속
-                시각을 갱신하므로 실행자 로그인 증거가 아니고, 실제 수행 여부는 업무 상태·제출된 보고서·감사
-                이벤트에만 남습니다. 그 단계는 /tasks·/reports와 이 화면의 이벤트 지표로 확인합니다. 레거시 이관
-                단계는 /migration에 있습니다.
-              </PermissionNote>
-            </section>
-
-            <div className="grid grid-2">
-              <article className="card">
-                <div className="card-head">
-                  <h2 className="card-title">업무 대기열</h2>
-                  <Badge tone={data.tasks.queue.staleLeases > 0 ? 'badge--warn' : 'badge--ok'}>
-                    만료 임대 {data.tasks.queue.staleLeases}
-                  </Badge>
-                </div>
-                <div className="table-wrap">
-                  <table className="table">
-                    <tbody>
-                      {Object.entries({
-                        대기: data.tasks.queue.open,
-                        선행대기: data.tasks.queue.waitingDependency,
-                        승인대기: data.tasks.queue.waitingApproval,
-                        실행중: data.tasks.queue.claimed,
-                        제출됨: data.tasks.queue.submitted,
-                        차단: data.tasks.queue.blocked,
-                      }).map(([label, value]) => (
-                        <tr key={label}>
-                          <th scope="row">{label}</th>
-                          <td>{value}</td>
-                        </tr>
-                      ))}
-                      <tr>
-                        <th scope="row">가장 오래된 열린 업무</th>
-                        <td>{formatAge(data.tasks.queue.oldestOpenAgeSeconds)}</td>
-                      </tr>
-                      <tr>
-                        <th scope="row">활성 임대</th>
-                        <td>{data.tasks.queue.activeLeases}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <PermissionNote>{data.leasing.note}</PermissionNote>
-              </article>
-
-              <article className="card">
-                <div className="card-head">
-                  <h2 className="card-title">무료 용량</h2>
-                  <Badge tone={bandBadge(data.freeResources.db.band)}>{bandLabel(data.freeResources.db.band)}</Badge>
-                </div>
-                <p className="card-text">
-                  DB {formatBytes(data.freeResources.db.observedBytes)} / {formatBytes(data.freeResources.db.limitBytes)} (
-                  {formatPercent(data.freeResources.db.percent)})
-                </p>
-                <div className="progress" role="img" aria-label={`DB 사용률 ${formatPercent(data.freeResources.db.percent)}`}>
-                  <span
-                    className={`progress-bar progress-bar--${data.freeResources.db.band}`}
-                    style={{ width: `${Math.min(100, Math.max(0, data.freeResources.db.percent ?? 0))}%` }}
+            {data.incidents.length === 0 ? (
+              <p className="card-text">실패하거나 멈춘 업무, 응답 없는 업무, 한도를 다 쓴 AI가 없습니다.</p>
+            ) : (
+              <CompactList label="확인할 문제 목록">
+                {data.incidents.map((item) => (
+                  <CompactRow
+                    key={incidentKey(item)}
+                    title={item.title}
+                    status={{ label: INCIDENT_LABELS[item.type] ?? item.type, tone: severityBadge(item.severity) }}
+                    meta={[failureLabel(item.detail) ?? '', formatAgo(item.at)].filter(Boolean)}
+                    open={detail.selectedId === incidentKey(item)}
+                    onOpen={detail.openFrom(incidentKey(item))}
                   />
-                </div>
-                <p className="card-meta">{data.freeResources.db.limitSource}</p>
-                <p className="card-meta">
-                  {data.freeResources.db.observed ? '서버가 측정한 크기입니다.' : '서버가 DB 크기를 노출하지 않아 미관측입니다.'}
-                </p>
-                <p className="card-text">
-                  공급자 쿼터: <strong>{data.freeResources.providerQuota.state}</strong> — {data.freeResources.providerQuota.note}
-                </p>
-                <p className="card-meta">{data.freeResources.note}</p>
-                <p className="card-meta">재시도: 업무 {data.retries.tasksRetried7d}건 · 누적 {data.retries.retryCount7d}회</p>
-                <p className="card-meta">
-                  이벤트 24시간 {data.events.last24h}건 · 경고/심각 {data.events.errorsLast24h}건 · 마지막{' '}
-                  {formatTime(data.events.lastEventAt)}
-                </p>
-              </article>
-            </div>
-
-            {operator.client ? (
-              <>
-                <ResourceBudgetCard client={operator.client} onChanged={() => summary.reload()} />
-                <BackupCard client={operator.client} onChanged={() => summary.reload()} />
-                <ReadScheduleCard client={operator.client} />
-              </>
-            ) : null}
-
-            <section className="card" aria-labelledby="ops-incidents-title">
-              <div className="card-head">
-                <h2 id="ops-incidents-title" className="card-title">
-                  장애·지연
-                </h2>
-                <Badge tone={data.incidents.length > 0 ? 'badge--warn' : 'badge--ok'}>{data.incidents.length}건</Badge>
-              </div>
-              {data.incidents.length === 0 ? (
-                <Empty>현재 실패·차단·임대 만료·한도 소진으로 기록된 항목이 없습니다.</Empty>
-              ) : (
-                <CompactList label="장애·지연 목록">
-                  {data.incidents.map((incident, index) => {
-                    const key = `${incident.type}-${incident.taskId ?? incident.bindingId ?? index}`
-                    return (
-                      <CompactRow
-                        key={key}
-                        title={incident.title}
-                        status={{
-                          label: incident.severity,
-                          tone:
-                            incident.severity === 'critical'
-                              ? 'badge--danger'
-                              : incident.severity === 'warning'
-                                ? 'badge--warn'
-                                : 'badge--muted',
-                        }}
-                        meta={[incident.type, formatTime(incident.at)]}
-                        open={detail.selectedId === key}
-                        onOpen={detail.openFrom(key)}
-                      />
-                    )
-                  })}
-                </CompactList>
-              )}
-            </section>
-
-            <section className="card" aria-labelledby="ops-unobservable-title">
-              <div className="card-head">
-                <h2 id="ops-unobservable-title" className="card-title">
-                  관측할 수 없는 것
-                </h2>
-                <Badge tone="badge--muted">한계 명시</Badge>
-              </div>
-              <ul className="list">
-                {data.unobservable.map((line) => (
-                  <li key={line}>{line}</li>
                 ))}
-              </ul>
-              <PermissionNote>
-                조용한 화면은 건강함의 증거가 아닙니다. 마지막 관측 시각이 오래되면 그 사실이 먼저 보여야 합니다.
-                업무 상태는 {taskStatusLabel('claimed')}·{taskStatusLabel('blocked')} 등 서버 상태 이름 그대로
-                표시합니다.
-              </PermissionNote>
-            </section>
+              </CompactList>
+            )}
+            <p className="card-meta">{formatTime(data.observedAt)} 기준</p>
+          </section>
 
-            {selectedIncident ? (
-              <DetailSheet
-                eyebrow={`장애·지연 · ${selectedIncident.type}`}
-                title={selectedIncident.title}
-                meta={formatTime(selectedIncident.at)}
-                badge={
-                  <Badge
-                    tone={
-                      selectedIncident.severity === 'critical'
-                        ? 'badge--danger'
-                        : selectedIncident.severity === 'warning'
-                          ? 'badge--warn'
-                          : 'badge--muted'
-                    }
-                  >
-                    {selectedIncident.severity}
-                  </Badge>
-                }
-                onClose={detail.close}
-                returnFocusRef={detail.triggerRef}
-              >
-                <DetailList
-                  items={[
-                    { label: '종류', value: selectedIncident.type },
-                    { label: '심각도', value: selectedIncident.severity },
-                    { label: '대상', value: selectedIncident.title },
-                    { label: '내용', value: selectedIncident.detail },
-                    { label: '시각', value: formatTime(selectedIncident.at) },
-                  ]}
-                />
-                <div className="btn-row">
-                  {selectedIncident.taskId ? (
-                    <Link className="btn" to={`/tasks?query=${encodeURIComponent(selectedIncident.title)}`}>
-                      업무 보기
-                    </Link>
-                  ) : null}
-                  <Link className="btn btn--ghost" to="/tasks?status=failed">
-                    실패 업무
-                  </Link>
-                </div>
-              </DetailSheet>
-            ) : null}
-          </>
+          <QueueCard data={data} />
+        </>
+      ) : null}
+
+      <section className="card" aria-labelledby="ops-verification-title">
+        <h2 id="ops-verification-title" className="card-title">
+          AI 연결 {bindings.data ? `${bindings.data.count}개` : ''}
+        </h2>
+        <ApiFailure error={bindings.error} onRetry={bindings.reload} />
+        {bindings.data && rows.length === 0 ? (
+          <Empty>
+            등록된 AI 연결이 없습니다. <Link to="/apps">앱 연결</Link>에서 등록하면 여기에 보입니다.
+          </Empty>
         ) : null}
-      </AdminGate>
+        {rows.length > 0 ? (
+          <CompactList label="AI 연결 목록">
+            {rows.map((item) => {
+              const stage = verificationStage(item)
+              return (
+                <CompactRow
+                  key={item.id}
+                  title={item.agentName ?? '담당 AI 없음'}
+                  status={{ label: stage.label, tone: stage.tone }}
+                  meta={[item.appName ?? '앱 미등록', `마지막 접속 ${formatAgo(item.lastContactAt)}`]}
+                  open={detail.selectedId === item.id}
+                  onOpen={detail.openFrom(item.id)}
+                />
+              )
+            })}
+          </CompactList>
+        ) : null}
+        <details className="details">
+          <summary>이 상태가 뜻하는 것</summary>
+          <p className="subtle-note">
+            “로그인 확인”과 “업무 수행 확인”은 이 표에서 만들지 않습니다. 관리자가 상태를 점검해도 접속 시각이 바뀌기
+            때문에, 최근 접속은 AI가 직접 로그인했다는 증거가 아닙니다. 실제로 일했는지는 업무와 보고서로 확인합니다.
+          </p>
+          {data ? (
+            <ul className="bullet-list">
+              {data.unobservable.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
+        </details>
+      </section>
+
+      {incident ? (
+        <DetailSheet
+          eyebrow={INCIDENT_LABELS[incident.type] ?? incident.type}
+          title={incident.title}
+          meta={formatTime(incident.at)}
+          badge={<Badge tone={severityBadge(incident.severity)}>{severityLabel(incident.severity)}</Badge>}
+          onClose={detail.close}
+          returnFocusRef={detail.triggerRef}
+        >
+          <DetailList items={[{ label: '내용', value: failureLabel(incident.detail) ?? '기록 없음' }]} />
+          <div className="btn-row">
+            {incident.taskId ? (
+              <Link className="btn btn--primary" to={`/tasks?query=${incident.taskId}&open=${incident.taskId}`}>
+                업무 열기
+              </Link>
+            ) : (
+              <Link className="btn btn--primary" to="/apps">
+                앱 연결 열기
+              </Link>
+            )}
+          </div>
+        </DetailSheet>
+      ) : null}
+
+      {binding ? <BindingSheet binding={binding} detail={detail} /> : null}
     </>
+  )
+}
+
+function QueueCard({ data }: { data: OpsSummaryData }) {
+  const queue = data.tasks.queue
+  return (
+    <section className="card" aria-labelledby="ops-queue-title">
+      <div className="card-head">
+        <h2 id="ops-queue-title" className="card-title">
+          업무 흐름
+        </h2>
+        <Link to="/tasks">업무 열기</Link>
+      </div>
+      <div className="stat-row">
+        <Stat label="진행 중" value={queue.claimed} />
+        <Stat
+          label="바로 할 수 있음"
+          value={data.tasks.readyBacklog}
+          hint={data.tasks.oldestReadyAgeSeconds === null ? undefined : `가장 오래 ${formatAge(data.tasks.oldestReadyAgeSeconds)}`}
+        />
+        <Stat
+          label="승인 대기"
+          value={data.approvals.waiting}
+          hint={data.approvals.oldestWaitingSeconds === null ? undefined : `가장 오래 ${formatAge(data.approvals.oldestWaitingSeconds)}`}
+        />
+        <Stat
+          label="완료율 (7일)"
+          value={formatRate(data.completion.rate)}
+          hint={data.completion.measured ? `완료 ${data.completion.done7d} · 실패 ${data.completion.failed7d}` : '끝난 업무 없음'}
+        />
+      </div>
+      <details className="details">
+        <summary>자세한 숫자</summary>
+        <DetailList
+          items={[
+            { label: '결과 도착', value: `${queue.submitted}건` },
+            { label: '순서 대기', value: `${queue.waitingDependency}건` },
+            { label: '멈춤', value: `${queue.blocked}건` },
+            { label: '응답 없는 업무', value: `${queue.staleLeases}건` },
+            {
+              label: '응답 끊김 비율',
+              value: `${formatRate(data.leasing.timeoutRate)} (7일, ${data.leasing.leaseExpired7d} / ${data.leasing.claims7d})`,
+            },
+            { label: '결과 확인 필요', value: `${data.effects.effectUnknownTasks}건` },
+            { label: '다시 시도', value: `업무 ${data.retries.tasksRetried7d}건 · 모두 ${data.retries.retryCount7d}번 (7일)` },
+            { label: '활동 기록', value: `24시간에 ${data.events.last24h}건 · 경고 ${data.events.errorsLast24h}건` },
+            { label: '마지막 활동', value: formatTime(data.events.lastEventAt) },
+          ]}
+        />
+      </details>
+    </section>
+  )
+}
+
+function BindingSheet({ binding, detail }: { binding: BindingSummary; detail: ReturnType<typeof useDetailSelection> }) {
+  const stage = verificationStage(binding)
+  return (
+    <DetailSheet
+      eyebrow="AI 연결"
+      title={binding.agentName ?? '담당 AI 없음'}
+      meta={[binding.appName ?? '앱 미등록', binding.accountLabel].filter(Boolean).join(' · ')}
+      badge={<Badge tone={stage.tone}>{stage.label}</Badge>}
+      onClose={detail.close}
+      returnFocusRef={detail.triggerRef}
+    >
+      <p className="card-text">{stage.note}</p>
+      <DetailList
+        items={[
+          { label: '단계', value: lifecycleLabel(binding.lifecycle) },
+          { label: '지금 상태', value: availabilityLabel(binding.availability) },
+          { label: '마지막 접속', value: formatTime(binding.lastContactAt) },
+          { label: '상태 확인', value: formatTime(binding.availabilityObservedAt) },
+        ]}
+      />
+      <Link className="btn" to="/apps">
+        앱 연결에서 관리
+      </Link>
+    </DetailSheet>
   )
 }
 
@@ -369,13 +299,13 @@ const DAY_MS = 24 * 60 * 60 * 1000
  */
 function verificationStage(binding: BindingSummary): { label: string; tone: string; note: string } {
   if (binding.userDisabled) {
-    return { label: '사용자 중지', tone: 'badge--muted', note: '관리자가 중지한 바인딩입니다. 자동으로 다시 켜지 않습니다.' }
+    return { label: '직접 끔', tone: 'badge--muted', note: '관리자가 끈 연결입니다. 저절로 다시 켜지지 않습니다.' }
   }
   if (binding.lifecycle === 'eos' || binding.lifecycle === 'disabled') {
-    return { label: '종료·비활성', tone: 'badge--muted', note: '종료된 연결입니다. 신규 선점 대상이 아닙니다.' }
+    return { label: '종료·비활성', tone: 'badge--muted', note: '종료된 연결입니다. 새 업무를 받지 않습니다.' }
   }
   if (!binding.appName && !binding.accountLabel) {
-    return { label: '초기 설정 필요', tone: 'badge--muted', note: '앱·계정 label이 등록되지 않았습니다.' }
+    return { label: '초기 설정 필요', tone: 'badge--muted', note: '앱과 계정 이름이 등록되지 않았습니다.' }
   }
   if (binding.lifecycle === 'candidate' || binding.lifecycle === 'probation') {
     return {
@@ -388,33 +318,33 @@ function verificationStage(binding: BindingSummary): { label: string; tone: stri
     return {
       label: '확인 필요',
       tone: 'badge--warn',
-      note: '연결 오류가 보고되었습니다. 관측 주체가 실행자인지 관리자인지는 이 표에 없습니다.',
+      note: '연결 오류가 보고되었습니다. 앱 연결 화면에서 확인해 주세요.',
     }
   }
   if (binding.availability === 'quota_exhausted_confirmed') {
-    return { label: '확인 필요', tone: 'badge--warn', note: '확인된 한도 소진 기록이 있어 신규 배정이 막힐 수 있습니다.' }
+    return { label: '확인 필요', tone: 'badge--warn', note: 'AI 사용 한도를 다 썼다는 기록이 있어 새 업무를 받지 못할 수 있습니다.' }
   }
   if (binding.lastContactAt) {
     const age = Date.now() - new Date(binding.lastContactAt).getTime()
     if (Number.isFinite(age) && age <= DAY_MS) {
       return {
-        label: '가용 관측 · 접속 시각 기록',
+        label: '최근 접속 있음',
         tone: 'badge--wait',
-        note: '마지막 접속 시각이 24시간 안에 갱신되었습니다. 관리자 관측 호출도 이 값을 갱신하므로 로그인 확인은 아닙니다.',
+        note: '24시간 안에 접속 기록이 있습니다. 관리자가 점검해도 남는 기록이라 로그인 확인은 아닙니다.',
       }
     }
     return {
       label: '확인 필요',
       tone: 'badge--warn',
-      note: '마지막 접속 시각이 24시간을 넘었습니다. 지금 가용한지는 미확인입니다.',
+      note: '마지막 접속이 24시간을 넘었습니다. 지금 쓸 수 있는지는 확인되지 않았습니다.',
     }
   }
   if (binding.availabilityObservedAt) {
     return {
-      label: '가용 관측',
+      label: '상태만 확인됨',
       tone: 'badge--wait',
-      note: `가용성 ${availabilityLabel(binding.availability)} 관측만 있고 접속 시각 기록은 없습니다.`,
+      note: `‘${availabilityLabel(binding.availability)}’ 상태만 확인됐고 접속 기록은 없습니다.`,
     }
   }
-  return { label: '상태 미확인', tone: 'badge--muted', note: '접속·가용 관측 기록이 없습니다. 0으로 채우지 않습니다.' }
+  return { label: '상태 미확인', tone: 'badge--muted', note: '접속하거나 상태를 확인한 기록이 없습니다.' }
 }

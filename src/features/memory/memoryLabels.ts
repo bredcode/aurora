@@ -9,19 +9,32 @@
 export const TRUTH_LABELS: Record<string, string> = {
   user_directive: '사용자 지시',
   verified_fact: '검증된 사실',
-  observed: '관측',
-  inference: '추론',
+  observed: '직접 확인',
+  inference: '추측',
   unverified: '미확인',
-  disputed: '상충',
-  deprecated: '폐기',
+  disputed: '의견 다름',
+  deprecated: '안 씀',
+}
+
+const KNOWLEDGE_STATUS_LABELS: Record<string, string> = {
+  active: '사용 중',
+  superseded: '이전 버전',
+  proposed: '제안됨',
+  rejected: '반려됨',
+  deprecated: '안 씀',
+  archived: '보관',
+}
+
+export function knowledgeStatusLabel(value: string): string {
+  return KNOWLEDGE_STATUS_LABELS[value] ?? value
 }
 
 export const SCOPE_LABELS: Record<string, string> = {
   user: '사용자',
-  global: '전역 정책',
+  global: '전체 규칙',
   workspace: '워크스페이스',
   project: '프로젝트',
-  agent: '에이전트',
+  agent: 'AI 개인',
   task: '업무',
 }
 
@@ -36,9 +49,9 @@ export const SENSITIVITY_LABELS: Record<string, string> = {
 export const PROPOSAL_STATE_LABELS: Record<string, string> = {
   proposed: '제안',
   evaluating: '평가 중',
-  promoted: '승격',
+  promoted: '적용됨',
   rejected: '반려',
-  rolled_back: '원복',
+  rolled_back: '되돌림',
 }
 
 export const RISK_LABELS: Record<string, string> = {

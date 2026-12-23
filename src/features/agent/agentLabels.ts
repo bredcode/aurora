@@ -18,19 +18,31 @@ export const LIFECYCLE_LABELS: Record<string, string> = {
   probation: '수습',
   active: '활성',
   reserve: '예비',
-  disabled: '사용자 비활성',
-  eos: '종료(EOS)',
+  disabled: '직접 끔',
+  eos: '종료',
 }
 
 export const AVAILABILITY_LABELS: Record<string, string> = {
   unknown: '미확인',
-  available_observed: '가용 관측됨',
+  available_observed: '사용 가능 확인됨',
   busy: '사용 중',
   waiting: '대기',
-  quota_exhausted_confirmed: '한도 소진 확인',
-  connection_error_confirmed: '연결 오류 확인',
-  stale: '관측 오래됨',
-  blocked: '차단',
+  quota_exhausted_confirmed: '한도 소진',
+  connection_error_confirmed: '연결 오류',
+  stale: '확인한 지 오래됨',
+  blocked: '막힘',
+}
+
+const MODE_LABELS: Record<string, string> = {
+  web_pull: 'AI가 사이트에 와서 가져감',
+  scheduled: '앱의 예약 실행',
+  manual: '사람이 직접 실행',
+  api: 'API로 연결',
+}
+
+export function modeLabel(value: string | null | undefined): string {
+  if (!value) return '미확인'
+  return MODE_LABELS[value] ?? value
 }
 
 export function lifecycleLabel(value: string | null | undefined): string {

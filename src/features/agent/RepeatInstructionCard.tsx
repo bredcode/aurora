@@ -1,3 +1,4 @@
+import { FormDisclosure } from '../admin/ui'
 import { AGENT_REPEAT_INSTRUCTIONS, AGENT_SHORT_INSTRUCTIONS } from './instructions'
 
 export interface RepeatInstructionCardProps {
@@ -17,22 +18,16 @@ export interface RepeatInstructionCardProps {
  */
 export function RepeatInstructionCard({ onCopy, copiedKey, disabled }: RepeatInstructionCardProps) {
   return (
-    <section className="card" aria-labelledby="instruction-title">
-      <div className="card-head">
-        <h2 className="card-title" id="instruction-title">
-          외부 앱용 기본 반복 지침
-        </h2>
-        <span className="badge badge--muted">§9.4 표준</span>
-      </div>
+    <FormDisclosure title="AI 앱에 붙여 넣을 지침">
       <p className="card-text">
-        외부 AI 앱의 예약 실행 프롬프트에 붙여 넣습니다. 관리자 계정·비밀키·임대 토큰은 이 문장에 포함하지
-        않습니다. 앱이 긴 문장을 유지하지 못하면 아래 짧은 버전을 씁니다.
+        AI 앱의 예약 실행에 붙여 넣는 문장입니다. 긴 문장을 잘 못 따르는 앱에는 짧은 지침을 쓰세요. 비밀번호나 키는
+        들어 있지 않습니다.
       </p>
 
       <div className="field">
         <div className="card-head">
           <span className="label" id="instruction-standard-label">
-            표준 반복 지침
+            표준 지침
           </span>
           <button
             type="button"
@@ -52,7 +47,7 @@ export function RepeatInstructionCard({ onCopy, copiedKey, disabled }: RepeatIns
       <div className="field">
         <div className="card-head">
           <span className="label" id="instruction-short-label">
-            저성능 앱용 짧은 지침
+            짧은 지침
           </span>
           <button
             type="button"
@@ -68,6 +63,6 @@ export function RepeatInstructionCard({ onCopy, copiedKey, disabled }: RepeatIns
           {AGENT_SHORT_INSTRUCTIONS}
         </pre>
       </div>
-    </section>
+    </FormDisclosure>
   )
 }

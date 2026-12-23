@@ -10,7 +10,7 @@ import {
 } from '../../lib/preferences'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { bandBadge, bandLabel, failureLabel, formatBytes, formatPercent, taskStatusBadge, taskStatusLabel } from '../admin/labels'
-import { ApiFailure, Badge, Empty, Loading, Stat } from '../admin/ui'
+import { ApiFailure, Badge, Empty, FoldCard, Loading, Stat } from '../admin/ui'
 import { formatTime } from '../agent/agentLabels'
 
 const WIDGET_TITLES: Record<string, string> = {
@@ -30,12 +30,10 @@ const WIDGET_TITLES: Record<string, string> = {
  * Every number is the server's SQL aggregate. No AI wrote a summary here (§12.3).
  */
 export function HomeInsights() {
-  const [open, setOpen] = useState(false)
   return (
-    <details className="card home-insights" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="card-title">어제 요약과 숫자</summary>
-      {open ? <Insights /> : null}
-    </details>
+    <FoldCard title="어제 요약과 숫자">
+      <Insights />
+    </FoldCard>
   )
 }
 
@@ -122,7 +120,7 @@ function Insights() {
   }
 
   return (
-    <div className="home-insights-body">
+    <>
       <ApiFailure error={briefing.error ?? ops.error} />
       {!facts && !ops.data && (briefing.loading || ops.loading) ? <Loading /> : null}
       <section aria-labelledby="home-status-title">
@@ -181,6 +179,6 @@ function Insights() {
           })}
         </ul>
       ) : null}
-    </div>
+    </>
   )
 }

@@ -3,11 +3,11 @@ import { auroraApi, type NotificationSettingsData } from '../../lib/auroraApi'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 /**
- * Quiet-hours editor shared by /notifications and /settings (§12.3).
+ * Quiet-hours editor of /settings (§12.3).
  *
- * Email and web push are shown as unavailable and cannot be switched on here:
- * no delivery service is connected, and a toggle that pretends otherwise would
- * be a dead control.
+ * There is no switch for email or push: no delivery service is connected, and a
+ * checkbox that cannot do anything reads as if it were on (A45). The channels are
+ * left out of the call, so saving a time never changes them.
  */
 export function QuietHoursForm({
   client,
@@ -34,7 +34,6 @@ export function QuietHoursForm({
         quietEnd: end,
         timezone,
         criticalBypass,
-        channels: { web: true, email: false, push: false },
       })
       if (answer.ok && answer.data) onSaved(answer.message || '저장했습니다.', answer.data.notifications)
       else setError(answer.message)
@@ -53,7 +52,7 @@ export function QuietHoursForm({
       <div className="grid grid-2">
         <div className="field">
           <label className="label" htmlFor="quiet-start">
-            방해 금지 시작
+            시작
           </label>
           <input
             id="quiet-start"
@@ -65,7 +64,7 @@ export function QuietHoursForm({
         </div>
         <div className="field">
           <label className="label" htmlFor="quiet-end">
-            방해 금지 끝
+            끝
           </label>
           <input
             id="quiet-end"
@@ -94,24 +93,12 @@ export function QuietHoursForm({
           checked={criticalBypass}
           onChange={(event) => setCriticalBypass(event.target.checked)}
         />
-        긴급 알림은 방해 금지 시간에도 표시
+        긴급 알림은 이 시간에도 받기
       </label>
-      <fieldset className="fieldset">
-        <legend className="label">외부 채널</legend>
-        <label className="checkbox">
-          <input type="checkbox" checked disabled readOnly />
-          이메일 — 발송 서비스 미연결 (켜려면 연결·수신 테스트 후 정책 변경)
-        </label>
-        <label className="checkbox">
-          <input type="checkbox" checked={false} disabled readOnly />
-          웹푸시 — 사용자 승인·수신 테스트 전에는 꺼짐
-        </label>
-      </fieldset>
       <div className="btn-row">
         <button type="button" className="btn" onClick={() => void save()} disabled={busy}>
           {busy ? '저장 중…' : '방해 금지 시간 저장'}
         </button>
-        <span className="help">웹 알림 센터는 이 설정과 무관하게 항상 표시됩니다.</span>
       </div>
     </div>
   )

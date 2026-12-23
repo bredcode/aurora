@@ -4,7 +4,7 @@ import { auroraApi, type ApiEnvelope, type ResourceBudgetData } from '../../lib/
 import { useEnvelope } from '../../lib/useOperator'
 import { formatTime } from '../agent/agentLabels'
 import { formatBytes, formatPercent } from '../admin/labels'
-import { ApiFailure, Badge, Empty, Loading, PermissionNote, Stat } from '../admin/ui'
+import { ApiFailure, Badge, DetailList, Empty, Loading, PermissionNote, Stat } from '../admin/ui'
 
 const STAGE_LABELS: Record<string, string> = {
   normal: '정상 (50% 미만)',
@@ -14,6 +14,15 @@ const STAGE_LABELS: Record<string, string> = {
   protect_mode: '보호 모드 (90% 이상)',
   over_limit: '무료 한도 초과',
   unobserved: '미관측',
+}
+
+const QUOTA_LABELS: Record<string, string> = {
+  database: 'DB 크기',
+  egress: '데이터 전송량',
+  storage: '파일 저장소',
+  edgeFunctionCalls: 'Edge 함수 호출',
+  ciMinutes: 'GitHub 검사 시간',
+  hostingBuilds: '사이트 빌드 횟수',
 }
 
 function stageLabel(stage: string | null | undefined): string {
@@ -63,7 +72,7 @@ export function ResourceBudgetCard({ client, onChanged }: { client: SupabaseClie
     <section className="card" aria-labelledby="ops-budget-title">
       <div className="card-head">
         <h2 id="ops-budget-title" className="card-title">
-          무료 한도·보호 모드
+          무료 용량·보호 모드
         </h2>
         {data ? (
           <Badge tone={data.protectMode.active ? 'badge--danger' : 'badge--ok'}>
@@ -88,7 +97,7 @@ export function ResourceBudgetCard({ client, onChanged }: { client: SupabaseClie
               value={formatPercent(data.db.percent)}
               hint={`${formatBytes(data.db.observedBytes)} / ${formatBytes(data.db.limitBytes)}`}
             />
-            <Stat label="단계" value={stageLabel(data.db.stage)} hint="50·60·70·80·90% 기준" />
+            <Stat label="단계" value={stageLabel(data.db.stage)} />
             <Stat
               label="보호 모드 원인"
               value={
@@ -100,12 +109,12 @@ export function ResourceBudgetCard({ client, onChanged }: { client: SupabaseClie
                       ? '자동 + 수동'
                       : '없음'
               }
-              hint={data.protectMode.manual.updatedAt ? `수동 변경 ${formatTime(data.protectMode.manual.updatedAt)}` : '수동 변경 없음'}
+              hint={data.protectMode.manual.updatedAt ? `직접 바꾼 때 ${formatTime(data.protectMode.manual.updatedAt)}` : undefined}
             />
             <Stat
               label="검증된 백업"
               value={data.backup.verifiedManifestId ? '있음' : '없음'}
-              hint={data.backup.verifiedExportAt ? `export ${formatTime(data.backup.verifiedExportAt)}` : data.backup.note}
+              hint={data.backup.verifiedExportAt ? formatTime(data.backup.verifiedExportAt) : data.backup.note}
             />
           </div>
 
@@ -115,37 +124,26 @@ export function ResourceBudgetCard({ client, onChanged }: { client: SupabaseClie
               style={{ width: `${Math.min(100, Math.max(0, data.db.percent ?? 0))}%` }}
             />
           </div>
-          <p className="card-meta">{data.db.limitSource}</p>
           <p className="card-text">{data.protectMode.note}</p>
 
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">게이트</th>
-                  <th scope="col">상태</th>
-                  <th scope="col">집행 지점</th>
-                  <th scope="col">설명</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.gates.map((gate) => (
-                  <tr key={gate.category}>
-                    <td>{gate.label}</td>
-                    <td>
-                      <Badge tone={gate.allowed ? 'badge--ok' : 'badge--danger'}>
-                        {gate.allowed ? '허용' : '차단'}
-                      </Badge>
-                    </td>
-                    <td>
-                      <code className="code-inline">{gate.enforcedBy}</code>
-                    </td>
-                    <td>{gate.note}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ul className="bullet-list">
+            {data.nextSteps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ul>
+
+          <h3 className="card-title">보호 모드가 막는 일</h3>
+          <ul className="list">
+            {data.gates.map((gate) => (
+              <li key={gate.category} className="history-item">
+                <span className="list-row-head">
+                  <strong>{gate.label}</strong>
+                  <Badge tone={gate.allowed ? 'badge--ok' : 'badge--danger'}>{gate.allowed ? '허용' : '차단'}</Badge>
+                </span>
+                <span className="todo-meta">{gate.note}</span>
+              </li>
+            ))}
+          </ul>
 
           <div className="form">
             {data.protectMode.active ? (
@@ -154,7 +152,7 @@ export function ResourceBudgetCard({ client, onChanged }: { client: SupabaseClie
                   {busy ? '바꾸는 중…' : '보호 모드 끄기'}
                 </button>
                 <span className="muted">
-                  자동 보호 모드(용량 90%)는 용량을 줄이지 않으면 꺼지지 않습니다. 수동 보호 모드만 여기서 끕니다.
+                  직접 켠 보호 모드만 여기서 끌 수 있습니다. 용량이 90%를 넘어 저절로 켜진 것은 용량을 줄여야 꺼집니다.
                 </span>
               </div>
             ) : (
@@ -187,26 +185,24 @@ export function ResourceBudgetCard({ client, onChanged }: { client: SupabaseClie
             )}
           </div>
 
-          <ul className="list">
-            {data.nextSteps.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ul>
-
-          <p className="card-meta">
-            공급자 쿼터:{' '}
-            {data.providerQuotas
-              .map((quota) => `${quota.name}=${quota.state}`)
-              .join(' · ')}
-          </p>
+          <details className="details">
+            <summary>기술 정보</summary>
+            <DetailList
+              items={[
+                { label: '한도 근거', value: data.db.limitSource },
+                ...data.providerQuotas.map((quota) => ({
+                  label: QUOTA_LABELS[quota.name] ?? quota.name,
+                  value: quota.state === 'observed' ? '서버가 측정함' : '미확인 — Supabase·GitHub 화면에서 확인',
+                })),
+                ...data.gates.map((gate) => ({ label: gate.label, value: gate.enforcedBy })),
+              ]}
+            />
+          </details>
         </>
       ) : null}
 
       {!budget.loading && !data && !budget.error ? <Empty>예산을 불러오지 못했습니다.</Empty> : null}
-      <PermissionNote>
-        관측 시각 {data ? formatTime(data.observedAt) : '—'}. 이 서버는 DB 크기만 측정하며, egress·Storage·Edge·CI·호스팅
-        사용량은 대시보드 확인 전까지 미확인으로 둡니다.
-      </PermissionNote>
+      <p className="card-meta">{data ? formatTime(data.observedAt) : '—'} 기준. 서버는 DB 크기만 잴 수 있습니다.</p>
     </section>
   )
 }

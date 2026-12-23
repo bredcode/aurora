@@ -14,13 +14,15 @@ import {
 import { newRequestId } from '../../lib/requestId'
 import { formatTime } from '../agent/agentLabels'
 import {
+  knowledgeStatusLabel,
   scopeLabel,
   sensitivityLabel,
   shortBody,
   truthBadge,
   truthLabel,
 } from './memoryLabels'
-import { CompactList, CompactRow, DetailSheet } from '../admin/ui'
+import { CompactList, CompactRow, DetailSheet, FormDisclosure, PageHeader } from '../admin/ui'
+import { RichText } from '../admin/RichText'
 import { useDetailSelection } from '../admin/useDetailSelection'
 
 const SCOPES: KnowledgeScope[] = ['user', 'global', 'workspace', 'project', 'agent', 'task']
@@ -208,7 +210,7 @@ export function MemoryPage() {
       setTotal(result.data.total)
       setSearchNote(
         result.data.nextOffset !== null
-          ? `예산에 맞춰 ${result.data.count}건만 실었습니다. 다음 페이지 offset ${result.data.nextOffset}.`
+          ? `처음 ${result.data.count}건만 표시했습니다. 검색어를 더 자세히 적으면 좁혀집니다.`
           : null,
       )
       return
@@ -243,7 +245,7 @@ export function MemoryPage() {
     if (result.ok && result.data) {
       setMessage(
         result.data.conflict
-          ? `${result.message} 검증 업무 ${result.data.verifyTaskId ?? '—'}`
+          ? `${result.message} 확인 업무를 함께 만들었습니다.`
           : `${result.message} ${result.data.knowledge.key} (v${result.data.knowledge.version})`,
       )
       setForm((prev) => ({ ...prev, key: '', title: '', bodyMd: '', supersedesId: '', validUntil: '' }))
@@ -275,7 +277,8 @@ export function MemoryPage() {
     setBusy(null)
 
     if (result.ok && result.data) {
-      setMessage(`${result.message} ${result.data.knowledge.key} (${result.data.knowledge.status})`)
+      setMessage(result.message)
+      detail.close()
     } else {
       setError(`${result.message} (${result.code})`)
     }
@@ -287,15 +290,15 @@ export function MemoryPage() {
     }
   }
 
-  async function handleHistory() {
-    if (!client || !historyInput.key.trim()) return
+  async function handleHistory(input = historyInput) {
+    if (!client || !input.key.trim()) return
     setBusy('history')
     setError(null)
 
     const result = await auroraApi.listKnowledgeVersions(client, {
-      scope: historyInput.scope,
-      key: historyInput.key.trim(),
-      scopeEntityId: historyInput.scopeEntityId.trim() || null,
+      scope: input.scope,
+      key: input.key.trim(),
+      scopeEntityId: input.scopeEntityId.trim() || null,
     })
 
     setBusy(null)
@@ -318,34 +321,49 @@ export function MemoryPage() {
   const selectedMemory = detailKind === 'search' ? items.find((item) => item.id === detailId) ?? null : null
   const selectedConflict = detailKind === 'conflict' ? conflicts.find((item) => item.id === detailId) ?? null : null
 
+  const versionList =
+    versions.length > 0 ? (
+      <ul className="list" aria-label="이전 버전">
+        {versions.map((version) => (
+          <li key={version.id} className="history-item">
+            <span className="list-row-head">
+              <strong>
+                {version.version}번째 버전 · {knowledgeStatusLabel(version.status)}
+              </strong>
+              <span className={`badge ${truthBadge(version.truthState)}`}>{truthLabel(version.truthState)}</span>
+            </span>
+            <span className="todo-meta">{formatTime(version.createdAt)}</span>
+            <span>{shortBody(version.bodyMd, 200)}</span>
+            {isAdmin && version.status !== 'active' && version.truthState !== 'disputed' ? (
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => void handleResolve(version, 'restore')}
+                disabled={busy !== null}
+              >
+                이 버전으로 되돌리기
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    ) : null
+
   return (
     <>
-      <section className="page-head" aria-labelledby="memory-title">
-        <p className="page-eyebrow">기록 · 기억</p>
-        <h1 id="memory-title" className="page-title">
-          무엇을 기억하고, 무엇이 아직 사실인가
-        </h1>
-        <p className="page-lead">
-          스코프·민감도·truth_state·유효기간으로 기억을 찾고, 실행자가 올린 학습 제안을 관리자가 승인·반려·
-          폐기·원복합니다. 비밀값(secret)은 어떤 경우에도 기억으로 반환하지 않으며 저장도 거부합니다.
+      <PageHeader
+        title="기억"
+        lead="AI들이 함께 쓰는 지식입니다. AI가 기존 기억과 다른 내용을 올리면 덮어쓰지 않고 여기에서 결정을 기다립니다. 비밀번호 같은 비밀값은 저장되지 않습니다."
+      />
+      {!env.configured ? (
+        <p className="notice notice--warn">{envNote}</p>
+      ) : identityNote ? (
+        <p className="notice notice--warn">{identityNote}</p>
+      ) : session ? null : (
+        <p className="notice notice--warn">
+          로그인이 필요합니다. <Link to="/login">로그인</Link>
         </p>
-
-        {!env.configured ? (
-          <p className="notice notice--warn">{envNote}</p>
-        ) : session ? (
-          <p className={identityNote ? 'notice notice--warn' : 'notice notice--ok'}>
-            {identityNote
-              ? identityNote
-              : entity
-                ? `Supabase Auth 세션 확인 · 엔티티 ${entity.name} (${entity.role})`
-                : 'Supabase Auth 세션 확인 · 엔티티 조회 중'}
-          </p>
-        ) : (
-          <p className="notice notice--warn">
-            로그인 전입니다. <Link to="/login">/login</Link>에서 로그인하면 기억을 조회할 수 있습니다.
-          </p>
-        )}
-      </section>
+      )}
 
       {error ? (
         <p className="notice notice--warn" role="alert">
@@ -358,205 +376,17 @@ export function MemoryPage() {
         </p>
       ) : null}
 
-      <section className="card" aria-labelledby="memory-search-title">
-        <div className="card-head">
-          <h2 className="card-title" id="memory-search-title">
-            기억 검색
-          </h2>
-          <span className="badge badge--muted">
-            {total}건 · {budgetBytes / 1024}KiB 예산
-          </span>
-        </div>
-
-        <div className="field">
-          <label className="label" htmlFor="memory-query">
-            검색어
-          </label>
-          <input
-            id="memory-query"
-            name="query"
-            className="input"
-            value={query}
-            maxLength={100}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="키·제목·본문"
-          />
-        </div>
-
-        <fieldset className="field">
-          <legend className="label">스코프 필터</legend>
-          <div className="grid grid-2">
-            {SCOPES.map((scope) => (
-              <label className="label" key={scope} htmlFor={`scope-${scope}`}>
-                <input
-                  id={`scope-${scope}`}
-                  name="scope"
-                  type="checkbox"
-                  checked={scopes.includes(scope)}
-                  onChange={() => toggleScope(scope)}
-                />{' '}
-                {scopeLabel(scope)} ({scope})
-              </label>
-            ))}
-          </div>
-          <p className="help">아무것도 고르지 않으면 권한이 있는 모든 스코프를 봅니다.</p>
-        </fieldset>
-
-        <div className="grid grid-2">
-          <div className="field">
-            <label className="label" htmlFor="memory-truth">
-              truth_state 필터
-            </label>
-            <select
-              id="memory-truth"
-              name="truthState"
-              className="select"
-              value={truthFilter}
-              onChange={(event) => setTruthFilter(event.target.value)}
-            >
-              <option value="">전체</option>
-              {TRUTH_STATES.map((value) => (
-                <option key={value} value={value}>
-                  {truthLabel(value)} ({value})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label className="label" htmlFor="memory-budget">
-              입력 예산
-            </label>
-            <select
-              id="memory-budget"
-              name="budgetBytes"
-              className="select"
-              value={budgetBytes}
-              onChange={(event) => setBudgetBytes(Number(event.target.value))}
-            >
-              <option value={8192}>8KiB</option>
-              <option value={12288}>12KiB</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="field">
-          <label className="label" htmlFor="memory-expired">
-            <input
-              id="memory-expired"
-              name="includeExpired"
-              type="checkbox"
-              checked={includeExpired}
-              onChange={(event) => setIncludeExpired(event.target.checked)}
-            />{' '}
-            만료·기한 지난 기억도 표시
-          </label>
-          <p className="help">기본 조회는 유효기간이 지난 기억을 문맥에서 제외합니다.</p>
-        </div>
-
-        <div className="btn-row">
-          <button type="button" className="btn btn--primary" onClick={() => void runSearch(0)} disabled={busy !== null}>
-            {busy === 'search' ? '검색 중…' : '검색'}
-          </button>
-        </div>
-
-        {searchNote ? <p className="help">{searchNote}</p> : null}
-
-        {items.length === 0 ? (
-          <p className="card-text">조건에 맞는 기억이 없습니다.</p>
-        ) : (
-          <>
-          <CompactList label="기억 검색 결과">
-            {items.map((item) => (
-              <CompactRow
-                key={item.id}
-                title={item.title ?? item.key}
-                status={{ label: truthLabel(item.truthState), tone: truthBadge(item.truthState) }}
-                meta={[
-                  `${scopeLabel(item.scope)} · ${item.key} v${item.version}`,
-                  sensitivityLabel(item.sensitivity),
-                  item.expired ? '만료' : null,
-                ]}
-                open={detail.selectedId === `search:${item.id}`}
-                onOpen={detail.openFrom(`search:${item.id}`)}
-              />
-            ))}
-          </CompactList>
-          {selectedMemory ? (
-            <DetailSheet
-              eyebrow={`기억 · ${scopeLabel(selectedMemory.scope)}`}
-              title={selectedMemory.title ?? selectedMemory.key}
-              meta={`${selectedMemory.key} · v${selectedMemory.version} · ${sensitivityLabel(selectedMemory.sensitivity)}`}
-              badge={
-                <span className={`badge ${truthBadge(selectedMemory.truthState)}`}>
-                  {truthLabel(selectedMemory.truthState)}
-                </span>
-              }
-              onClose={detail.close}
-              returnFocusRef={detail.triggerRef}
-            >
-              <div className="chips">
-                <span className="chip">{scopeLabel(selectedMemory.scope)}</span>
-                <span className="chip">민감도 {sensitivityLabel(selectedMemory.sensitivity)}</span>
-                <span className="chip">
-                  유효 {formatTime(selectedMemory.validFrom)} → {formatTime(selectedMemory.validUntil)}
-                </span>
-                {selectedMemory.expired ? <span className="chip chip--warn">만료</span> : null}
-                <span className="chip">상태 {selectedMemory.status}</span>
-              </div>
-              <p className="card-text">{selectedMemory.bodyMd}</p>
-              {isAdmin ? (
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn btn--ghost"
-                    onClick={() => void handleResolve(selectedMemory, 'deprecate')}
-                    disabled={busy !== null || selectedMemory.status !== 'active'}
-                  >
-                    폐기 표시
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--ghost"
-                    onClick={() => {
-                      setHistoryInput({
-                        scope: selectedMemory.scope as KnowledgeScope,
-                        key: selectedMemory.key,
-                        scopeEntityId: selectedMemory.scopeEntityId ?? '',
-                      })
-                      setVersions([])
-                      detail.close()
-                    }}
-                  >
-                    버전 이력 보기
-                  </button>
-                </div>
-              ) : null}
-            </DetailSheet>
-          ) : null}
-          </>
-        )}
-      </section>
-
-      {isAdmin ? (
+      {isAdmin && conflicts.length > 0 ? (
         <section className="card" aria-labelledby="memory-conflict-title">
           <div className="card-head">
             <h2 className="card-title" id="memory-conflict-title">
-              기억 충돌 검토
+              결정이 필요한 기억
             </h2>
-            <span className={`badge ${conflicts.length > 0 ? 'badge--warn' : 'badge--ok'}`}>
-              {conflicts.length}건
-            </span>
+            <span className="badge badge--warn">{conflicts.length}건</span>
           </div>
-          <p className="card-text">
-            실행자가 같은 키에 다른 사실을 제안하면 활성 기억을 덮어쓰지 않고 <code>disputed</code> 제안과
-            VERIFY 업무를 만듭니다. 승인해야 새 버전이 활성화됩니다.
-          </p>
-
-          {conflicts.length === 0 ? (
-            <p className="help">검토할 충돌이 없습니다.</p>
-          ) : (
-            <>
-            <CompactList label="기억 충돌 목록">
+          <p className="card-text">AI가 지금 기억과 다른 내용을 올렸습니다. 승인하면 새 내용으로 바뀝니다.</p>
+          <>
+            <CompactList label="결정이 필요한 기억 목록">
               {conflicts.map((item) => (
                 <CompactRow
                   key={item.id}
@@ -564,7 +394,7 @@ export function MemoryPage() {
                   status={{ label: truthLabel(item.truthState), tone: truthBadge(item.truthState) }}
                   meta={[
                     item.key,
-                    `${scopeLabel(item.scope)} · 제안자 ${String(item.metadata.proposedBy ?? '—')}`,
+                    scopeLabel(item.scope),
                     formatTime(item.createdAt),
                   ]}
                   open={detail.selectedId === `conflict:${item.id}`}
@@ -574,7 +404,7 @@ export function MemoryPage() {
             </CompactList>
             {selectedConflict ? (
               <DetailSheet
-                eyebrow="기억 충돌 검토"
+                eyebrow="결정이 필요한 기억"
                 title={selectedConflict.title ?? selectedConflict.key}
                 meta={`${selectedConflict.key} · ${scopeLabel(selectedConflict.scope)} · 제안자 ${String(
                   selectedConflict.metadata.proposedBy ?? '—',
@@ -594,7 +424,7 @@ export function MemoryPage() {
                       onClick={() => void handleResolve(selectedConflict, 'accept')}
                       disabled={busy !== null}
                     >
-                      검증된 사실로 승인
+                      맞는 내용으로 승인
                     </button>
                     <button
                       type="button"
@@ -612,31 +442,209 @@ export function MemoryPage() {
                     {error}
                   </div>
                 ) : null}
-                <p className="card-text">{selectedConflict.bodyMd}</p>
+                <RichText text={selectedConflict.bodyMd} />
                 <p className="card-meta">제안 시각 {formatTime(selectedConflict.createdAt)}</p>
                 <p className="subtle-note">
-                  승인하면 새 버전이 활성화되고, 기존 활성 기억은 superseded로 남습니다. 반려하면 제안만 닫힙니다.
+                  승인하면 새 버전으로 바뀌고 이전 내용은 이력에 남습니다. 반려하면 이 제안만 닫힙니다.
                 </p>
               </DetailSheet>
             ) : null}
-            </>
-          )}
+          </>
         </section>
       ) : null}
 
-      {canPropose ? (
-        <section className="card" aria-labelledby="memory-propose-title">
-          <div className="card-head">
-            <h2 className="card-title" id="memory-propose-title">
-              기억 제안
-            </h2>
-            <span className="badge badge--muted">같은 키 충돌은 관리자 승인 필요</span>
+      <section className="card" aria-labelledby="memory-search-title">
+        <h2 className="card-title" id="memory-search-title">
+          기억 {total}건
+        </h2>
+
+        <form
+          className="search-row"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void runSearch(0)
+          }}
+        >
+          <label className="visually-hidden" htmlFor="memory-query">
+            검색어
+          </label>
+          <input
+            id="memory-query"
+            name="query"
+            className="input"
+            type="search"
+            enterKeyHint="search"
+            value={query}
+            maxLength={100}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="제목·내용에서 찾기"
+          />
+          <button type="submit" className="btn" disabled={busy !== null}>
+            {busy === 'search' ? '찾는 중…' : '찾기'}
+          </button>
+        </form>
+
+        <FormDisclosure title="조건 더 정하기">
+          <fieldset className="field">
+            <legend className="label">범위</legend>
+            <div className="grid grid-2">
+              {SCOPES.map((scope) => (
+                <label className="label" key={scope} htmlFor={`scope-${scope}`}>
+                  <input
+                    id={`scope-${scope}`}
+                    name="scope"
+                    type="checkbox"
+                    checked={scopes.includes(scope)}
+                    onChange={() => toggleScope(scope)}
+                  />{' '}
+                  {scopeLabel(scope)}
+                </label>
+              ))}
+            </div>
+            <p className="help">고르지 않으면 볼 수 있는 모든 범위를 찾습니다.</p>
+          </fieldset>
+
+          <div className="grid grid-2">
+            <div className="field">
+              <label className="label" htmlFor="memory-truth">
+                확실한 정도
+              </label>
+              <select
+                id="memory-truth"
+                name="truthState"
+                className="select"
+                value={truthFilter}
+                onChange={(event) => setTruthFilter(event.target.value)}
+              >
+                <option value="">전체</option>
+                {TRUTH_STATES.map((value) => (
+                  <option key={value} value={value}>
+                    {truthLabel(value)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="memory-budget">
+                한 번에 불러올 양
+              </label>
+              <select
+                id="memory-budget"
+                name="budgetBytes"
+                className="select"
+                value={budgetBytes}
+                onChange={(event) => setBudgetBytes(Number(event.target.value))}
+              >
+                <option value={8192}>8KiB</option>
+                <option value={12288}>12KiB</option>
+              </select>
+            </div>
           </div>
+
+          <div className="field">
+            <label className="label" htmlFor="memory-expired">
+              <input
+                id="memory-expired"
+                name="includeExpired"
+                type="checkbox"
+                checked={includeExpired}
+                onChange={(event) => setIncludeExpired(event.target.checked)}
+              />{' '}
+              기한이 지난 기억도 보기
+            </label>
+          </div>
+          <button type="button" className="btn" onClick={() => void runSearch(0)} disabled={busy !== null}>
+            이 조건으로 찾기
+          </button>
+        </FormDisclosure>
+
+        {searchNote ? <p className="help">{searchNote}</p> : null}
+
+        {items.length === 0 ? (
+          <p className="card-text">조건에 맞는 기억이 없습니다.</p>
+        ) : (
+          <>
+          <CompactList label="기억 검색 결과">
+            {items.map((item) => (
+              <CompactRow
+                key={item.id}
+                title={item.title ?? item.key}
+                status={{ label: truthLabel(item.truthState), tone: truthBadge(item.truthState) }}
+                meta={[
+                  scopeLabel(item.scope),
+                  item.key,
+                  item.expired ? '기한 지남' : null,
+                ]}
+                open={detail.selectedId === `search:${item.id}`}
+                onOpen={detail.openFrom(`search:${item.id}`)}
+              />
+            ))}
+          </CompactList>
+          {selectedMemory ? (
+            <DetailSheet
+              eyebrow={`기억 · ${scopeLabel(selectedMemory.scope)}`}
+              title={selectedMemory.title ?? selectedMemory.key}
+              meta={`${selectedMemory.key} · ${selectedMemory.version}번째 버전`}
+              badge={
+                <span className={`badge ${truthBadge(selectedMemory.truthState)}`}>
+                  {truthLabel(selectedMemory.truthState)}
+                </span>
+              }
+              onClose={detail.close}
+              returnFocusRef={detail.triggerRef}
+            >
+              <RichText text={selectedMemory.bodyMd} />
+              <p className="card-meta">
+                {[
+                  `공개 범위 ${sensitivityLabel(selectedMemory.sensitivity)}`,
+                  knowledgeStatusLabel(selectedMemory.status),
+                  selectedMemory.validUntil
+                    ? `${formatTime(selectedMemory.validUntil)}${selectedMemory.expired ? '에 기한이 지났습니다' : '까지 유효'}`
+                    : '기한 없음',
+                ].join(' · ')}
+              </p>
+              {isAdmin ? (
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={() => void handleResolve(selectedMemory, 'deprecate')}
+                    disabled={busy !== null || selectedMemory.status !== 'active'}
+                  >
+                    더 이상 쓰지 않기
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={() =>
+                      void handleHistory({
+                        scope: selectedMemory.scope as KnowledgeScope,
+                        key: selectedMemory.key,
+                        scopeEntityId: selectedMemory.scopeEntityId ?? '',
+                      })
+                    }
+                    disabled={busy !== null}
+                  >
+                    {busy === 'history' ? '불러오는 중…' : '이전 버전 보기'}
+                  </button>
+                </div>
+              ) : null}
+              {versions.some((version) => version.key === selectedMemory.key) ? versionList : null}
+            </DetailSheet>
+          ) : null}
+          </>
+        )}
+      </section>
+
+      {canPropose ? (
+        <FormDisclosure title="기억 추가하기">
+          <p className="card-text">같은 이름의 기억이 이미 있고 내용이 다르면, 바로 바뀌지 않고 관리자의 결정을 기다립니다.</p>
 
           <div className="grid grid-2">
             <div className="field">
               <label className="label" htmlFor="propose-scope">
-                스코프
+                범위
               </label>
               <select
                 id="propose-scope"
@@ -646,14 +654,14 @@ export function MemoryPage() {
               >
                 {SCOPES.filter((scope) => isAdmin || !['user', 'global'].includes(scope)).map((scope) => (
                   <option key={scope} value={scope}>
-                    {scopeLabel(scope)} ({scope})
+                    {scopeLabel(scope)}
                   </option>
                 ))}
               </select>
             </div>
             <div className="field">
               <label className="label" htmlFor="propose-truth">
-                truth_state
+                확실한 정도
               </label>
               <select
                 id="propose-truth"
@@ -665,7 +673,7 @@ export function MemoryPage() {
                   (value) => value !== 'disputed' && value !== 'deprecated' && (isAdmin || value !== 'user_directive'),
                 ).map((value) => (
                   <option key={value} value={value}>
-                    {truthLabel(value)} ({value})
+                    {truthLabel(value)}
                   </option>
                 ))}
               </select>
@@ -674,7 +682,7 @@ export function MemoryPage() {
 
           <div className="field">
             <label className="label" htmlFor="propose-key">
-              키
+              이름 (영문 키)
             </label>
             <input
               id="propose-key"
@@ -701,7 +709,7 @@ export function MemoryPage() {
 
           <div className="field">
             <label className="label" htmlFor="propose-body">
-              본문
+              내용
             </label>
             <textarea
               id="propose-body"
@@ -711,13 +719,13 @@ export function MemoryPage() {
               value={form.bodyMd}
               onChange={(event) => updateForm('bodyMd', event.target.value)}
             />
-            <p className="help">출처와 확인 시각을 함께 적습니다. 비밀번호·키 같은 값은 볼트에 두고 여기에 쓰지 않습니다.</p>
+            <p className="help">출처와 확인한 때를 함께 적어 주세요. 비밀번호나 키는 적지 마세요.</p>
           </div>
 
           <div className="grid grid-2">
             <div className="field">
               <label className="label" htmlFor="propose-sensitivity">
-                sensitivity
+                공개 범위
               </label>
               <select
                 id="propose-sensitivity"
@@ -733,7 +741,7 @@ export function MemoryPage() {
             </div>
             <div className="field">
               <label className="label" htmlFor="propose-until">
-                유효 종료(선택)
+                언제까지 유효한가요? (선택)
               </label>
               <input
                 id="propose-until"
@@ -747,17 +755,16 @@ export function MemoryPage() {
 
           <div className="field">
             <label className="label" htmlFor="propose-supersedes">
-              이전 버전 ID (선택)
+              바꿀 이전 버전 ID (선택)
             </label>
             <input
               id="propose-supersedes"
               className="input"
               value={form.supersedesId}
               onChange={(event) => updateForm('supersedesId', event.target.value)}
-              placeholder="명시적 버전 교체 시 활성 버전 id"
             />
             <p className="help">
-              비우면 같은 키의 활성 기억과 충돌하는지 서버가 먼저 검사합니다. 충돌 시 자동으로 덮어쓰지 않습니다.
+              비워 두면 서버가 같은 이름의 기억과 다른지 먼저 확인합니다.
             </p>
           </div>
 
@@ -768,24 +775,18 @@ export function MemoryPage() {
               onClick={() => void handlePropose()}
               disabled={busy !== null || !form.key.trim() || !form.bodyMd.trim()}
             >
-              {busy === 'propose' ? '제안 중…' : '기억 제안'}
+              {busy === 'propose' ? '저장 중…' : '기억 저장'}
             </button>
           </div>
-        </section>
+        </FormDisclosure>
       ) : null}
 
-      <section className="card" aria-labelledby="memory-history-title">
-        <div className="card-head">
-          <h2 className="card-title" id="memory-history-title">
-            버전 이력
-          </h2>
-          <span className="badge badge--muted">이전 버전은 지워지지 않습니다</span>
-        </div>
+      <FormDisclosure title="이름으로 이전 버전 찾기">
 
         <div className="grid grid-2">
           <div className="field">
             <label className="label" htmlFor="history-scope">
-              이력 스코프
+              찾을 범위
             </label>
             <select
               id="history-scope"
@@ -797,14 +798,14 @@ export function MemoryPage() {
             >
               {SCOPES.map((scope) => (
                 <option key={scope} value={scope}>
-                  {scopeLabel(scope)} ({scope})
+                  {scopeLabel(scope)}
                 </option>
               ))}
             </select>
           </div>
           <div className="field">
             <label className="label" htmlFor="history-scope-entity">
-              scope entity id (선택)
+              대상 ID (선택)
             </label>
             <input
               id="history-scope-entity"
@@ -817,7 +818,7 @@ export function MemoryPage() {
 
         <div className="field">
           <label className="label" htmlFor="history-key">
-            이력 키
+            기억 이름 (영문 키)
           </label>
           <input
             id="history-key"
@@ -834,38 +835,12 @@ export function MemoryPage() {
             onClick={() => void handleHistory()}
             disabled={busy !== null || !historyInput.key.trim()}
           >
-            {busy === 'history' ? '조회 중…' : '이력 조회'}
+            {busy === 'history' ? '찾는 중…' : '이전 버전 찾기'}
           </button>
         </div>
 
-        {versions.length > 0 ? (
-          <ul className="list">
-            {versions.map((version) => (
-              <li key={version.id}>
-                <strong>v{version.version}</strong> · {version.status}{' '}
-                <span className={`badge ${truthBadge(version.truthState)}`}>{truthLabel(version.truthState)}</span>
-                <div className="task-meta">
-                  {formatTime(version.createdAt)} ·{' '}
-                  {version.supersedesId ? `이전 버전 ${version.supersedesId}` : '최초 버전'}
-                </div>
-                <p className="card-text">{shortBody(version.bodyMd, 200)}</p>
-                {isAdmin && version.status !== 'active' && version.truthState !== 'disputed' ? (
-                  <button
-                    type="button"
-                    className="btn btn--ghost"
-                    onClick={() => void handleResolve(version, 'restore')}
-                    disabled={busy !== null}
-                  >
-                    이 버전으로 원복
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="help">키를 입력해 과거 버전을 확인합니다.</p>
-        )}
-      </section>
+        {versionList}
+      </FormDisclosure>
     </>
   )
 }
