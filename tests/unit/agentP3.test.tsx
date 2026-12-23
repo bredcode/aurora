@@ -270,7 +270,8 @@ describe('/agent P3', () => {
       expect.objectContaining({ p_task_id: 'task-1', p_request_id: expect.any(String) }),
     )
 
-    expect(screen.getAllByText(/바인딩 A/).length).toBeGreaterThan(0)
+    // Bindings are the last request of the first load.
+    expect((await screen.findAllByText(/바인딩 A/)).length).toBeGreaterThan(0)
     expect(screen.getAllByText('미확인').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/임대 토큰/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/있음 \(화면·복사문에 표시하지 않음\)/).length).toBeGreaterThan(0)
@@ -386,7 +387,10 @@ describe('/agent P3', () => {
     await screen.findByText(/새로고침 전 임대를 복원했습니다/)
     window.localStorage.setItem('aurora:draft:user-1:task-1', '{"title":"임시"}')
 
-    await user.click(screen.getByRole('button', { name: '로그아웃' }))
+    // Locked until the first load is done; a click before that does nothing.
+    const leave = screen.getByRole('button', { name: '로그아웃' })
+    await waitFor(() => expect(leave).toBeEnabled())
+    await user.click(leave)
 
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1))
     expect(await screen.findByText(/로그아웃했습니다/)).toBeInTheDocument()

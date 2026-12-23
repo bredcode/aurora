@@ -278,7 +278,7 @@ describe('/chat — the open conversation is in the address', () => {
 
     expect(client.rpc).toHaveBeenCalledWith('v1_submit_user_input', expect.objectContaining({ p_text: '실패한 조사를 다시 해 줘' }))
     expect(await screen.findByText('요청을 접수했습니다.')).toBeInTheDocument()
-    expect(address()).toBe('/chat?thread=thread-1')
+    await waitFor(() => expect(address()).toBe('/chat?thread=thread-1'))
   })
 
   it('asks another AI to check a delivered result through a real verification task', async () => {

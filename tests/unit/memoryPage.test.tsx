@@ -218,7 +218,7 @@ describe('/memory', () => {
     expect(within(list).getByText('사용자 지시')).toBeInTheDocument()
     expect(within(list).getByText(/워크스페이스/)).toBeInTheDocument()
     expect(within(list).getByText(/기한 지남/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '결정이 필요한 기억' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '결정이 필요한 기억' })).toBeInTheDocument()
     // The disputed body is one tap in, inside its own detail sheet.
     const user = userEvent.setup()
     await user.click(within(list).getByRole('button', { name: /창고 수령/ }))
@@ -296,7 +296,7 @@ describe('/memory', () => {
     expect(await screen.findAllByRole('dialog')).toHaveLength(1)
     expect(screen.getByRole('dialog')).toHaveTextContent(/토요일 수령은 공식 공지로 확인되지 않았다/)
 
-    const conflicts = screen.getByRole('list', { name: '결정이 필요한 기억 목록' })
+    const conflicts = await screen.findByRole('list', { name: '결정이 필요한 기억 목록' })
     await user.click(within(conflicts).getByRole('button', { name: /창고 수령/ }))
     const sheets = await screen.findAllByRole('dialog')
     expect(sheets).toHaveLength(1)

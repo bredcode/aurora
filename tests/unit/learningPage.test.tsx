@@ -206,7 +206,8 @@ describe('/learning', () => {
     expect(await screen.findByRole('heading', { name: '개선 제안' })).toBeInTheDocument()
     expect(await screen.findByText('공고 확인 순서 개선')).toBeInTheDocument()
     expect(screen.getByText(/직접 결정 필요/)).toBeInTheDocument()
-    expect(screen.getByText(/항목 25% 측정/)).toBeInTheDocument()
+    // Evaluations come from their own request.
+    expect(await screen.findByText(/항목 25% 측정/)).toBeInTheDocument()
     expect(screen.getByText('20 / 100')).toBeInTheDocument()
     // No freeze means no notice; it appears only while a freeze is on.
     expect(screen.queryByText(/변경을 멈춘 기간입니다/)).not.toBeInTheDocument()

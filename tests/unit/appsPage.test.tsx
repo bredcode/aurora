@@ -224,10 +224,11 @@ describe('/apps', () => {
     renderPage()
 
     expect(await screen.findByRole('heading', { name: '연결된 AI 앱' })).toBeInTheDocument()
-    const list = screen.getByRole('list', { name: '연결된 AI 앱 목록' })
+    // The heading is there while the lists are still on their way.
+    const list = await screen.findByRole('list', { name: '연결된 AI 앱 목록' })
     expect(within(list).getByRole('button', { name: /Agent One/ })).toBeInTheDocument()
     expect(within(list).getByRole('button', { name: /Agent Two/ })).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: '내 AI 연결' })).getByText(/바인딩 A/)).toBeInTheDocument()
+    expect(await within(await screen.findByRole('region', { name: '내 AI 연결' })).findByText(/바인딩 A/)).toBeInTheDocument()
 
     await user.click(screen.getByText('새 앱을 확인할 때 볼 것'))
     expect(await screen.findByText(/증거가 없으면 확인된 앱으로 치지 않습니다/)).toBeInTheDocument()

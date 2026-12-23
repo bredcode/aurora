@@ -293,6 +293,13 @@ function setupClient(
 }
 
 /** The card an external AI reads to know what it holds. */
+/** The button stays locked until the first load is done; a click before that does nothing. */
+async function clickNextTask(user: ReturnType<typeof userEvent.setup>) {
+  const next = screen.getByRole('button', { name: '다음 업무' })
+  await waitFor(() => expect(next).toBeEnabled())
+  await user.click(next)
+}
+
 const myState = () => within(screen.getByRole('region', { name: '내 상태' }))
 
 describe('/agent against the mocked v1 RPCs', () => {
@@ -587,7 +594,7 @@ describe('/agent A26 pick-next current work', () => {
     renderPage()
 
     await screen.findByText('이력 업무')
-    await user.click(screen.getByRole('button', { name: '다음 업무' }))
+    await clickNextTask(user)
 
     expect(await screen.findByText(/업무를 가져왔습니다/)).toBeInTheDocument()
     // '내 상태'가 claim 응답의 일감과 임대 토큰을 계속 가리킨다.
@@ -609,7 +616,7 @@ describe('/agent A26 pick-next current work', () => {
       ...TASK_CLAIMED, id: 'task-next', title: '제한으로 회수된 일감', priority: 55,
       leaseToken: 'lease-token-fixture',
     }
-    setupClient({
+    const { client } = setupClient({
       state: { task: history, entityRole: 'agent' },
       claimNextTask: claimed,
       listAfterClaimNext: [history],
@@ -619,8 +626,12 @@ describe('/agent A26 pick-next current work', () => {
     renderPage()
 
     await screen.findByText('이력 업무')
-    await user.click(screen.getByRole('button', { name: '다음 업무' }))
+    await clickNextTask(user)
 
+    // 가져온 뒤 서버에 임대를 다시 물은 다음이어야 "사라졌다"는 확인에 뜻이 있다.
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith('v1_list_agent_tasks', expect.objectContaining({ p_status: 'claimed' })),
+    )
     // 캐시된 제목·payload가 권한 철회 뒤에도 남지 않는다.
     await waitFor(() => expect(screen.queryByText(/제한으로 회수된 일감/)).not.toBeInTheDocument())
     expect(screen.queryByText(/있음 \(화면·복사문에 표시하지 않음\)/)).not.toBeInTheDocument()
@@ -645,7 +656,7 @@ describe('/agent A26 pick-next current work', () => {
     renderPage()
 
     await screen.findByText('이력 업무')
-    await user.click(screen.getByRole('button', { name: '다음 업무' }))
+    await clickNextTask(user)
     expect(await myState().findByText('이전 계정 일감 · 진행 중')).toBeInTheDocument()
 
     // null을 거치지 않는 계정 전환.

@@ -294,7 +294,8 @@ describe('/planning', () => {
 
     expect(await screen.findByText('요청: 무료 웹서비스 수익 기회')).toBeInTheDocument()
     expect(await screen.findByText('고위험 실행')).toBeInTheDocument()
-    expect(screen.getByText('통합 사업 검토')).toBeInTheDocument()
+    // The graph is a second request, sent once the list has named its first plan.
+    expect(await screen.findByText('통합 사업 검토')).toBeInTheDocument()
     expect(screen.getAllByText('승인 대기').length).toBeGreaterThan(0)
     const flow = within(screen.getByRole('region', { name: '전체 흐름' }))
     expect(flow.getByText('순서 대기')).toBeInTheDocument()
