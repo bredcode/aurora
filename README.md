@@ -3,7 +3,7 @@
 > Intelligence in motion.
 
 사람이 목표를 입력하면 가용한 AI 에이전트가 정해진 실행 기회에 업무를 **가져가(pull)** 분해·수행·검증·보고하는 운영센터입니다.
-P0~P8의 코드와 화면을 갖췄고, 지금은 실제로 쓰면서 고치는 단계입니다(A01~A45). 사이트는 Cloudflare Pages에
+P0~P8의 코드와 화면을 갖췄고, 지금은 실제로 쓰면서 고치는 단계입니다(A01~A47). 사이트는 Cloudflare Pages에
 올라가 있고 AI들이 `v1_agent_api`로 업무를 가져갑니다(D-079·D-105의 운영 기록). **어떤 마이그레이션까지 운영 DB에
 적용했는지는 저장소에 남은 기록이 없습니다.** 새 파일을 적용하기 전에 RUNBOOK 2-9의 확인 SQL로 먼저 확인하세요.
 
@@ -52,10 +52,10 @@ P0~P8의 코드와 화면을 갖췄고, 지금은 실제로 쓰면서 고치는 
 
 **아직 안 되는 것 (미검증/미구현)**
 
-- **A45 마이그레이션 운영 미적용** — `20261223100000_a45_flow_fixes_and_home_overview.sql`. A44(`20261222140000_…`) 다음에 승인 후 사용자가 SQL Editor에서 적용합니다(RUNBOOK 2-9). 새 환경은 `supabase/README.md`의 순서로 처음부터 적용합니다
+- **A47 마이그레이션 운영 미적용** — `20261223150000_a47_empty_search_path.sql`. 함수 설정만 바꾸는 예방 정리입니다. 승인 후 적용합니다(RUNBOOK 2-10). A44·A45 는 2026-12-23 운영 DB 에 적용했습니다(`ops/2026-12-23-a44-a45/DEPLOY.md`). 새 환경은 `supabase/README.md`의 순서로 처음부터 적용합니다
 - **기존 `event-entries` 실제 전환 0건** — P8은 원장·수집·비교·단위 전환/원복 경로를 INTEGRATION·UNIT·CLI로 검증했지만, 실제 레거시 표 읽기(소유자 내보내기)와 레거시 예약 중지는 사용자 손이 필요하고 아직 하지 않았습니다. 레거시 운영은 그대로입니다(D-006)
 - 앱별 실측 미착수 — 등록은 `/apps` 폼 또는 `supabase/seed/0002_app_bindings.sql.example`(관리자 1회 SQL), 판정은 전부 `not_tested`
-- Cron 두 개(만료 임대 회수·읽기 예약)의 등록 기록 없음 (RUNBOOK 2-3·2-9)
+- 읽기 예약 Cron 미등록 — `/ops?view=schedule` 의 예약을 쓸 때 등록합니다(RUNBOOK 2-9). 만료 임대 회수 Cron 은 2026-12-23 등록했습니다(`ops/2026-12-23-pg-cron/DEPLOY.md`)
 - 실제 외부 AI 앱 1개 이상의 예약 → 접속 → claim → submit 왕복 (P0 게이트, 미완료)
 - 에이전트 전용 Auth 계정·실행 바인딩 분리, effect_key를 실제 외부 실행·영수증 대조에 연결하는 경로, workspace 범위 긴급 정지(멤버십 레지스트리 필요)
 - 자동 백업·실데이터 복원 — 코드·로컬 검증은 P7, 실제 실행은 사용자 승인 뒤 (RUNBOOK 8)
@@ -122,7 +122,7 @@ src/
   domain/                 상태 머신 등 공통 규칙(UI 미러)
   styles/                 디자인 토큰·전역 스타일
 supabase/
-  migrations/             P1~P8·A01~A45 테이블·RLS·RPC
+  migrations/             P1~P8·A01~A47 테이블·RLS·RPC
   seed/                   관리자 엔티티 1회 부트스트랩 템플릿
   README.md               적용 순서·보안 경계
 tests/unit/               페이지·API 단위 테스트 (MOCK/UNIT)

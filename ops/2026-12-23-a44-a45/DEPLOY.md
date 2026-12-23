@@ -70,6 +70,7 @@
 - 새 인덱스 3개 존재. `app_private.safe_uuid` 1개.
 - 새 `public` 함수 4개의 anon execute 전부 `false` · authenticated execute 전부 `true`.
 - `app_private`/`public` SECURITY DEFINER 함수 중 빈 `search_path` 설정이 없는 것 0개.
+  - 정정(2026-12-23, D-108): 이 확인은 `search_path` 설정이 **아예 없는** 함수가 0개라는 뜻이다. 값이 `public` 인 함수는 저장소 기준 94개 있었고 A47 에서 비운다.
 
 ### 에이전트 폴링
 
