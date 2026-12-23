@@ -27,8 +27,8 @@
   --bg-subtle: #eef1fb;
   --bg-sunken: #e7ecfa;
   --ink: #0f1230;
-  --ink-soft: #4b5275;
-  --ink-muted: #6f7695;
+  --ink-soft: #434a6b;
+  --ink-muted: #5a617f;
   --line: #dfe4f3;
   --line-strong: #c7cfe8;
 
@@ -38,6 +38,7 @@
   --blue-ink: #1f5fae;
   --danger: #c93a4c;
   --danger-bg: #fdeef0;
+  --danger-fill: #c42b40;
   --ok: #12855f;
   --ok-bg: #e7f8f1;
 
@@ -57,8 +58,11 @@
   --glass-blur: 16px;
 
   /* Type */
-  --font-sans: 'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, -apple-system,
-    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  /* The phone's own Korean face first. No web font is downloaded (A45): it would cost
+     a phone several hundred kilobytes before the first word, and a font that is
+     named but never served only pretends to be used. */
+  --font-sans: -apple-system, 'Apple SD Gothic Neo', 'Pretendard Variable', 'Pretendard', 'Noto Sans KR',
+    'Malgun Gothic', system-ui, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
 
   /* Shape & depth — cards 16~20px, controls 12px, chips full pill */
@@ -110,8 +114,8 @@
     --bg-subtle: #1b2143;
     --bg-sunken: #080b1b;
     --ink: #eef1ff;
-    --ink-soft: #b9c0e0;
-    --ink-muted: #8f97bd;
+    --ink-soft: #c6cce8;
+    --ink-muted: #a7afd1;
     --line: #262d52;
     --line-strong: #39416e;
 
@@ -121,6 +125,7 @@
     --blue-ink: #a6ccff;
     --danger: #ff8fa0;
     --danger-bg: #3a1620;
+    --danger-fill: #c42b40;
     --ok: #66e0b6;
     --ok-bg: #12302a;
 
@@ -148,8 +153,8 @@
   --bg-subtle: #eef1fb;
   --bg-sunken: #e7ecfa;
   --ink: #0f1230;
-  --ink-soft: #4b5275;
-  --ink-muted: #6f7695;
+  --ink-soft: #434a6b;
+  --ink-muted: #5a617f;
   --line: #dfe4f3;
   --line-strong: #c7cfe8;
 
@@ -159,6 +164,7 @@
   --blue-ink: #1f5fae;
   --danger: #c93a4c;
   --danger-bg: #fdeef0;
+  --danger-fill: #c42b40;
   --ok: #12855f;
   --ok-bg: #e7f8f1;
 
@@ -185,8 +191,8 @@
   --bg-subtle: #1b2143;
   --bg-sunken: #080b1b;
   --ink: #eef1ff;
-  --ink-soft: #b9c0e0;
-  --ink-muted: #8f97bd;
+  --ink-soft: #c6cce8;
+  --ink-muted: #a7afd1;
   --line: #262d52;
   --line-strong: #39416e;
 
@@ -196,6 +202,7 @@
   --blue-ink: #a6ccff;
   --danger: #ff8fa0;
   --danger-bg: #3a1620;
+  --danger-fill: #c42b40;
   --ok: #66e0b6;
   --ok-bg: #12302a;
 

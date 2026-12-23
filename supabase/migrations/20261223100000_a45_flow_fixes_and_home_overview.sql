@@ -2660,7 +2660,7 @@ AS $function$
          where r.task_id = t.id
          order by r.created_at desc
          limit 1
-      ), '보고된 사유가 없습니다.'),
+      ), '기록된 이유가 없습니다.'),
     t.id,
     null::uuid,
     true,
@@ -2684,7 +2684,7 @@ AS $function$
          where r.task_id = t.id and r.kind = 'result'
          order by r.created_at desc
          limit 1
-      ), '이유가 기록되지 않았습니다.'),
+      ), '기록된 이유가 없습니다.'),
     t.id,
     null::uuid,
     false,
@@ -2873,7 +2873,7 @@ begin
                     where v.kind = 'VERIFY' and v.verification_target_task_id = t.id and v.status = 'submitted')
     union all
     -- 4) 아직 확인하지 않은 실패·멈춤·긴급 알림. 확인하면 목록에서 빠진다.
-    select 3, 'problem', n.id, n.task_id, coalesce(t.title, n.title), n.summary,
+    select 3, 'problem', n.id, n.task_id, coalesce(t.title, n.title), nullif(n.summary, '기록된 이유가 없습니다.'),
            n.severity, n.last_seen_at, null, false,
            (select e.name from app_private.entities e
              where e.id = coalesce(t.claimed_by, t.author_agent_id, t.assigned_to)),

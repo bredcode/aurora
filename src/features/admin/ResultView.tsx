@@ -1,0 +1,120 @@
+import type { ReactNode } from 'react'
+import { RichText } from './RichText'
+
+/** Where an agent puts the main text; the first one present is shown without a heading. */
+const TEXT_KEYS = ['body', 'text', 'markdown', 'answer', 'content']
+
+/** Bookkeeping, not content. It stays in the raw copy below the result. */
+const HIDDEN_KEYS = new Set(['schema', 'restrictedToAdmin', 'summary', ...TEXT_KEYS])
+
+const KEY_LABELS: Record<string, string> = {
+  completed: '끝낸 일',
+  done: '끝낸 일',
+  results: '결과',
+  findings: '발견한 것',
+  items: '항목',
+  sources: '출처',
+  sourceUrl: '출처',
+  links: '링크',
+  url: '링크',
+  limitations: '한계',
+  risks: '위험',
+  blockers: '막힌 것',
+  pending: '남은 일',
+  remaining: '남은 일',
+  nextSteps: '다음 할 일',
+  next_steps: '다음 할 일',
+  notes: '메모',
+  evidence: '근거',
+  claims: '확인한 내용',
+  claim: '내용',
+  verdict: '판정',
+  reason: '이유',
+  title: '제목',
+  status: '상태',
+  observedAt: '확인한 시각',
+  completion: '진행 정도',
+  round: '회차',
+  independent: '다른 AI가 확인',
+  partialOutcome: '여기까지 한 것',
+}
+
+const VALUE_LABELS: Record<string, string> = {
+  pass: '통과',
+  pass_with_caveat: '조건부 통과',
+  needs_revision: '수정 필요',
+  disputed: '의견이 엇갈림',
+  unverifiable: '확인 불가',
+  true: '예',
+  false: '아니요',
+}
+
+/** Internal ids and counters that mean nothing on a phone. */
+const isInternal = (key: string) => HIDDEN_KEYS.has(key) || /(Id|_id|Ids|Hash|Version|Limit)$/.test(key)
+
+const isEmpty = (value: unknown) =>
+  value === null ||
+  value === undefined ||
+  value === '' ||
+  (Array.isArray(value) && value.length === 0) ||
+  (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)
+
+/**
+ * A result as something to read. A report body is whatever JSON the agent sent, so
+ * this shows its text first and every other field under a Korean heading. The screens
+ * used to print the JSON itself, or only its hash (A45).
+ */
+export function ResultView({ body, summary }: { body: Record<string, unknown> | null | undefined; summary?: string }) {
+  const record = body ?? {}
+  const textKey = TEXT_KEYS.find((key) => typeof record[key] === 'string' && (record[key] as string).trim())
+  const nested = TEXT_KEYS.map((key) => record[key]).find(
+    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+  ) as Record<string, unknown> | undefined
+  const text = textKey ? (record[textKey] as string) : null
+  const fields = Object.entries({ ...record, ...nested }).filter(([key, value]) => !isInternal(key) && !isEmpty(value))
+
+  return (
+    <div className="result-block">
+      {summary && summary.trim() !== text?.trim() ? <p className="result-summary">{summary}</p> : null}
+      {text ? <RichText text={text} /> : null}
+      {fields.map(([key, value]) => (
+        <section key={key}>
+          <h4 className="result-heading">{KEY_LABELS[key] ?? key}</h4>
+          <Value value={value} depth={0} />
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function Value({ value, depth }: { value: unknown; depth: number }): ReactNode {
+  if (typeof value === 'string') return <RichText text={VALUE_LABELS[value] ?? value} />
+  if (typeof value === 'number') return <p>{value.toLocaleString('ko-KR')}</p>
+  if (typeof value === 'boolean') return <p>{VALUE_LABELS[String(value)]}</p>
+  // A few levels cover real reports; anything deeper is data, shown as data.
+  if (depth >= 3) return <pre className="pre-block">{JSON.stringify(value, null, 2)}</pre>
+  if (Array.isArray(value)) {
+    return (
+      <ul>
+        {value.map((item, index) => (
+          <li key={index}>
+            <Value value={item} depth={depth + 1} />
+          </li>
+        ))}
+      </ul>
+    )
+  }
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => !isEmpty(item))
+  return (
+    <dl className="result-fields">
+      {entries.map(([key, item]) => (
+        <div key={key}>
+          <dt>{KEY_LABELS[key] ?? key}</dt>
+          <dd>
+            <Value value={item} depth={depth + 1} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}

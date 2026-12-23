@@ -265,7 +265,8 @@ export interface HeartbeatInput {
 
 export interface ReviewInput {
   taskId: string
-  decision: 'done' | 'rework' | 'blocked' | 'reopen'
+  /** `reopen_without_failed` drops predecessors that ended in failure or cancellation (A45). */
+  decision: 'done' | 'rework' | 'blocked' | 'reopen' | 'reopen_without_failed'
   note?: string | null
   requestId?: string | null
 }
@@ -327,6 +328,9 @@ export interface ThreadMessage {
   authorEntityId: string
   authorName: string | null
   createdAt: string
+  /** A45: set on a `result` message — the task that produced it. */
+  taskTitle?: string
+  taskStatus?: string
 }
 
 export interface MessageListData {
@@ -466,6 +470,82 @@ export interface ApprovalSummary extends TaskSummary {
 
 export interface ApprovalListData {
   approvals: ApprovalSummary[]
+  count: number
+}
+
+export type AttentionKind = 'approval' | 'agent_request' | 'check' | 'problem'
+
+/** One thing that waits for the person. `id` is a task, a request or an alert, by kind. */
+export interface AttentionItem {
+  kind: AttentionKind | (string & {})
+  id: string
+  taskId: string | null
+  title: string
+  detail: string | null
+  severity: string
+  at: string | null
+  expiresAt: string | null
+  expired: boolean
+  agentName: string | null
+  /** For `agent_request` the requested action, for `problem` the alert category. */
+  actionType: string | null
+  failureCode: string | null
+}
+
+export interface HomeOverviewData {
+  attention: AttentionItem[]
+  counts: {
+    total: number
+    approvals: number
+    agent_requests: number
+    checks: number
+    problems: number
+    active: number
+    waiting: number
+    resultsToday: number
+    unreadNotifications: number
+  }
+  results: {
+    reportId: string
+    taskId: string | null
+    title: string
+    summary: string
+    agentName: string | null
+    taskStatus: string | null
+    verified: boolean
+    createdAt: string
+  }[]
+  active: {
+    taskId: string
+    title: string
+    kind: string
+    agentName: string | null
+    startedAt: string | null
+    lastHeartbeatAt: string | null
+    progressNote: string | null
+  }[]
+  agents: { id: string; name: string; handle: string | null; lastSeenAt: string | null; working: boolean }[]
+  emergencyStop: { reason: string | null; scope: string | null; activatedAt: string } | null
+  generatedAt: string
+}
+
+export interface AgentRequest {
+  id: string
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | (string & {})
+  title: string
+  summary: string
+  actionType: string
+  taskId: string | null
+  taskTitle?: string | null
+  payload: Record<string, unknown>
+  requester: { id: string; handle: string | null; name: string } | null
+  decision: { by: { name: string } | null; note: string | null; at: string | null }
+  createdAt: string
+  expiresAt: string
+}
+
+export interface AgentRequestListData {
+  requests: AgentRequest[]
   count: number
 }
 
@@ -798,7 +878,7 @@ export interface AppRegistrationData {
 }
 
 const SCHEMA_NOT_DEPLOYED_MESSAGE =
-  'DB에 v1 RPC가 아직 없습니다. supabase/migrations 적용 전이면 마이그레이션을 먼저 적용해야 합니다.'
+  '서버 DB에 이 기능이 아직 없습니다. 최신 DB 업데이트(마이그레이션)를 적용하면 열립니다.'
 const NETWORK_ERROR_MESSAGE = '서버에 연결하지 못했습니다. 네트워크와 Supabase 주소를 확인하세요.'
 
 function failure<T>(code: string, message: string, data: T | null = null): ApiEnvelope<T> {
@@ -1073,7 +1153,8 @@ export const auroraApi = {
     client: RpcClient,
     input: {
       taskId: string
-      decision: 'approve' | 'reject'
+      /** `renew` restarts the deadline of an unchanged request; it is not an approval (A45). */
+      decision: 'approve' | 'reject' | 'renew'
       note?: string | null
       payloadHash?: string | null
       requestId?: string | null
@@ -1095,6 +1176,31 @@ export const auroraApi = {
 
   listApprovals: (client: RpcClient, limit = 25) =>
     callAurora<ApprovalListData>(client, 'v1_list_approvals', { p_limit: limit }),
+
+  /** A45: everything the home screen needs in one call. */
+  getHomeOverview: (client: RpcClient, limit = 20) =>
+    callAurora<HomeOverviewData>(client, 'v1_home_overview', { p_limit: limit }),
+
+  /** A45: approvals and questions an agent raised in the middle of its work (A43). */
+  listAgentRequests: (client: RpcClient, status: 'pending' | 'decided' | 'all' = 'pending', limit = 30) =>
+    callAurora<AgentRequestListData>(client, 'v1_list_agent_requests', { p_status: status, p_limit: limit }),
+
+  resolveAgentRequest: (
+    client: RpcClient,
+    input: { id: string; decision: 'approve' | 'reject'; note?: string | null },
+  ) =>
+    callAurora<AgentRequest>(client, 'v1_resolve_agent_request', {
+      p_approval_id: input.id,
+      p_decision: input.decision,
+      p_note: input.note ?? null,
+    }),
+
+  requestVerification: (client: RpcClient, input: { taskId: string; note?: string | null; requestId?: string | null }) =>
+    callAurora<{ verifyTaskId: string; status: string; created: boolean }>(client, 'v1_request_verification', {
+      p_task_id: input.taskId,
+      p_note: input.note ?? null,
+      p_request_id: input.requestId ?? null,
+    }),
 
   searchKnowledge: (client: RpcClient, input: KnowledgeSearchInput = {}) =>
     callAurora<KnowledgeSearchData>(client, 'v1_search_knowledge', {
@@ -1744,6 +1850,8 @@ export interface NotificationItem {
   snoozed: boolean
   reopened: boolean
   stillActive: boolean
+  /** A45: when the cause was seen to be gone; null while it still holds. */
+  resolvedAt?: string | null
   meta: Record<string, unknown>
 }
 

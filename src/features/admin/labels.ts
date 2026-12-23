@@ -1,16 +1,20 @@
 /**
  * Shared labels for the admin menus. They name server values; they never decide
  * them. An unknown value is shown as-is rather than guessed into a nicer word.
+ *
+ * One word per state on every screen (A45): the same task used to read "진행 중" on
+ * the home, "실행 중" in the list and `claimed` on the worker page.
  */
+import { failureEntry } from '../../domain/failureCode'
 
 export const TASK_STATUS_LABELS: Record<string, string> = {
-  waiting_dependency: '선행 대기',
+  waiting_dependency: '순서 대기',
   waiting_approval: '승인 대기',
   open: '대기',
-  claimed: '실행 중',
-  submitted: '제출됨',
+  claimed: '진행 중',
+  submitted: '결과 도착',
   done: '완료',
-  blocked: '차단',
+  blocked: '멈춤',
   cancelled: '취소',
   failed: '실패',
 }
@@ -18,6 +22,69 @@ export const TASK_STATUS_LABELS: Record<string, string> = {
 export function taskStatusLabel(value: string | null | undefined): string {
   if (!value) return '—'
   return TASK_STATUS_LABELS[value] ?? value
+}
+
+/** What the state means for the person reading it. */
+export const TASK_STATUS_NOTES: Record<string, string> = {
+  waiting_dependency: '먼저 끝나야 할 업무를 기다리고 있습니다.',
+  waiting_approval: '결과가 나왔고, 승인하면 완료됩니다.',
+  open: '아직 맡은 AI가 없습니다. 조건이 맞는 AI가 가져갑니다.',
+  claimed: 'AI가 작업하고 있습니다.',
+  submitted: '결과가 나왔습니다. 확인하면 완료로 바뀝니다.',
+  done: '끝난 업무입니다.',
+  blocked: '문제가 생겨 멈췄습니다. 원인을 해결한 뒤 다시 열 수 있습니다.',
+  cancelled: '취소한 업무입니다.',
+  failed: '여러 번 시도했지만 실패했습니다.',
+}
+
+export const TASK_KIND_LABELS: Record<string, string> = {
+  PLAN: '계획',
+  EXECUTE: '실행',
+  VERIFY: '검증',
+  SYNTHESIZE: '종합',
+  MAINTENANCE: '정비',
+  SMOKE: '점검',
+}
+
+export function taskKindLabel(value: string | null | undefined): string {
+  if (!value) return '—'
+  return TASK_KIND_LABELS[value] ?? value
+}
+
+/** The reason without its code; the code stays in the technical details. */
+export function failureLabel(code: string | null | undefined): string | null {
+  if (!code) return null
+  return failureEntry(code)?.label.replace(/ \([A-Z_]+\)$/, '') ?? code
+}
+
+export const RISK_LABELS: Record<string, string> = { LOW: '낮음', MEDIUM: '보통', HIGH: '높음', BLOCKED: '금지' }
+
+export function riskLabel(value: string | null | undefined): string {
+  if (!value) return '미지정'
+  return RISK_LABELS[value] ?? value
+}
+
+export const REQUEST_ACTION_LABELS: Record<string, string> = {
+  general: '승인 요청',
+  question: '질문',
+  drive_upload: '드라이브 업로드',
+  external_post: '외부 게시',
+  spend: '비용 지출',
+  account: '계정',
+  delete: '삭제',
+  publish: '공개',
+}
+
+export function requestActionLabel(value: string | null | undefined): string {
+  if (!value) return '승인 요청'
+  return REQUEST_ACTION_LABELS[value] ?? value
+}
+
+export const ENTITY_STATUS_LABELS: Record<string, string> = { active: '활동', paused: '쉬는 중', archived: '보관' }
+
+export function entityStatusLabel(value: string | null | undefined): string {
+  if (!value) return '—'
+  return ENTITY_STATUS_LABELS[value] ?? value
 }
 
 export function taskStatusBadge(value: string | null | undefined): string {
@@ -70,8 +137,8 @@ export function severityBadge(value: string | null | undefined): string {
 export const CATEGORY_LABELS: Record<string, string> = {
   approval: '승인',
   failure: '실패',
-  blocked: '차단',
-  effect_unknown: '효과 미확인',
+  blocked: '멈춤',
+  effect_unknown: '결과 확인 필요',
   quota: '한도',
   connection: '연결',
   queue: '대기열',
@@ -139,8 +206,8 @@ export const REPORT_STATUS_LABELS: Record<string, string> = {
   draft: '초안',
   submitted: '제출',
   verified: '검증됨',
-  disputed: '분쟁',
-  superseded: '대체됨',
+  disputed: '이견 있음',
+  superseded: '새 결과로 바뀜',
   archived: '보관',
 }
 
@@ -198,6 +265,27 @@ export const GOAL_STATUS_LABELS: Record<string, string> = {
 export function goalStatusLabel(value: string | null | undefined): string {
   if (!value) return '—'
   return GOAL_STATUS_LABELS[value] ?? value
+}
+
+/** "3분 전" for something recent, the date once it is older than a week. */
+export function formatAgo(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return '—'
+  const at = new Date(iso).getTime()
+  if (Number.isNaN(at)) return '—'
+  const minutes = Math.round((now - at) / 60_000)
+  if (minutes < 1 && minutes > -1) return '방금'
+  const past = minutes > 0
+  const size = Math.abs(minutes)
+  const unit =
+    size < 60
+      ? `${size}분`
+      : size < 60 * 24
+        ? `${Math.round(size / 60)}시간`
+        : size < 60 * 24 * 7
+          ? `${Math.round(size / (60 * 24))}일`
+          : null
+  if (unit) return past ? `${unit} 전` : `${unit} 뒤`
+  return new Date(at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })
 }
 
 /** Human duration for a metric in seconds; null stays "계산 불가". */

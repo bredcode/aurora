@@ -125,11 +125,6 @@ a {
   letter-spacing: 0.32em;
 }
 
-.brand-sub {
-  font-size: 0.72rem;
-  color: var(--ink-muted);
-  letter-spacing: 0.08em;
-}
 
 .nav {
   display: flex;
@@ -142,23 +137,13 @@ a {
   scrollbar-color: var(--line-strong) transparent;
 }
 
-/* A cut-off menu row should read as "there is more", not as a broken label. */
-.sidebar .nav {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
-}
-
 .app-shell--rail .sidebar .nav {
   scrollbar-width: none;
-  mask-image: none;
-  -webkit-mask-image: none;
 }
 
 .nav-label {
-  font-size: 0.7rem;
+  font-size: 0.8125rem;
   font-weight: 650;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
   color: var(--ink-muted);
   padding: 0 var(--space-3);
   margin-bottom: var(--space-1);
@@ -169,12 +154,12 @@ a {
   grid-template-columns: 22px minmax(0, 1fr);
   align-items: center;
   gap: var(--space-2);
-  min-height: 40px;
-  padding: var(--space-2) var(--space-3);
+  min-height: 36px;
+  padding: 5px var(--space-3);
   border-radius: var(--radius-sm);
   color: var(--ink-soft);
   text-decoration: none;
-  font-size: 0.94rem;
+  font-size: 1rem;
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
@@ -209,31 +194,20 @@ a {
 }
 
 .nav-hint {
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The 252px sidebar keeps one line per menu; the fullscreen menu has room for
-   the hint beside the label. */
-.sidebar .nav-hint {
-  display: none;
-}
-
-/* The fullscreen menu has room for the hint beside the label, but the hint is
-   capped so a long one can never squeeze the menu name out of view. */
-.menu-sheet .nav-link {
-  grid-template-columns: 22px minmax(0, 1fr) minmax(0, 45%);
-}
 
 .sidebar-foot {
   margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
 }
 
@@ -268,13 +242,6 @@ a {
   min-width: 0;
 }
 
-.topbar-kicker {
-  font-size: 0.68rem;
-  font-weight: 650;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-}
 
 .topbar-page {
   font-size: 1rem;
@@ -284,7 +251,7 @@ a {
 
 /* Kept for pages that still render a plain title line. */
 .topbar-title {
-  font-size: 0.92rem;
+  font-size: 0.9375rem;
   color: var(--ink-muted);
 }
 
@@ -307,10 +274,8 @@ a {
 }
 
 .page-eyebrow {
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   font-weight: 650;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
   color: var(--ink-muted);
 }
 
@@ -356,11 +321,11 @@ a {
 
 .card-text {
   color: var(--ink-soft);
-  font-size: 0.94rem;
+  font-size: 1rem;
 }
 
 .card-meta {
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   color: var(--ink-muted);
 }
 
@@ -385,7 +350,7 @@ a {
   gap: 6px;
   padding: 2px 10px;
   border-radius: var(--radius-pill);
-  font-size: 0.76rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   border: 1px solid transparent;
   max-inline-size: 100%;
@@ -432,7 +397,7 @@ a {
   color: var(--ink);
   font: inherit;
   font-weight: 600;
-  font-size: 0.92rem;
+  font-size: 0.9375rem;
   padding: 10px 16px;
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -537,7 +502,7 @@ fieldset.form {
 }
 
 .label {
-  font-size: 0.88rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   color: var(--ink);
 }
@@ -551,7 +516,7 @@ fieldset.form {
 .textarea,
 .select {
   font: inherit;
-  font-size: 0.95rem;
+  font-size: 1rem;
   color: var(--ink);
   background: var(--bg);
   border: 1px solid var(--line-strong);
@@ -573,12 +538,12 @@ fieldset.form {
 }
 
 .help {
-  font-size: 0.79rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
 }
 
 .error-text {
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--danger);
 }
 
@@ -588,7 +553,7 @@ fieldset.form {
   background: var(--bg-subtle);
   border-radius: var(--radius-sm);
   padding: var(--space-3) var(--space-4);
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
   color: var(--ink-soft);
 }
 
@@ -611,7 +576,7 @@ fieldset.form {
 
 .code-block {
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   line-height: 1.6;
   background: var(--bg-subtle);
   border: 1px solid var(--line);
@@ -629,7 +594,7 @@ fieldset.form {
   flex-direction: column;
   gap: var(--space-2);
   color: var(--ink-soft);
-  font-size: 0.94rem;
+  font-size: 1rem;
 }
 
 /* Task queue on /agent: a radio per task so a keyboard-only app can pick one. */
@@ -653,7 +618,7 @@ fieldset.form {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: 0.94rem;
+  font-size: 1rem;
   font-weight: 600;
   color: var(--ink);
   cursor: pointer;
@@ -668,7 +633,7 @@ fieldset.form {
 .task-meta {
   margin: var(--space-1) 0 0;
   padding-left: 1.6rem;
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
@@ -686,7 +651,7 @@ fieldset.form {
   display: grid;
   grid-template-columns: 22px 1fr;
   gap: var(--space-3);
-  font-size: 0.92rem;
+  font-size: 0.9375rem;
   color: var(--ink-soft);
 }
 
@@ -700,7 +665,7 @@ fieldset.form {
   border-radius: 50%;
   background: color-mix(in srgb, var(--aurora-violet) 16%, transparent);
   color: var(--violet-ink);
-  font-size: 0.74rem;
+  font-size: 0.8125rem;
   font-weight: 700;
 }
 
@@ -708,7 +673,7 @@ fieldset.form {
   display: grid;
   grid-template-columns: fit-content(40%) minmax(0, 1fr);
   gap: var(--space-1) var(--space-4);
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
   color: var(--ink-soft);
 }
 
@@ -745,7 +710,7 @@ fieldset.form {
   background: var(--bg-subtle);
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -760,12 +725,6 @@ fieldset.form {
   margin: 0;
 }
 
-.footer-note {
-  font-size: 0.78rem;
-  color: var(--ink-muted);
-  padding: var(--space-4) var(--space-6) var(--space-6);
-  border-top: 1px solid var(--line);
-}
 
 /* ---------- Responsive ----------
    One phone breakpoint for the whole file. Two `@media (max-width: 900px)`
@@ -880,9 +839,6 @@ fieldset.form {
   background: var(--bg-subtle);
 }
 
-.nav-empty {
-  padding: 0 var(--space-3);
-}
 
 .nav-group {
   display: flex;
@@ -907,7 +863,7 @@ fieldset.form {
   border: none;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 0.95rem;
+  font-size: 1rem;
   cursor: pointer;
   padding: 8px;
   border-radius: var(--radius-sm);
@@ -958,7 +914,7 @@ fieldset.form {
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   color: var(--danger);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   line-height: 1.4;
   box-shadow: var(--shadow-md);
 }
@@ -971,9 +927,7 @@ fieldset.form {
 /* Collapsed rail: icons only, labels clipped so links keep their names. */
 .app-shell--rail .sidebar .brand-text,
 .app-shell--rail .sidebar .nav-label,
-.app-shell--rail .sidebar .nav-hint,
 .app-shell--rail .sidebar .search-field,
-.app-shell--rail .sidebar .nav-empty,
 .app-shell--rail .sidebar .star,
 .app-shell--rail .sidebar .sidebar-foot {
   display: none;
@@ -1060,7 +1014,7 @@ fieldset.form {
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--line);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
 }
 
@@ -1114,7 +1068,7 @@ fieldset.form {
 }
 
 .stat-label {
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
   letter-spacing: 0.04em;
 }
@@ -1126,7 +1080,7 @@ fieldset.form {
 }
 
 .stat-hint {
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
   line-height: 1.35;
 }
@@ -1142,7 +1096,7 @@ fieldset.form {
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius-md);
   color: var(--ink-muted);
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
 }
 
 .muted {
@@ -1201,7 +1155,7 @@ fieldset.form {
   border-radius: var(--radius-pill);
   background: var(--bg-subtle);
   border: 1px solid var(--line);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ink-soft);
   text-decoration: none;
 }
@@ -1232,7 +1186,7 @@ fieldset.form {
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.88rem;
+  font-size: 0.9375rem;
 }
 
 .table th,
@@ -1244,10 +1198,8 @@ fieldset.form {
 }
 
 .table thead th {
-  font-size: 0.76rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .progress {
@@ -1275,7 +1227,7 @@ fieldset.form {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
   color: var(--ink-soft);
 }
 
@@ -1311,7 +1263,7 @@ fieldset.form {
 
 .details summary {
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--ink-soft);
 }
 
@@ -1322,7 +1274,7 @@ fieldset.form {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   line-height: 1.5;
   max-height: 320px;
   overflow: auto;
@@ -1385,7 +1337,7 @@ fieldset.form {
 
 .thread-meta,
 .thread-preview {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
 }
 
@@ -1430,12 +1382,12 @@ fieldset.form {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-2);
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .timeline-text {
   white-space: pre-wrap;
-  font-size: 0.92rem;
+  font-size: 0.9375rem;
 }
 
 .timeline-head time { display: inline-block; }
@@ -1559,7 +1511,7 @@ fieldset.form {
   gap: var(--space-1) var(--space-3);
   padding: 6px 0;
   border-bottom: 1px dashed color-mix(in srgb, var(--danger) 18%, var(--line));
-  font-size: 0.92rem;
+  font-size: 0.9375rem;
 }
 
 .alert-item:last-child {
@@ -1608,7 +1560,7 @@ fieldset.form {
   background: var(--bg-elevated);
   color: var(--ink-soft);
   font: inherit;
-  font-size: 0.88rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -1628,7 +1580,7 @@ fieldset.form {
 }
 
 .filter-chip-count {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: inherit;
   background: color-mix(in srgb, var(--bg-elevated) 70%, transparent);
@@ -1663,7 +1615,7 @@ fieldset.form {
 }
 
 .person-meta {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
@@ -1687,13 +1639,13 @@ fieldset.form {
 .avatar--md {
   width: 38px;
   height: 38px;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .avatar--sm {
   width: 30px;
   height: 30px;
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
 }
 
 .detail-list {
@@ -1709,7 +1661,7 @@ fieldset.form {
   gap: var(--space-3);
   padding: 6px 0;
   border-bottom: 1px dashed var(--line);
-  font-size: 0.88rem;
+  font-size: 0.9375rem;
 }
 
 .detail-row:last-child {
@@ -1760,7 +1712,7 @@ fieldset.form {
   background: transparent;
   color: var(--ink-soft);
   font: inherit;
-  font-size: 0.84rem;
+  font-size: 0.875rem;
   font-weight: 600;
   padding: 6px 12px;
   border-radius: var(--radius-pill);
@@ -1776,7 +1728,7 @@ fieldset.form {
 }
 
 .composer-hint {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
 }
 
@@ -1842,7 +1794,7 @@ fieldset.form {
 }
 
 .subtle-note {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
 }
 
@@ -1907,7 +1859,7 @@ fieldset.form {
 
 .compact-status {
   flex: none;
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   padding: 1px 8px;
 }
 
@@ -1923,7 +1875,7 @@ fieldset.form {
 }
 
 .compact-title {
-  font-size: 0.94rem;
+  font-size: 1rem;
   font-weight: 650;
   line-height: 1.35;
   color: var(--ink);
@@ -1937,7 +1889,7 @@ fieldset.form {
   flex-wrap: wrap;
   gap: 0 var(--space-3);
   min-width: 0;
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   line-height: 1.4;
   color: var(--ink-muted);
 }
@@ -1991,10 +1943,8 @@ fieldset.form {
 }
 
 .detail-sheet-eyebrow {
-  font-size: 0.68rem;
+  font-size: 0.8125rem;
   font-weight: 650;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--ink-muted);
 }
 
@@ -2010,7 +1960,7 @@ fieldset.form {
 }
 
 .detail-sheet-meta {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
@@ -2080,6 +2030,380 @@ fieldset.form {
   }
 }
 
+/* ---------- Readability pass (A45) ----------
+   Shared shapes of the to-do style screens: a row is a sentence a person can read
+   without opening it, and anything that is only needed now and then is folded. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.notice {
+  display: flow-root;
+}
+
+.notice .btn {
+  margin-top: var(--space-2);
+}
+
+.btn--small {
+  min-height: 40px;
+  padding: 6px 12px;
+  font-size: 0.9375rem;
+}
+
+.topbar-bell,
+.bottom-nav-icon {
+  position: relative;
+}
+
+.topbar-bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+}
+
+.count-bubble {
+  position: absolute;
+  top: -4px;
+  left: calc(50% + 4px);
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--danger-fill);
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-bell .count-bubble {
+  top: 3px;
+}
+
+.nav-group + .nav-group {
+  margin-top: var(--space-2);
+}
+
+.nav-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.nav-fold > summary::-webkit-details-marker,
+.home-insights > summary::-webkit-details-marker,
+.form-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-fold > summary::after,
+.home-insights > summary::after,
+.form-disclosure > summary::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.nav-fold[open] > summary::after,
+.home-insights[open] > summary::after,
+.form-disclosure[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.app-shell--rail .nav-fold > summary {
+  justify-content: center;
+}
+
+/* A star on every row is noise until the row is being pointed at or tabbed to. */
+@media (hover: hover) {
+  .sidebar .star:not(.star--on) {
+    opacity: 0;
+  }
+
+  .sidebar .nav-item:hover .star,
+  .sidebar .star:focus-visible {
+    opacity: 1;
+  }
+}
+
+.home-head {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.home-date {
+  color: var(--ink-soft);
+}
+
+.home-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.home-side {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.todo-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.home-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.home-counts a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-list,
+.result-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.todo,
+.result-list > li {
+  border-top: 1px solid var(--line);
+}
+
+.todo:first-child,
+.result-list > li:first-child {
+  border-top: 0;
+}
+
+.todo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.todo-link,
+.result-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.result-link--person {
+  flex-direction: row;
+  gap: var(--space-3);
+}
+
+.result-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.todo-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+}
+
+.todo-title {
+  font-size: 1.0625rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.todo-link:hover .todo-title,
+.result-link:hover .todo-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.todo-detail {
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.todo-title,
+.todo-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.todo-meta {
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+
+.todo-meta--warn {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.todo > .btn {
+  flex: none;
+}
+
+.fresh-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--violet-ink);
+  vertical-align: 0.12em;
+}
+
+.home-insights > summary,
+.form-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  cursor: pointer;
+  list-style: none;
+}
+
+.home-insights:not([open]) {
+  padding-block: var(--space-2);
+}
+
+.home-insights-body,
+.home-insights-body > section {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.home-insights-body {
+  gap: var(--space-5);
+}
+
+.home-insights-body > .btn {
+  justify-self: start;
+}
+
+.form-disclosure {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  padding-inline: var(--space-4);
+}
+
+.form-disclosure > summary {
+  color: var(--violet-ink);
+  font-weight: 650;
+}
+
+.form-disclosure-body {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-2) 0 var(--space-4);
+}
+
+/* Result text: the thing the person came to read. */
+.result-body {
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.result-block {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.result-block ul {
+  margin: 0;
+  padding-left: 1.2em;
+  line-height: 1.7;
+}
+
+.state-line {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--ink);
+}
+
+.segments {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.segments button {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tap);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.segments button[aria-pressed='true'] {
+  background: var(--bg-elevated);
+  color: var(--violet-ink);
+  box-shadow: var(--shadow-sm);
+}
+
 /* ---------- The one phone breakpoint ---------- */
 @media (max-width: 900px) {
   .app-shell,
@@ -2107,7 +2431,6 @@ fieldset.form {
     flex: 1 1 auto;
   }
 
-  .topbar-kicker,
   .topbar-page {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2132,7 +2455,7 @@ fieldset.form {
   }
 
   .brand--compact .brand-word {
-    font-size: 0.95rem;
+    font-size: 1rem;
     letter-spacing: 0.12em;
   }
 
@@ -2182,88 +2505,25 @@ fieldset.form {
     padding: 0 4px;
     color: var(--violet-ink);
     font: inherit;
-    font-size: 0.87rem;
+    font-size: 0.9375rem;
     font-weight: 600;
     text-decoration: none;
     gap: 4px;
     cursor: pointer;
   }
 
-  .home-head {
-    flex-flow: row wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
+  .home-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
   }
 
-  .urgent-overview, .home-widgets {
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    background: var(--bg-elevated);
-  }
+  .home-side { gap: var(--space-3); }
 
-  .urgent-overview {
-    padding: var(--space-3) var(--space-3) 0;
-  }
+  .count-bubble { left: calc(50% + 6px); }
 
-  .urgent-overview h2 {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 1.02rem;
-  }
-
-  .urgent-overview--active {
-    border-color: color-mix(in srgb, var(--danger) 32%, var(--line));
-    background: linear-gradient(140deg, var(--danger-bg), var(--bg-elevated) 85%);
-  }
-
-  .urgent-overview--active h2 svg { color: var(--danger); }
-
-  .urgent-counts, .queue-overview .stat-row {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0;
-  }
-
-  .urgent-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0; }
-  .urgent-counts a, .queue-overview .stat {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: 2px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    text-decoration: none;
-    color: var(--ink);
-    text-align: center;
-    overflow-wrap: anywhere;
-  }
-
-  .urgent-counts a + a, .queue-overview .stat + .stat { border-inline-start: 1px solid var(--line); }
-  .urgent-counts span, .queue-overview .stat-label {
-    font-size: 0.8rem;
-    letter-spacing: 0;
-    color: var(--ink-soft);
-    word-break: keep-all;
-  }
-
-  .urgent-counts strong, .queue-overview .stat-value {
-    margin-top: auto;
-    font-size: 1.45rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    line-height: 1.3;
-  }
-
-  .queue-overview { gap: 0; padding-block: 0; }
-  .queue-overview .stat-row { padding: 3px 0 12px; }
-  .queue-overview .stat--accent .stat-value { color: var(--violet-ink); }
   .mobile-disclosure { border-top: 1px solid var(--line); }
   .mobile-disclosure[open] { padding-bottom: var(--space-3); }
-  .mobile-disclosure summary, .widget-row summary {
+  .mobile-disclosure summary {
     list-style: none;
     display: flex;
     align-items: center;
@@ -2271,16 +2531,16 @@ fieldset.form {
     gap: var(--space-2);
     cursor: pointer;
   }
-  .mobile-disclosure summary { justify-content: space-between; color: var(--ink-soft); font-size: 0.85rem; }
+  .mobile-disclosure summary { justify-content: space-between; color: var(--ink-soft); font-size: 0.875rem; }
   .chat-intake {
     padding-inline: var(--space-3);
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--bg-subtle);
   }
-  .chat-intake summary { color: var(--violet-ink); font-size: 0.94rem; font-weight: 600; }
-  .mobile-disclosure summary::-webkit-details-marker, .widget-row summary::-webkit-details-marker { display: none; }
-  .mobile-disclosure summary::after, .widget-row summary::after {
+  .chat-intake summary { color: var(--violet-ink); font-size: 1rem; font-weight: 600; }
+  .mobile-disclosure summary::-webkit-details-marker { display: none; }
+  .mobile-disclosure summary::after {
     content: '';
     width: 7px;
     height: 7px;
@@ -2290,26 +2550,9 @@ fieldset.form {
     transform: rotate(45deg);
     flex: none;
   }
-  .mobile-disclosure[open] > summary::after, .widget-row[open] > summary::after { transform: rotate(225deg); }
+  .mobile-disclosure[open] > summary::after { transform: rotate(225deg); }
 
-  .home-widgets { display: block; padding-inline: var(--space-3); }
-  .home-widgets:empty { display: none; }
-  .widget-row + .widget-row { border-top: 1px solid var(--line); }
-  .widget-row summary { padding-block: 8px; min-height: 49px; font-size: 0.94rem; }
-  .widget-row summary svg { color: var(--violet-ink); flex: none; }
-  .widget-preview { margin-left: auto; color: var(--ink-soft); font-size: 0.85rem; }
-  .widget-body {
-    display: grid;
-    gap: var(--space-2);
-    padding-block: 4px 14px;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
 
-  .footer-note {
-    padding: var(--space-4);
-    padding-bottom: calc(var(--space-4) + var(--safe-bottom));
-  }
 
   /* A phone reads the menu top-to-bottom: sections stack, labels and the
      theme switch stay visible, and nothing runs off the side. */
@@ -2330,7 +2573,31 @@ fieldset.form {
   }
 
   .menu-sheet .nav-link {
-    font-size: 0.98rem;
+    font-size: 1rem;
+  }
+
+  /* Two columns of large targets: every screen fits without a long scroll. */
+  .nav--tiles .nav-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .nav--tiles .nav-label {
+    grid-column: 1 / -1;
+    padding-inline: 2px;
+    margin: 0;
+  }
+
+  .nav--tiles .nav-item {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+  }
+
+  .nav--tiles .nav-link {
+    min-height: 48px;
+    color: var(--ink);
   }
 
   .bottom-nav {
@@ -2360,7 +2627,7 @@ fieldset.form {
     border-radius: 0;
     background: none;
     font: inherit;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     color: var(--ink-muted);
     text-decoration: none;
     cursor: pointer;
@@ -2457,7 +2724,7 @@ fieldset.form {
   .composer-bar > summary {
     color: var(--violet-ink);
     font-weight: 650;
-    font-size: .94rem;
+    font-size: 1rem;
   }
 
   .composer-bar > summary small {
@@ -2496,7 +2763,7 @@ fieldset.form {
   .compact-status--empty { display: none; }
 
   .compact-title {
-    font-size: 0.98rem;
+    font-size: 1rem;
     white-space: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -2505,7 +2772,7 @@ fieldset.form {
   }
 
   .compact-meta {
-    font-size: 0.8rem;
+    font-size: 0.875rem;
     /* One metadata line on a phone: the row stays 64~80px instead of growing
        into a paragraph. The first facts are the ones each page puts first. */
     flex-wrap: nowrap;
