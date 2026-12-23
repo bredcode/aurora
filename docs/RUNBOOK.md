@@ -435,6 +435,8 @@ select cron.schedule(
 
 - 확인: `select * from cron.job;`, 실행 후 `app_private.events where event_type = 'task.lease_reclaimed'`.
 - 중지: `select cron.unschedule('aurora-reclaim-expired-leases');`
+- 손으로 회수: `/ops`(관제) 상태의 ‘응답 없는 업무 N건 회수하기’ 또는 `/agent`(AI 워커)의 ‘시간 지난 업무 되돌리기’.
+  둘 다 관리자용 `v1_reclaim_expired_leases`를 부르고, 한 번에 50건까지 처리합니다. 응답 없는 업무가 없으면 관제에는 버튼이 나오지 않습니다.
 - 회수는 `claimed` + `locked_until <= now()`만 대상이며 batch는 1~200입니다. 회수된 업무는 `open`이 되고
   `assigned_to`의 암묵 배정이 지워져 다른 실행자가 가져갈 수 있습니다. 체크포인트는 보존됩니다.
 
