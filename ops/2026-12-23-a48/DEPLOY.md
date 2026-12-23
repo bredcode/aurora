@@ -20,7 +20,7 @@
 ### 1-2. Storage 버킷 `invia-videos` 객체 확인
 
 - `storage.buckets`: `invia-videos` · `public=true` · `file_size_limit=209715200` · MIME 제한 없음 (생성 2026-12-14).
-- `storage.objects` `bucket_id='invia-videos'` **12건** (2026-12-23 23:47 KST 기준과 동일) — 전부 `rev30-temp/…` 임시 산출물, `owner`/`owner_id` 는 12건 모두 `null`.
+- `storage.objects` `bucket_id='invia-videos'` **12건** (2026-12-23 23:47 KST 기준과 동일) — 전부 임시 산출물이며 `owner`/`owner_id` 는 12건 모두 `null`.
 - 실제 객체를 메모리로 받아 민감정보 패턴(이메일·전화·주민번호 형태·카드·계좌·토큰·비밀번호 리터럴 등)을 점검했다. **고객 개인정보나 비밀값은 발견되지 않았다.** (객체 내용·파일 이름은 공개 저장소에 적지 않는다.)
 - 버킷은 아직 공개 읽기 상태 그대로다. **비공개 전환은 사용자 확인 전이므로 하지 않았다** — 아래 "남은 일" 참고.
 
