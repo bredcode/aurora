@@ -1057,6 +1057,18 @@
 - **번호**: A47 이 D-108, 열린 PR #78 이 D-104 를 쓰므로 **D-109** 다.
 - **상태**: INTEGRATION_PASS (호스팅 DB 미적용)
 
+## D-110 응모 리스트(/entries) — 휴대폰 우선 읽기 전용 조회 화면 (A49)
+
+- **결정**: 운영센터에 `/entries` 화면을 더한다. 외부 Supabase 프로젝트의 `public.entries` 만 읽는다(SELECT 전용). 메뉴는 `TOOL_ITEMS` 에 `{ path: '/entries', label: '응모 리스트', hint: '응모·당첨 현황', group: '도구', adminMenu: false }` 로 두고, `NAV_GROUPS` 에 `도구` 그룹을 더한다. §12.1 의 15개 `NAV_ITEMS` 는 그대로다.
+- **화면**: 휴대폰 320px 부터 카드 목록(제목·경품·상태/당첨 뱃지·계정·채널·마감일·발표일, 원문 링크 버튼 ≥44px, 링크가 없거나 http(s)가 아니면 비활성). 상태·계정·채널 가로 스크롤 칩, 상단 요약(전체·대기·완료·보류·제외·당첨)은 `HEAD` + `Prefer: count=exact` 로 센 DB 값, 300ms 디바운스 검색은 서버 `ilike`(title·benefit·account·channel), 정렬은 마감 임박순(`deadline.asc.nullslast`)과 최근 등록순(`created_at.desc` — 이 표에 `updated_at` 컬럼이 없다), 페이지는 30건씩 서버 `offset`/`limit` 으로 가져온다. 720px 이상에서는 같은 카드 목록이 2~3열 그리드로 자동 전환되고 필터·검색·정렬·페이지 상태는 그대로다.
+- **매핑**: `당첨` 칩은 `status` 가 아니라 `result=eq.당첨` 이다(그 행들은 모두 `status='완료'`). 나머지 칩은 `status=eq.<값>`. 계정 `미지정` 은 NULL 또는 빈 값(`or=(account.is.null,account.eq.)`). 채널은 link host(`instagram.com`·`youtube.com`/`youtu.be`·`form.naver.com`/`docs.google.com`/`forms.gle`)를 먼저 보고, 다음 `channel` 이름(인스타/유튜브/폼)으로 `인스타·유튜브·폼·웹` 4그룹으로 묶는다. `웹` 은 위 양성 패턴을 모두 제외하는 서버 필터이며 값이 NULL 인 행도 웹으로 남긴다.
+- **환경변수**: `VITE_ENTRIES_SUPABASE_URL` · `VITE_ENTRIES_SUPABASE_PUBLISHABLE_KEY` 만 읽는다. 주소·키를 코드에 박지 않는다. `src/lib/entriesEnv.ts` 가 `envPolicy` 의 `detectSecret`·`isPublishableKey` 로 `sb_secret_`·JWT(`eyJ…`)·`service_role`·비공개 키·비공개 키 형식이 아닌 값을 거부하고, `inspectPublicEnv` 는 `_PUBLISHABLE_KEY` 로 끝나는 모든 공개 변수를 같은 규칙으로 검사하도록 넓혔다. `.env.example` 에는 자리표시자만 더했다.
+- **읽기 전용·보안**: 요청은 `GET`/`HEAD` 뿐이고 `apikey` 헤더에 publishable 키만 보낸다. 쓰기·스키마 변경·`service_role`·RLS 우회는 없다. 실제 `public.entries` 컬럼 23개만 `select` 한다(`updated_at`·`prize` 없음). 원문 링크는 `target="_blank" rel="noopener noreferrer"` 이다.
+- **테스트로 확인한 것**: UNIT/MOCK 49건 신규(`entriesModel` 27·`entriesEnv` 11·`entriesPage` 11) — `당첨`→`result` 매핑, 채널 정규화, 정렬 NULL 처리, 페이지 범위 계산, 정확한 컬럼·필터·정렬 쿼리, 30건 페이지 이동, 디바운스 검색 1회 요청, 320px 카드·44px 링크 버튼 CSS, 비밀키 거부. 기존 테스트는 고치지 않았고 전체 **49파일 831건 통과**(이전 46파일 782건 + 신규 49건).
+- **확인하지 않은 것**: 실제 entries 프로젝트에 대한 라이브 조회와 실제 휴대폰 렌더는 배포 환경변수 설정 뒤에 확인한다(REAL-APP 0건). 운영 배포·운영 DB 변경은 하지 않았다.
+- **번호**: A48 이 D-109, 열린 PR #78 이 D-104 를 쓰므로 **D-110** 이다.
+- **상태**: UNIT_PASS
+
 ## 미결 — 사용자 결정이 필요한 항목
 
 | 항목 | 필요한 결정 | 메모 |

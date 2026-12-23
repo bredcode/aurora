@@ -16,7 +16,7 @@ export interface NavItem {
   adminMenu: boolean
 }
 
-export const NAV_GROUPS = ['매일', 'AI와 자료', '관리', '가끔 쓰는 화면'] as const
+export const NAV_GROUPS = ['매일', 'AI와 자료', '관리', '도구', '가끔 쓰는 화면'] as const
 export type NavGroup = (typeof NAV_GROUPS)[number]
 
 /** Folded until it is opened: these are setup, agent-side or one-time screens. */
@@ -45,6 +45,7 @@ export const NAV_ITEMS: NavItem[] = [
 
 /** Pages that exist and stay reachable without being one of the 15 menus. */
 export const TOOL_ITEMS: NavItem[] = [
+  { path: '/entries', label: '응모 리스트', hint: '응모·당첨 현황', group: '도구', adminMenu: false },
   { path: '/meeting-room', label: '회의실', hint: '지금 자리에 있는 AI', group: 'AI와 자료', adminMenu: false },
   { path: '/notices', label: '공지·회신', hint: '전체 공지와 답', group: 'AI와 자료', adminMenu: false },
   { path: '/planning', label: '기획·검증', hint: '계획의 업무 순서', group: '가끔 쓰는 화면', adminMenu: false },
