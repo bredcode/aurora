@@ -55,11 +55,11 @@ function renderShell(initial = '/home') {
 }
 
 /**
- * jsdom has no `matchMedia`. The shell falls back to the desktop layout without
- * it (`useMediaQuery`), so a phone test has to declare the viewport it wants.
+ * jsdom answers `matchMedia` for its own 1024px window, which is the desktop
+ * layout, so a phone test has to declare the viewport it wants.
  */
 function setPhoneViewport(phone: boolean) {
-  window.matchMedia = vi.fn((query: string) => ({
+  vi.stubGlobal('matchMedia', (query: string) => ({
     matches: phone && query === '(max-width: 900px)',
     media: query,
     onchange: null,
@@ -68,7 +68,7 @@ function setPhoneViewport(phone: boolean) {
     addListener: vi.fn(),
     removeListener: vi.fn(),
     dispatchEvent: vi.fn(),
-  })) as unknown as typeof window.matchMedia
+  }))
 }
 
 beforeEach(() => {
@@ -77,10 +77,7 @@ beforeEach(() => {
   document.body.style.overflow = ''
 })
 
-afterEach(() => {
-  // @ts-expect-error — jsdom starts without matchMedia; removing ours restores that.
-  delete window.matchMedia
-})
+afterEach(() => vi.unstubAllGlobals())
 
 describe('admin shell — desktop sidebar', () => {
   it('lists all 15 §12.1 menus exactly once', () => {
@@ -350,6 +347,16 @@ describe('admin shell — phone tabs and fullscreen menu', () => {
     const dialog = screen.getByRole('dialog', { name: '전체 메뉴' })
     expect(within(dialog).getByRole('button', { name: /테마:/ })).toBeInTheDocument()
     expect(within(dialog).getAllByRole('link', { name: /설정/ }).some((l) => l.getAttribute('href') === '/settings')).toBe(true)
+  })
+})
+
+describe('admin shell — a browser without matchMedia', () => {
+  it('opens the desktop layout instead of failing', () => {
+    vi.stubGlobal('matchMedia', undefined)
+    renderShell()
+
+    expect(screen.getByRole('complementary', { name: '주요 메뉴' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '사이드바 접기' })).toBeInTheDocument()
   })
 })
 

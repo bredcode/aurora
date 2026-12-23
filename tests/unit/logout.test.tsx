@@ -14,7 +14,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@supabase/supabase-js'
 
 const supabaseMock = vi.hoisted(() => ({ getSupabaseClient: vi.fn() }))
@@ -121,6 +121,8 @@ beforeEach(() => {
   supabaseMock.getSupabaseClient.mockReset()
 })
 
+afterEach(() => vi.unstubAllGlobals())
+
 describe('A20 상단 헤더 로그아웃', () => {
   it('상단 헤더에 로그아웃 버튼이 있고, 누르면 signOut 1회 후 /login 으로 이동한다', async () => {
     const client = setupClient(async () => ({ error: null }))
@@ -136,7 +138,7 @@ describe('A20 상단 헤더 로그아웃', () => {
 
   it('좁은 화면에서도 같은 접근성 이름의 버튼이 남는다', () => {
     setupClient(async () => ({ error: null }))
-    window.matchMedia = vi.fn((query: string) => ({
+    vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(max-width: 900px)',
       media: query,
       onchange: null,
@@ -145,15 +147,13 @@ describe('A20 상단 헤더 로그아웃', () => {
       addListener: vi.fn(),
       removeListener: vi.fn(),
       dispatchEvent: vi.fn(),
-    })) as unknown as typeof window.matchMedia
+    }))
     renderShell()
 
     const button = screen.getByRole('button', { name: '로그아웃' })
     expect(button).toBeInTheDocument()
     // 글자는 좁은 폭에서 숨기지만(CSS), 접근성 이름은 버튼의 aria-label 이 갖는다.
     expect(button.getAttribute('aria-label')).toBe('로그아웃')
-    // @ts-expect-error — jsdom starts without matchMedia; removing ours restores that.
-    delete window.matchMedia
   })
 })
 
