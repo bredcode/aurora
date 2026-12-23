@@ -33,6 +33,7 @@ P4는 P3의 컬럼·함수에, P5는 P4의 task·verification 컬럼에, P6는 P
 | `migrations/20261222140000_a44_external_auth_binding_fix.sql` | A44(D-105): 외부 서비스 로그인 실패가 운영센터 바인딩을 잠그지 않게 하고(`BLOCKED_EXTERNAL_AUTH`), `connection_error_confirmed` 바인딩을 성공한 API 호출에서 복구 |
 | `migrations/20261223100000_a45_flow_fixes_and_home_overview.sql` | A45(D-106): 검증·승인 기한·계획 중지·재시도·알림·관제 집계 수정(함수 16개 본문, 트리거 2개, `notifications.resolved_at`)과 `v1_home_overview`·`v1_request_verification`·`v1_list_agent_requests`·`v1_resolve_agent_request` 추가. A44 다음에 적용, 적용·원복은 RUNBOOK 2-9 |
 | `migrations/20261223150000_a47_empty_search_path.sql` | A47(D-108): `search_path = public` 이던 함수 145개(정의자 권한 94 · 보조 51)의 설정을 빈 값으로. 본문·권한·데이터는 그대로. 적용 전 확인과 원복은 `ops/2026-12-23-a47/` |
+| `migrations/20261223160000_a48_policy_block_task_only.sql` | A48(D-109): `failure_availability('POLICY_BLOCK')` 를 null 로 — 업무 하나를 거절해도 그 AI의 바인딩이 잠기지 않는다. 원복은 `ops/2026-12-23-a48/rollback.sql` |
 | `functions/admin-update-password/` | Edge Function(Deno): 호출자 JWT 검증 → service_role RPC로 admin/대상 판정 → `auth.admin.updateUserById`로 비밀번호 변경 → 감사 이벤트. 감사 기록이 실패하면 성공을 실패로 뒤집지 않되 200 응답에 `audit: 'failed'`·경고 문구를 함께 싣고 서버 로그에 남깁니다(조용히 삼키지 않음). 배포는 사람이 승인 후 수행(`docs/RUNBOOK.md` 2-2h) |
 | `seed/0001_admin_entity.sql.example` | 관리자 Auth 계정과 entities 행을 연결하는 **1회 수동** SQL 템플릿 |
 | `seed/0002_app_bindings.sql.example` | 앱·계정·바인딩을 등록하는 **1회 수동** SQL 템플릿(placeholder 치환) |

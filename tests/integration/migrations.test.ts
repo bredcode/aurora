@@ -1948,7 +1948,8 @@ describe('P3 bindings', () => {
     // 기존 차단·가용 매핑은 그대로다.
     expect(byCode.QUOTA_CONFIRMED.availability).toBe('quota_exhausted_confirmed')
     expect(byCode.EOS_CONFIRMED).toMatchObject({ disposition: 'blocked', availability: 'blocked' })
-    expect(byCode.POLICY_BLOCK).toMatchObject({ disposition: 'blocked', availability: 'blocked' })
+    // A48: 정책상 거절은 그 업무만 멈춘다. 연결 상태의 증거가 아니다.
+    expect(byCode.POLICY_BLOCK).toMatchObject({ allowed: true, disposition: 'blocked', availability: null })
     expect(byCode.BLOCKED_COST).toMatchObject({ disposition: 'blocked', availability: 'blocked' })
     expect(byCode.APPROVAL_REQUIRED.availability).toBe('waiting')
 
@@ -1978,7 +1979,51 @@ describe('P3 bindings', () => {
     expect(def[0].def).toContain('AUTH_REQUIRED')
   })
 
-  it('keeps QUOTA_CONFIRMED, EOS_CONFIRMED, POLICY_BLOCK and BLOCKED_COST blocking unchanged (A44)', async () => {
+  it('stops only the refused task on POLICY_BLOCK and keeps the executor claimable (A48)', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const before = await bindingRow(bindingId)
+
+    // 화면·API 가 바인딩을 알려 주든 말든 결과가 같아야 한다. 두 번째 업무는 첫 거절 뒤에 받은 것이다.
+    let current = await claimedTaskWithToken('정책상 거절할 업무')
+    for (const options of [{ bindingId }, {}]) {
+      const { taskId, token } = current
+      const reported = await reportFailure('agent', taskId, token, 'POLICY_BLOCK', '약관이 금지함', options)
+      expect(reported.ok).toBe(true)
+      expect(reported.data.disposition).toBe('blocked')
+      expect(reported.data.toStatus).toBe('blocked')
+
+      // 거절한 업무는 멈춘 채로 남아 아무도 우회해서 가져가지 못한다.
+      expect((await claimTask(taskId, 'agent')).ok).toBe(false)
+      expect((await claimTask(taskId, 'agent2')).ok).toBe(false)
+
+      // 연결은 보고 전과 같고, 같은 실행자가 다음 업무를 받는다.
+      const after = await bindingRow(bindingId)
+      expect(after.availability).toBe(before.availability)
+      expect(after.lifecycle).toBe('active')
+      current = await claimedTaskWithToken('거절 뒤 다음 업무')
+    }
+
+    const locks = await query(
+      `select 1 from app_private.events
+        where event_type = 'binding.availability_observed' and payload ->> 'availability' = 'blocked'`,
+    )
+    expect(locks).toHaveLength(0)
+  })
+
+  it('does not reopen a binding the administrator blocked when a task is refused (A48)', async () => {
+    const { bindingId } = await createBinding({ agentUid: AGENT_UID })
+    const { taskId, token } = await claimedTaskWithToken('관리자 차단 중 거절')
+    await query(`update app_private.entities set availability = 'blocked' where id = '${bindingId}'`)
+
+    const reported = await reportFailure('agent', taskId, token, 'POLICY_BLOCK', '약관이 금지함', { bindingId })
+    expect(reported.ok).toBe(true)
+    expect((await bindingRow(bindingId)).availability).toBe('blocked')
+    const next = await claimTask(await createTask('차단 중 다음 업무'), 'agent')
+    expect(next.ok).toBe(false)
+    expect(next.code).toBe('APP_UNAVAILABLE')
+  })
+
+  it('keeps QUOTA_CONFIRMED, EOS_CONFIRMED and BLOCKED_COST blocking unchanged (A44)', async () => {
     const { bindingId } = await createBinding({ agentUid: AGENT_UID })
 
     // QUOTA_CONFIRMED → quota_exhausted_confirmed + claim QUOTA_CONFIRMED
@@ -1991,19 +2036,17 @@ describe('P3 bindings', () => {
     expect(quotaClaim.ok).toBe(false)
     expect(quotaClaim.code).toBe('QUOTA_CONFIRMED')
 
-    // POLICY_BLOCK · BLOCKED_COST → blocked (바인딩도 blocked)
-    for (const code of ['POLICY_BLOCK', 'BLOCKED_COST']) {
-      await query(`update app_private.entities set availability = 'unknown' where id = '${bindingId}'`)
-      const failure = await claimedTaskWithToken(`${code} 회귀`)
-      const report = await reportFailure('agent', failure.taskId, failure.token, code, `${code} 사유`, { bindingId })
-      expect(report.ok).toBe(true)
-      expect(report.data.disposition).toBe('blocked')
-      expect(report.data.toStatus).toBe('blocked')
-      expect((await bindingRow(bindingId)).availability).toBe('blocked')
-      const claim = await claimTask(await createTask(`${code} 후 회귀`), 'agent')
-      expect(claim.ok).toBe(false)
-      expect(claim.code).toBe('APP_UNAVAILABLE')
-    }
+    // BLOCKED_COST → blocked (바인딩도 blocked)
+    await query(`update app_private.entities set availability = 'unknown' where id = '${bindingId}'`)
+    const cost = await claimedTaskWithToken('BLOCKED_COST 회귀')
+    const costReport = await reportFailure('agent', cost.taskId, cost.token, 'BLOCKED_COST', 'BLOCKED_COST 사유', { bindingId })
+    expect(costReport.ok).toBe(true)
+    expect(costReport.data.disposition).toBe('blocked')
+    expect(costReport.data.toStatus).toBe('blocked')
+    expect((await bindingRow(bindingId)).availability).toBe('blocked')
+    const costClaim = await claimTask(await createTask('BLOCKED_COST 후 회귀'), 'agent')
+    expect(costClaim.ok).toBe(false)
+    expect(costClaim.code).toBe('APP_UNAVAILABLE')
 
     // EOS_CONFIRMED → lifecycle eos + availability blocked, 성공한 API 호출로도 되살아나지 않는다.
     await query(`update app_private.entities set availability = 'unknown' where id = '${bindingId}'`)

@@ -610,6 +610,30 @@ A44(D-105)부터 외부 서비스 인증 실패(`AUTH_REQUIRED`·`BLOCKED_EXTERN
 A47 적용 뒤에 A45를 원복(2-9의 5번)하면 그때 저장한 함수 일부가 예전 설정으로 돌아옵니다. 그 경우 2-10의 확인 SQL로
 남은 함수를 봅니다.
 
+## 2-11. A48 거절한 업무만 멈추기 (승인 후 1회, A44 다음 · D-109)
+
+파일: `supabase/migrations/20261223160000_a48_policy_block_task_only.sql`
+
+AI가 업무 하나를 `POLICY_BLOCK` 으로 돌려줘도 그 AI의 연결이 잠기지 않게 합니다. 함수 1개의 본문만 바뀌고 데이터는
+바뀌지 않습니다. 두 번 실행해도 결과가 같습니다.
+
+1. **적용 전 확인**: 아래 결과가 `적용 전` 이어야 합니다. `적용됨` 이면 끝난 것이고, `다름` 이면 적용하지 말고 확인합니다.
+   ```sql
+   select case md5(regexp_replace(btrim(prosrc, E' \n\r\t'), '\s+', ' ', 'g'))
+            when '51ad7ad40306aceb8003e52597bb9a7e' then '적용 전'
+            when '38c92ff0350dad17662f3a5e41956d27' then '적용됨'
+            else '다름' end as state
+     from pg_proc where oid = 'app_private.failure_availability(text)'::regprocedure;
+   ```
+2. 마이그레이션 파일 전체를 1회 실행한 뒤 1번이 `적용됨` 인지 봅니다.
+3. 이미 잠긴 AI는 자동으로 풀리지 않습니다. 아래에 나오는 AI는 이유를 확인하고 `/apps` 의 **단계·상태 바꾸기**에서 풉니다.
+   ```sql
+   select a.name, b.availability_observed_at
+     from app_private.entities b join app_private.entities a on a.id = b.agent_id
+    where b.kind = 'binding' and b.availability = 'blocked' and b.lifecycle <> 'eos';
+   ```
+4. **원복**: `ops/2026-12-23-a48/rollback.sql` 전체를 실행합니다.
+
 ## 3. 비밀 유출 의심
 
 1. 즉시 **배포 중지**(호스트에서 롤백/일시 정지).
@@ -643,7 +667,8 @@ A47 적용 뒤에 A45를 원복(2-9의 5번)하면 그때 저장한 함수 일�
 | `CAPABILITY_MISMATCH` | 분할 또는 적합 실행자 재배정 | 무리한 재시도 |
 | `INVALID_OUTPUT` | 검증 결과와 함께 제한 재작업 | 프롬프트만 반복 |
 | `APPROVAL_REQUIRED` | `WAITING_APPROVAL`, 실행 금지 | 승인 위조 |
-| `POLICY_BLOCK` / `BLOCKED_COST` | `BLOCKED` | 유료 전환·정책 우회 |
+| `POLICY_BLOCK` | 일감 `blocked`(운영센터 바인딩은 잠그지 않음 — A48) | 정책 우회 |
+| `BLOCKED_COST` | 일감 `blocked`, 바인딩 `availability=blocked` | 유료 전환 |
 | `EXTERNAL_EFFECT_UNKNOWN` | `blocked`로 남기고 읽기 전용 확인 전 재실행 금지 | “아마 됐을 것”으로 완료 처리 |
 | `EOS_CONFIRMED` | 바인딩 `lifecycle=eos`·`availability=blocked`, 대체 실행자 등록 | 접속 장애만으로 EOS 단정 |
 | `DB_UNAVAILABLE` | 외부 신규 행동 중지, 부분 결과 보존 | 재시도 폭주 |
