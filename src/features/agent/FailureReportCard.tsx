@@ -124,7 +124,8 @@ export function FailureReportCard({
             ))}
           </select>
           <p className="help" id="failure-binding-help">
-            한도 소진·연결 오류·EOS 같은 코드는 이 바인딩의 가용 상태에도 관측값으로 기록됩니다. 본인에게
+            한도 소진·EOS·정책 차단 같은 코드는 이 바인딩의 가용 상태에도 관측값으로 기록됩니다. 로그인·권한
+            코드(AUTH_REQUIRED·BLOCKED_EXTERNAL_AUTH)는 외부 서비스 인증 문제라 바인딩을 잠그지 않습니다. 본인에게
             연결된 바인딩만 고를 수 있습니다.
           </p>
         </div>
