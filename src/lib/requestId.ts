@@ -83,6 +83,13 @@ export interface PendingRequest {
 }
 
 /**
+ * Attempts whose answer has not arrived, by the draft they were sent from. Whoever
+ * keeps the draft keeps these too: a form that is closed and opened again must send
+ * the same words with the same id.
+ */
+export type PendingRequests = Map<string, PendingRequest>
+
+/**
  * Returns the pending request for this key, or a new one when the key changed.
  * Call this immediately before a state-changing RPC and clear it on success, so
  * a retry of the *same* content reuses the id while a new attempt gets its own.

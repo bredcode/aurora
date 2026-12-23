@@ -1,29 +1,32 @@
 import { useRef, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { auroraApi } from '../../lib/auroraApi'
-import { requestIdFor, stablePayload, type PendingRequest } from '../../lib/requestId'
+import { requestIdFor, stablePayload, type PendingRequests } from '../../lib/requestId'
 
 export interface IntakeDraft {
   text: string
   title: string
 }
 
+const SLOT = 'new'
+
 /** A new job: the server opens a conversation and a planning task for it. */
 export function IntakeForm({
   client,
   value,
+  attempts,
   onChange,
   onSent,
 }: {
   client: SupabaseClient
   value: IntakeDraft
+  attempts: PendingRequests
   onChange: (next: IntakeDraft) => void
   onSent: (threadId: string, message: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const lock = useRef(false)
-  const pending = useRef<PendingRequest | null>(null)
 
   const submit = async () => {
     if (!value.text.trim() || lock.current) return
@@ -32,11 +35,12 @@ export function IntakeForm({
     setError(null)
     const input = { text: value.text.trim(), title: value.title.trim() || null }
     // The same words sent again after a lost answer must not create a second job.
-    pending.current = requestIdFor(pending.current, stablePayload(input))
+    const attempt = requestIdFor(attempts.get(SLOT) ?? null, stablePayload(input))
+    attempts.set(SLOT, attempt)
     try {
-      const answer = await auroraApi.submitUserInput(client, { ...input, requestId: pending.current.id })
+      const answer = await auroraApi.submitUserInput(client, { ...input, requestId: attempt.id })
       if (answer.ok && answer.data) {
-        pending.current = null
+        if (attempts.get(SLOT) === attempt) attempts.delete(SLOT)
         onSent(answer.data.thread.id, answer.message)
       } else {
         setError(answer.message)

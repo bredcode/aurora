@@ -321,10 +321,15 @@ export function MemoryPage() {
   const selectedMemory = detailKind === 'search' ? items.find((item) => item.id === detailId) ?? null : null
   const selectedConflict = detailKind === 'conflict' ? conflicts.find((item) => item.id === detailId) ?? null : null
 
-  const versionList =
-    versions.length > 0 ? (
+  // One name can exist once per scope and per owner, so a list is shown only where all
+  // three match: its buttons change the memory it belongs to.
+  const versionList = (memory: { scope: string; key: string; scopeEntityId: string | null }) => {
+    const lineage = (item: typeof memory) => [item.scope, item.scopeEntityId?.trim().toLowerCase() ?? '', item.key.trim()].join('\n')
+    const own = versions.filter((version) => lineage(version) === lineage(memory))
+    if (own.length === 0) return null
+    return (
       <ul className="list" aria-label="이전 버전">
-        {versions.map((version) => (
+        {own.map((version) => (
           <li key={version.id} className="history-item">
             <span className="list-row-head">
               <strong>
@@ -347,7 +352,8 @@ export function MemoryPage() {
           </li>
         ))}
       </ul>
-    ) : null
+    )
+  }
 
   return (
     <>
@@ -630,7 +636,7 @@ export function MemoryPage() {
                   </button>
                 </div>
               ) : null}
-              {versions.some((version) => version.key === selectedMemory.key) ? versionList : null}
+              {versionList(selectedMemory)}
             </DetailSheet>
           ) : null}
           </>
@@ -839,7 +845,7 @@ export function MemoryPage() {
           </button>
         </div>
 
-        {versionList}
+        {versionList(historyInput)}
       </FormDisclosure>
     </>
   )

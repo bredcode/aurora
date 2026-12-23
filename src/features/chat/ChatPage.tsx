@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { auroraApi, type ThreadListItem } from '../../lib/auroraApi'
 import { useEnvelope, useOperator } from '../../lib/useOperator'
 import { useMediaQuery } from '../../lib/useMediaQuery'
+import type { PendingRequests } from '../../lib/requestId'
 import { formatAgo, taskStatusLabel } from '../admin/labels'
 import { AdminGate, ApiFailure, Empty, Loading, PageHeader, Pager } from '../admin/ui'
 import { EMPTY_REPLY, type ReplyDraft } from './Composer'
@@ -40,6 +41,8 @@ export function ChatPage() {
   const [draftQuery, setDraftQuery] = useState('')
   const [intake, setIntake] = useState({ text: params.get('text') ?? '', title: '' })
   const [drafts, setDrafts] = useState<Record<string, ReplyDraft>>({})
+  // Kept with the drafts: both outlive the pane they were written in.
+  const [attempts] = useState<PendingRequests>(() => new Map())
   const [notice, setNotice] = useState<string | null>(null)
 
   const threads = useEnvelope(
@@ -165,6 +168,7 @@ export function ChatPage() {
                 <IntakeForm
                   client={operator.client!}
                   value={intake}
+                  attempts={attempts}
                   onChange={setIntake}
                   onSent={(id, message) => {
                     setIntake({ text: '', title: '' })
@@ -188,6 +192,7 @@ export function ChatPage() {
               phone={phone}
               backButton={backButton}
               draft={drafts[threadId] ?? EMPTY_REPLY}
+              attempts={attempts}
               onDraft={(next) => setDrafts((current) => ({ ...current, [threadId]: next }))}
               onChanged={threads.reload}
             />
