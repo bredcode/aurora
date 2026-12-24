@@ -89,3 +89,18 @@ commit;
 
 - `invia-videos` 버킷은 아직 `public=true` 이고 읽기 정책 2개가 남아 있다. 비공개 전환(`public=false` + 읽기 정책 정리) 또는 임시 객체 정리는 사용자 확인 후 진행한다. 현재 일부 일감 payload 가 공개 URL 을 참조하고 있어 전환 전에 참조 여부를 확인해야 한다.
 - 1-4 원복이 필요할 때만 삭제 전 정책 정의(별도 보관)로 되돌린다. (이번에는 하지 않았다.)
+
+> 2026-12-24: 사용자 지시에 따라 서명 링크 전환(2-1) 뒤 2단계 비공개 전환을 실행했다 — 아래 4 참고.
+
+## 4. 후속 — `invia-videos` 2단계 비공개 전환 (2026-12-24)
+
+- 실행 시각: 2026-12-24 23:3x KST (일정 `🔒 invia-videos 2단계 비공개 전환`).
+- 전환 방식: `update storage.buckets set public = false where id = 'invia-videos';` 1건. 파일 삭제·객체 변경 없음.
+- 조건 확인 (전환 직전):
+  - 조건 A — 업로드 경로가 서명 URL 발급으로 전환됨(`work/magamnote_deploy/`, 12-24 10:03~10:06 KST). 12-24 18:00 KST 이후 생성 일감 83건 중 공개 URL 참조 **0건**·서명 URL 참조 11건. 서명 URL 익명 GET 실측 **HTTP 200**(3종, 8,641 / 18,803 / 7,570 bytes).
+  - 조건 B — 활성 일감(`done`·`submitted`·`cancelled`·`failed` 제외) 중 공개 URL 참조: **0건** (`last_due_kst = null`).
+- 전환 결과:
+  - `storage.buckets.invia-videos.public`: `true` → **`false`**. 객체 **18건** 그대로 유지.
+  - 공개 URL: 캐시 없는 요청은 오리진에서 **HTTP 400**(`NoSuchBucket`). CDN 캐시가 남아 일반 URL 은 잠시 200 을 반환할 수 있어 1시간 뒤 재확인 예정.
+  - 서명 URL: 전환 후에도 익명 **HTTP 200** (3종).
+- 남은 확인: CDN 캐시 만료 뒤 공개 URL 400/403/404 재확인, 12-25 09:30 첫 일감에서 에이전트가 서명 링크를 정상 열람하는지 확인. `app_private.notices` 활성 공지 2건(12-22·12-23)이 옛 공개 URL 1건을 참조 중이나 과거 자료라 손대지 않았다.
