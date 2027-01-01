@@ -986,6 +986,17 @@
 - **PR**: `feat/a43-agent-approvals`.
 - **상태**: INTEGRATION_PASS (운영 DB 적용·실 HTTP 왕복은 `ops/2026-12-17-a43/DEPLOY.md`)
 
+## D-104 의존 해제 후보는 패턴별 쿼터로 뽑아 PR 리뷰 적체가 정기 일감을 굶기지 않는다
+
+- **결정**: `ops/dispatch/pr_review_release.py`(운영 사본 `work/aurora-seed/pr_review_release.py` 와 동기화 대상)에 후보 선택을 고정한다. ① 제목 패턴별 쿼터(pr_review 8·recurring 8·other 4, 합 20)를 먼저 확보한 뒤 남은 칸을 오래된 순으로 채운다. ② 열 수 없는 PR 리뷰(선행이 done 이 아니고 부모 보고서에 PR 링크 없음)는 후보 창에서 제외하고 `missing_link_sql()` 별도 목록으로 보고한다. ③ `summarize()` 가 패턴별 해제 건수·missingLink 수·연속 0건 횟수를 로그로 남기고 3회 연속 0건이면 경고한다. ④ 해제 SQL(`release_one_sql`)은 선행 보고서 id 를 `payload.dependsOnReports` 로 병합해 교차검증 담당이 원본 보고서를 찾을 수 있게 한다.
+- **이유**: 2026-12-16~17 [정기·잡스] 바이럴 기획 교차검증 8건이 `waiting_dependency` 로 정지했다. 후보 질의 `order by created_at asc limit 20` 의 앞 20칸을 PR 링크 없는 PR 리뷰 34건(2026-12-14 15:45~12-16 13:21 생성)이 점유해 잡스 일감은 후보에 들어오지도 못했고, release-log 마지막 해제는 2026-12-15 21:25 이후 0건이었다.
+- **영향**: DB 스키마·`tasks_release_dependents` 트리거·RPC 는 바꾸지 않는다(마이그레이션 없음). 운영 반영은 총괄이 운영 사본을 이 파일과 같은 내용으로 맞춘 뒤 5분 폴링부터 적용된다. 2026-12-17 총괄이 수동 해제한 6건은 건드리지 않는다.
+- **테스트로 확인한 것**: `test_pr_review_release.py` 9건 신규 — 실측 순서(PR 리뷰 34건 뒤 잡스 8건) 재현에서 옛 limit 20 은 잡스 0건, 새 선택은 잡스 8건 전부 + missingLink 34건. 링크 있는 PR 리뷰 34건이어도 잡스 8건 보장. 선행 미완은 해제 안 함, 선행 done 이면 링크 없어도 해제. 패턴별 로그·3회 연속 0건 경고·`dependsOnReports` 전달·SQL 쿼터/링크 필터 확인.
+- **확인하지 않은 것**: 운영 DB 실데이터 dry-run(로컬에 PAT 없음 — 총괄 환경에서 `release_candidates_sql()` 읽기 전용 실행 필요), 운영 사본 동기화 뒤 2026-12-18 10:00 슬롯 자동 해제 실관찰(REAL-APP).
+- **번호**: A43 이 **D-103** 을 써서 **D-104** 로 두었다. 마이그레이션 파일이 없으므로 타임스탬프 번호는 쓰지 않는다.
+- **PR**: `fix/dependency-release-starvation`.
+- **상태**: UNIT_PASS (운영 사본 동기화·실관찰 대기)
+
 ## D-105 외부 서비스 인증 실패는 운영센터 바인딩을 잠그지 않고, connection_error_confirmed 바인딩은 성공한 API 호출에서 자동 복구한다 (A44)
 
 - **결정**: 새 마이그레이션 `20261222140000_a44_external_auth_binding_fix.sql` 에서 ① 외부 서비스(인스타그램·스레드·깃허브·네이버 등)의 로그인·권한 누락 전용 실패 코드 **`BLOCKED_EXTERNAL_AUTH`** 를 추가한다 — `failure_code_allowed`(15개), `failure_disposition`(`blocked`), `failure_availability`(null), `tasks_failure_code_check` CHECK 제약(기존 14개를 그대로 두고 새 코드만 추가, drop/add 한 트랜잭션). ② `AUTH_REQUIRED` 는 호환을 위해 계속 허용하되 `failure_availability('AUTH_REQUIRED')` 를 `connection_error_confirmed` → null(잠금 없음)로 바꾼다. ③ `binding_claim_guard`·`claim_task_eligible` 의 잠금 목록은 그대로 두고, **성공한 `v1_agent_api` 호출(응답 `ok=true`)이 있으면** 그 실행자의 `connection_error_confirmed` 바인딩만 `available_observed` 로 복구하는 **`app_private.recover_connection_error_bindings(p_entity, p_action)`** 를 `v1_agent_api` 끝에서 호출한다(활성·`user_disabled=false`·lifecycle `candidate|probation|active|reserve` 인 바인딩만; `quota_exhausted_confirmed`·`blocked`·`eos`·disabled 는 건드리지 않음). 복구 때마다 `binding.availability_observed` 이벤트에 `recoveredFrom='connection_error_confirmed'`·`previousObservedAt`·`action`·`recoveries24h`(최근 24시간 복구 횟수)를 남긴다. ④ `QUOTA_CONFIRMED`→`quota_exhausted_confirmed`(+claim `QUOTA_CONFIRMED`), `EOS_CONFIRMED`→`eos`/`blocked`, `POLICY_BLOCK`·`BLOCKED_COST`→`blocked` 는 한 줄도 바꾸지 않는다. ⑤ `failure_code_allowed`·`failure_disposition`·`failure_availability` 와 새 복구 함수는 `SECURITY DEFINER`·고정 빈 `search_path`·스키마 한정 이름으로 두고 `public/anon/authenticated` execute 를 철회한다. ⑥ UI `src/domain/failureCode.ts` 에 새 코드(차단, 안내문)를 추가하고 `FailureReportCard` 의 바인딩 안내 문구를 고친다.
