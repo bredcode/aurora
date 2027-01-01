@@ -39,7 +39,7 @@ function publicEnvSecretGuard(): Plugin {
       throw new Error(
         [
           'Public env check failed — the build was stopped before bundling.',
-          'Only VITE_SUPABASE_URL and the sb_publishable_ key may reach the browser.',
+          'Only the VITE_SUPABASE_URL / VITE_ENTRIES_SUPABASE_URL addresses and sb_publishable_ keys may reach the browser.',
           ...lines,
           'Fix .env (see .env.example) and docs/DECISIONS.md D-018.',
         ].join('\n'),

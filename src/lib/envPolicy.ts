@@ -6,8 +6,9 @@
  * `import.meta` or the DOM: the Vite config imports this module in Node before
  * any client code is bundled.
  *
- * Rule: the only browser-visible value accepted for
- * `VITE_SUPABASE_PUBLISHABLE_KEY` is the new `sb_publishable_…` public key.
+ * Rule: the only browser-visible value accepted for any `VITE_*_PUBLISHABLE_KEY`
+ * variable (the operations project and the external entries project) is the new
+ * `sb_publishable_…` public key.
  * Supabase secret keys (`sb_secret_…`), legacy JWT keys (`eyJ…`, which include
  * the old anon/service_role keys), literal `service_role` strings and private
  * key blocks are always rejected — never logged with their value.
@@ -94,7 +95,7 @@ export function inspectPublicEnv(
       continue
     }
 
-    if (key === 'VITE_SUPABASE_PUBLISHABLE_KEY' && !isPublishableKey(value)) {
+    if (key.endsWith('_PUBLISHABLE_KEY') && !isPublishableKey(value)) {
       problems.push({
         key,
         reason: 'invalid-key',

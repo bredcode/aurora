@@ -51,6 +51,7 @@ const MENU_ICONS: Record<string, ComponentType<IconProps>> = {
   '/learning': IconLearning,
   '/migration': IconSwitch,
   '/notices': IconMessages,
+  '/entries': IconReport,
 }
 
 export function menuIcon(path: string): ComponentType<IconProps> {

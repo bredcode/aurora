@@ -27,6 +27,7 @@ const DevelopmentPage = lazy(() => import('../features/development/DevelopmentPa
 const SettingsPage = lazy(() => import('../features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const MigrationPage = lazy(() => import('../features/migration/MigrationPage').then((m) => ({ default: m.MigrationPage })))
 const NoticesPage = lazy(() => import('../features/notices/NoticesPage').then((m) => ({ default: m.NoticesPage })))
+const EntriesPage = lazy(() => import('../features/entries/EntriesPage').then((m) => ({ default: m.EntriesPage })))
 
 /**
  * Route table for the 15 admin menus (§12.1) plus the pages that already
@@ -63,6 +64,7 @@ export function App() {
             <Route path="learning" element={<LearningPage />} />
             <Route path="migration" element={<MigrationPage />} />
             <Route path="notices" element={<NoticesPage />} />
+            <Route path="entries" element={<EntriesPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>
