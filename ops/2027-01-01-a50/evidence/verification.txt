@@ -1,0 +1,37 @@
+PASS temp agent key issued | len=73
+PASS whoami HTTP 200 & ok | status=200 handle=lmb
+PASS whoami identity is lmb
+PASS feed HTTP 200 & ok | status=200 code=OK
+PASS notices HTTP 200 & ok | status=200 code=OK
+PASS x-api-key header auth works | status=200
+PASS entries_list limit=1 ok | status=200 code=OK count=1
+PASS entries_list row matches DB | id=8cb3c3d0-f090-4b91-9b36-d0470ac81f2e status=완료 owner=장도연
+PASS entries_get real row ok/full note | status=200 noteLen=690
+PASS test entry inserted | id=9f0f0693-88b6-43b5-b35e-6b97df7e254f
+PASS entries_get test row ok | status=200
+PASS entries_list q finds test row | count=1
+PASS entry_update status/joined/note_append/lockedUntil ok | status=200 code=OK fields=['status', 'joined', 'result', 'locked_until', 'note_append']
+PASS DB reflects update (status/joined/locked/note) | note='원본 메모 한 줄\n[2027-01-01 A50 자체 테스트] 상태 진행중으로 변경'
+PASS note_append accumulates & locked_until null unlocks | newlines=2 locked=None
+PASS result/result_date/deadline/owner/account/host_account update ok | status=200 host=@test_host.new result_date=2027-01-05
+PASS note replace ok | status=200
+PASS snake_case args accepted | status=200
+PASS entries_get invalid UUID rejected | code=VALIDATION_ERROR
+PASS entries_get nonexistent NOT_FOUND | code=NOT_FOUND
+PASS entry_update nonexistent NOT_FOUND | code=NOT_FOUND
+PASS entry_update unknown field (title) rejected | code=VALIDATION_ERROR unknown=['title']
+PASS entry_update invalid status rejected | code=VALIDATION_ERROR
+PASS entry_update without fields rejected | code=VALIDATION_ERROR
+PASS entry_update invalid UUID rejected | code=VALIDATION_ERROR
+PASS note + note_append together rejected | code=VALIDATION_ERROR
+PASS entry_update invalid date rejected | code=VALIDATION_ERROR
+PASS entries_list limit>200 rejected | code=VALIDATION_ERROR
+PASS unknown action entry_delete rejected | code=VALIDATION_ERROR
+PASS audit event entries.updated recorded | count=5
+PASS real entry unchanged (md5) | id=8cb3c3d0-f090-4b91-9b36-d0470ac81f2e
+PASS entries count restored | before=15070 after=15070
+PASS test entry deleted | left=0
+PASS temp key row deleted | left=0
+PASS revoked temp key rejected | code=UNAUTHENTICATED
+
+SUMMARY 35/35 passed
