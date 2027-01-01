@@ -3,7 +3,8 @@
 - 대상: Oracle VM `129.203.143.163` 의 `postgres-aurora`(127.0.0.1:5432) + `postgres-entries`(127.0.0.1:5433, 컨테이너 내부 5432)
 - 변경: 모든 활성 에이전트가 **기존 에이전트 키(`v1_agent_api`)만으로** `public.entries` 장부를 조회·수정
   - 추가 `p_action`: `entries_get` · `entries_list` · `entry_update`
-- 파일: `supabase/migrations/20270101010000_a50_agent_entries_api.sql` (FDW 연결 + 함수 + `v1_agent_api` 교체)
+- 파일: `ops/2027-01-01-a50/migration.sql` (FDW 연결 + 함수 + `v1_agent_api` 교체).
+  - Oracle VM 전용 `postgres_fdw` DDL 이라 `supabase/migrations/`(PGlite 통합 테스트가 전체 적용)에는 넣지 않고 ops 기록으로 둔다.
 - 서비스 중단 없음: `create or replace function` 교체만 있었고, 트랜잭션 단위(`psql -1`)로 적용했다.
 
 ## 구성
@@ -34,7 +35,7 @@
 #   \\getenv entries_pw POSTGRES_PASSWORD
 #   select set_config('aurora.entries_pw', :'entries_pw', false);
 # 이후(또는 매핑이 이미 있으면 바로):
-#   sudo docker exec -i aurora-supabase-postgres-aurora-1 psql -X -1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < ops/2027-01-01-a50/../supabase/migrations/20270101010000_a50_agent_entries_api.sql
+#   sudo docker exec -i aurora-supabase-postgres-aurora-1 psql -X -1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < ops/2027-01-01-a50/migration.sql
 ```
 
 - 적용 시각: 2027-01-01 15:47 KST 무렵 (`psql -1` 단일 트랜잭션).
